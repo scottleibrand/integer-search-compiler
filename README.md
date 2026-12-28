@@ -4,6 +4,10 @@ Compile a finite integer search from Python, find which inputs behave identicall
 
 Suppose you have 26 bus timetables and one trip price changes. Which schedules do you have to optimize again? For a restricted Python recurrence, the compiler can work out which input words each answer might depend on. In a [192-edit experiment](kernels/STREAMS.md) it recomputed one timetable per edit after the first frame. Median elapsed time on an Apple M1 Pro fell from 135 to 38 ms, including process startup and I/O. Building the executable took another 2.1 seconds.
 
+## Count exact tails without enumerating the sample space
+
+[Rank-test benchmarks](examples/exact_ranks/) cover SciPy and ASV, including an independently checked 1% threshold for eight ranks against a billion. [Dice examples](examples/dice/) show the same [range-sum compiler](finite/SUMS.md) on independent choices. Use the exact-rank example for untied observations only.
+
 ## Quick start
 
 Use Python 3.10+ and a C++20 compiler with unsigned 128-bit integer support. The core tests require no third-party Python packages or research data.
