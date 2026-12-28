@@ -19,4 +19,4 @@ isc-placement = "isc_placement.__main__:main"
 packages = ["isc_placement"]
 
 [tool.setuptools.package-data]
-isc_placement = ["Placement.lean", "Bounds.lean"]
+isc_placement = ["Placement.lean", "Bounds.lean", "Packing.lean"]

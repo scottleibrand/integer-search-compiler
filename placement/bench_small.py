@@ -79,7 +79,7 @@ def main():
     parser.add_argument("--archives", type=Path)
     parser.add_argument("--lean", type=Path, help="write full proof to a fresh file")
     args = parser.parse_args()
-    sources = [Path(__file__).with_name("Packing.lean").read_text(), "open Packing",
+    sources = [(Path(__file__).parent/"isc_placement"/"Packing.lean").read_text(), "open Packing",
                "set_option maxHeartbeats 10000000"]
     for family in TABLES:
         count = improved = 0

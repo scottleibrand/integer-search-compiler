@@ -170,3 +170,27 @@ theorem consOK {xs c y ys} (a : Bin xs c y) (b : ∀ z ∈ ys, Bin xs c z) :
   · exact a
   · exact b z h
 end Packing
+
+namespace Packing
+-- Recompute the bins from host indices. The permutation check also rejects
+-- omitted items and assignments outside the host range.
+def collect (xs : List Item) (c labels : List Nat) (k : Nat) :=
+  (List.range k).map fun h => (select xs c (labels.map (· == h))).getD []
+
+def valid (xs : List Item) (c labels : List Nat) (k : Nat) : Bool :=
+  (List.range k).all (fun h => (select xs c (labels.map (· == h))).isSome) &&
+  decide ((collect xs c labels k).flatten.Perm xs)
+
+theorem witness {xs c labels k} (h : valid xs c labels k = true) :
+    ∃ bins, Fits xs c bins ∧ bins.length = k := by
+  simp only [valid, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  refine ⟨collect xs c labels k, ⟨h.2, ?_⟩, by simp [collect]⟩
+  intro b hb
+  obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hb
+  have good := h.1 i hi
+  cases e : select xs c (labels.map (· == i)) with
+  | none => simp [e] at good
+  | some ys => exact selected e
+
+#print axioms witness
+end Packing

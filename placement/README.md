@@ -310,3 +310,41 @@ For a longer randomized comparison from the same directory, run
 The final-state oracle restates the constraints independently. The move-order
 comparison enumerates permutations and calls the same step checker as the
 SDK. Use Python with assertions enabled.
+
+## Weighted host-count certificates
+
+Three VMs needing 2.6 units each have total demand 7.8. Two hosts of
+capacity 5 have room in aggregate, but no pair fits together.
+
+```python
+from isc_placement.packing import weighted, verify, replay
+
+snapshot = dict(hosts={h: {"ram": 5} for h in "abc"}, retire=1,
+                vms={v: dict(service="demo", demand={"ram": "2.6"}) for v in "xyz"})
+evidence = weighted(snapshot, {"x": 1, "y": 1, "z": 1})
+assert evidence["status"] == "infeasible"
+assert evidence["minimum_hosts_lower"] == 3
+verify(snapshot, evidence)
+source = replay(snapshot, evidence)  # standalone Lean file
+```
+
+Any nonnegative integer prices work. With the solve extra installed, try
+`packing.suggest(snapshot, ids=...)` on a small mandatory subset to get LP
+prices. The LP time limit covers solving only. The checker recomputes the
+maximum price of any single-host subset in integer arithmetic. A zero maximum
+with positive demand means no number of these hosts suffices. Otherwise the
+total price divided by that maximum, rounded up, bounds hosts required.
+
+Positive-price VMs must be mandatory and outside shrinking pools. The checker
+uses their union of eligible hosts and the largest effective limit for each
+resource in that union. It ignores other VMs and policies. These relaxations
+can weaken a bound. An `unknown` result gives no assurance of feasibility.
+The count allows for retirements outside the pool first. Exact decimal
+demands are scaled independently per resource.
+
+Enumeration can be exponential. The default budgets are 100,000 attempted
+extensions for proposals and 2,000,000 for checking. Exhaustion raises
+`TimeoutError`. Select a smaller subset or explicitly increase `budget`.
+The Lean replay proves the host lower bound for the normalized relaxation.
+Python supplies the mapping from the snapshot and the comparison with the
+available slots. Lean has separate resource limits.

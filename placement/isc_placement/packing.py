@@ -1,0 +1,114 @@
+"""Independent weighted packing lower bounds for mandatory workloads."""
+from math import lcm
+from pathlib import Path
+
+from . import Model, digest, require
+
+
+def patterns(items, room, *, budget=2_000_000):
+    """Enumerate every feasible single-host subset, or raise on incomplete search."""
+    require(type(budget) is int and budget > 0, "invalid budget")
+    require(len(items) <= 512 and room and all(type(v) is int and v >= 0 for v in room)
+            and all(len(row) == len(room) and all(type(v) is int and v >= 0 for v in row)
+                    for row in items), "expected at most 512 nonnegative integer vectors")
+
+    def visit(left, selected, start):
+        nonlocal budget
+        yield selected
+        for i in range(start, len(items)):
+            budget -= 1
+            if budget < 0:
+                raise TimeoutError("pattern budget exhausted, no certificate")
+            rest = tuple(c-x for c, x in zip(left, items[i]))
+            if min(rest) >= 0:
+                yield from visit(rest, selected+(i,), i+1)
+    yield from visit(room, (), 0)
+
+
+def problem(snapshot, weights):
+    m = Model(snapshot)
+    require(type(weights) is dict and weights and
+            all(v in m.demand and v not in m.optional and v not in m.removable
+                and type(w) is int and w >= 0 for v, w in weights.items()),
+            "expected nonnegative integer prices on mandatory, non-shrinking VMs")
+    ids = sorted(v for v, w in weights.items() if w)
+    require(ids and len(ids) <= 512, "select 1 to 512 positive prices")
+    pool = sorted({h for v in ids for h in m.allowed[v]})
+    require(pool, "no eligible hosts, use certify")
+    # Relax the pool to identical hosts with each coordinate set to its maximum.
+    rows = [[m.demand[v][r] for r in m.resources] for v in ids]
+    cap = [max(m.limit[h][r] for h in pool) for r in m.resources]
+    units = [lcm(*(x.denominator for x in col)) for col in zip(cap, *rows)]
+    def scale(row):
+        return [int(x*u) for x, u in zip(row, units)]
+    return ids, pool, min(len(pool), len(m.hosts)-m.retire), scale(cap), list(map(scale, rows))
+
+
+def weighted(snapshot, weights, *, budget=2_000_000):
+    """Check prices without a solver. A surviving relaxation gives no feasibility claim."""
+    ids, pool, slots, cap, rows = problem(snapshot, weights)
+    prices = [weights[v] for v in ids]
+    maximum = max(sum(prices[i] for i in p) for p in patterns(rows, cap, budget=budget))
+    total = sum(prices)
+    return dict(schema=1, snapshot_sha256=digest(snapshot), weights=weights.copy(),
+                pool=pool, slots=slots, total=total, per_host=maximum,
+                minimum_hosts_lower=(total+maximum-1)//maximum if maximum else None,
+                status="infeasible" if total > maximum*slots else "unknown")
+
+
+def verify(snapshot, certificate, *, budget=2_000_000):
+    require(type(certificate) is dict and "weights" in certificate, "invalid certificate")
+    require(digest(weighted(snapshot, certificate["weights"], budget=budget)) ==
+            digest(certificate), "certificate mismatch")
+    return True
+
+
+def replay(snapshot, certificate, *, budget=2_000_000):
+    """Prove the relaxation bound in Lean, with normalized inputs supplied by Python."""
+    verify(snapshot, certificate, budget=budget)
+    weights = certificate["weights"]
+    ids, _, slots, cap, rows = problem(snapshot, weights)
+    k = certificate["minimum_hosts_lower"] or slots+1
+    values = [(weights[v], row) for v, row in zip(ids, rows)]
+    return Path(__file__).with_name("Packing.lean").read_text() + f"""
+open Packing
+-- snapshot {digest(snapshot)}
+set_option maxHeartbeats 20000000
+set_option maxRecDepth 10000
+def items : List Item := {values}
+theorem hostBound {{bs}} (h : Fits items {cap} bs) : {k} ≤ bs.length :=
+  minimum (by decide +kernel) h
+#print axioms hostBound
+"""
+
+
+def suggest(snapshot, ids=None, *, budget=100_000, seconds=5):
+    """Optional LP price proposal. Pass the returned prices to weighted for evidence."""
+    from ortools.linear_solver import pywraplp
+    from fractions import Fraction
+    from math import isfinite
+
+    require(type(seconds) in (int, float) and isfinite(seconds) and 0 < seconds <= 86400,
+            "invalid LP time limit")
+    if ids is None:
+        m = Model(snapshot)
+        ids = [v for v in m.vms if v not in m.optional and v not in m.removable]
+    ids, _, _, cap, rows = problem(snapshot, dict.fromkeys(ids, 1))
+    solver = pywraplp.Solver.CreateSolver("GLOP")
+    if solver is None:
+        raise RuntimeError("GLOP unavailable")
+    solver.SetTimeLimit(max(1, int(seconds*1000)))
+    variables = [solver.NumVar(0, 1, "") for v in ids]
+    for p in patterns(rows, cap, budget=budget):
+        if len(p) > 1:
+            constraint = solver.RowConstraint(0, 1, "")
+            for i in p:
+                constraint.SetCoefficient(variables[i], 1)
+    solver.Maximize(sum(variables))
+    if solver.Solve() not in (solver.OPTIMAL, solver.FEASIBLE):
+        raise RuntimeError("no LP proposal")
+    values = [Fraction(v.solution_value()).limit_denominator(1000) for v in variables]
+    scale = lcm(*(v.denominator for v in values))
+    if scale > 10**9:
+        return {v: max(0, round(x.solution_value()*10**7)) for v, x in zip(ids, variables)}
+    return {v: max(0, int(x*scale)) for v, x in zip(ids, values)}

@@ -73,7 +73,7 @@ The SDK independently rejects one fewer host by capacity. For the ten New
 cases above, the sweep uses the stored assignments and integer weights.
 The listed lower bounds are used only for comparison.
 
-[The Lean model](Packing.lean) requires a permutation of every input item
+[The Lean model](isc_placement/Packing.lean) requires a permutation of every input item
 across the bins and checks each bin by subtracting demands in input order.
 For every row, Lean 4.38.0-rc2 checked a concrete feasible packing and a
 matching lower bound on every packing in that model, using kernel reduction.
