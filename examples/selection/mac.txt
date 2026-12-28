@@ -1,0 +1,14 @@
+Darwin 25.6.0 arm64 3.13.12
+first solve including host compiler ms 1110.0315
+old order ('0', '3', '1', '4', '2') new order ('0', '3', '2', '4', '1')
+8 5 finite ms 52.7245 cells 37448 native ms 0.0265 nodes 18 optimum 1215
+12 5 finite ms 751.9178 cells 271452 native ms 0.0282 nodes 30 optimum 1215
+12 6 finite ms budget cells join of 2985984 cells exceeds budget native ms 0.0307 nodes 34 optimum 1680
+30 10 greedy ms 0.006 objective (2, 0, -1, 54150) native ms 0.0765 objective (2, 0, 0, 54140) nodes 591
+100 20 greedy ms 0.01 objective (2, 0, -1, 203325) native ms 0.2885 objective (2, 0, 0, 203315) nodes 1706
+edited 104/20 warm ms 0.1619 cold ms 0.1523 nodes 376 376
+lower unused score + solve ms 0.0175 nodes 0
+random 100/20 seeded False complete,better,equal,worse [12, 11, 14, 25] median ms 2.1185
+random 100/20 seeded True complete,better,equal,worse [12, 23, 27, 0] median ms 2.1797
+sparse 100/20 cold ms 1.0857 edit ms 0.5652 stats {'components': 20, 'reused': 19, 'subsets': 640} initial optimum 18385
+synthetic policy brute ms 181.4764 paths ms 4.6014 parameter,train,segments (32, 235, 335) holdout 124

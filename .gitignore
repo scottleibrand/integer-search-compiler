@@ -12,3 +12,5 @@ __pycache__/
 out/
 kernels/out/
 kernels/limits.json
+.build/
+.swiftpm/

@@ -6,6 +6,8 @@ Developers and coding agents can scan existing Python functions for supported pa
 
 [SDK guide](SDK.md) · [Agent instructions](skills/guarded-integer-optimization/SKILL.md) · [Compiler guide](COMPILER.md) · [Benchmarks](examples/sites/README.md) · [Verification](VERIFICATION.md)
 
+For a fixed number of ranked choices with spacing, prefix quotas or pair conflicts, see [ordered selection for Python, Swift and C](selection/README.md) and the [reproducible ranking benchmarks](examples/selection/README.md).
+
 ## Try the SDK on an existing function
 
 Run from a source checkout. Scanning reads Python syntax without importing the target or building a worker. You can also pass `--profile app.prof` with a trusted cProfile recording to prioritize functions by time spent.
