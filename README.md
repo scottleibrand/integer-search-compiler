@@ -14,7 +14,13 @@ cd integer-search-compiler
 python3 -B standalone.py
 ~~~
 
-[Compile a small example](kernels/FAMILIES.md) to select the five best rewards from each list of ten. The example runs on a CPU. On a Mac with the Metal toolchain, add `--metal` to the test command to exercise both GPU scan schedules. Add `--lean /path/to/lean` for the standard-library proofs in [Family.lean](kernels/Family.lean). [Projection.lean](Projection.lean) separately requires Mathlib.
+[Compile a small example](kernels/FAMILIES.md) to select the five best rewards from each list of ten. The standalone suite also exercises a [real 65-bit squarefree search](loops/reproduce.md) using the [bundled CPU implementation](loops/route/low65.cpp) and [benchmark driver](loops/route/route.mm). Add `--lean /path/to/lean` for the standard-library proofs in [Family.lean](kernels/Family.lean). [Projection.lean](Projection.lean) separately requires Mathlib.
+
+## CPU and GPU selection
+
+The default suite detects usable Apple Metal support at build and run time. It runs the optimized CPU paths everywhere and adds Metal comparisons when available. On Linux, including machines with NVIDIA or AMD GPUs, it uses C++20 threads. Metal is the only GPU backend implemented. Use `--cpu-only` to exclude Metal at build time or `--metal` on the standalone suite to require it. [Backend checks and measurements](kernels/replays/README.md) cover automatic detection, hidden devices and portable CPU execution.
+
+For a stream, `adaptive run 0` starts immediately on CPU with any applicable cache and loop optimizations. Use `adaptive run 24` with 24 separate training frames followed by the real inputs to choose among all eligible strategies. A backend that takes longer on the training set can be available without being selected.
 
 ## What you can compile
 

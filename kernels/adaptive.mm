@@ -9,14 +9,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <vector>
-#ifdef __APPLE__
-#include <dispatch/dispatch.h>
-#ifndef CPU_ONLY
-#define GPU
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-#endif
-#endif
+#include "native.hpp"
 
 using namespace std;
 using uint=uint32_t;
@@ -29,21 +22,26 @@ static double now(){
     return chrono::duration<double,milli>(chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+struct DispatchFailure : runtime_error {
+    DispatchFailure():runtime_error("Metal dispatch failed"){}
+};
+
 struct Engine {
     static constexpr size_t cells=STEPS==1 ? 1 : size_t(CASES)*STRIDE;
     Words work=Words(cells), result=Words(CASES), memo=Words(CASES), prev, jobs;
+    Workers pool;
     size_t dirty=0;
     double setup=0;
     vector<Mode> modes={CPU};
 
-#ifdef GPU
+#ifdef ISC_METAL
     id<MTLCommandQueue> queue=nil;
     id<MTLComputePipelineState> pipe=nil;
     id<MTLBuffer> data=nil, out=nil, scratch=nil;
     static constexpr uint lanes=STEPS==1?128:256;
 
     bool prepare(){
-        auto device=MTLCreateSystemDefaultDevice();
+        auto device=metal_device();
         if(!device)return false;
         NSError* error=nil;
         auto s=[NSString stringWithUTF8String:shader];
@@ -64,6 +62,7 @@ struct Engine {
             copy_n(a,WORDS,(uint*)data.contents);
             auto cmd=[queue commandBuffer];
             auto enc=[cmd computeCommandEncoder];
+            if(!cmd || !enc)throw DispatchFailure();
             [enc setComputePipelineState:pipe];
             [enc setBuffer:data offset:0 atIndex:0];
             [enc setBuffer:out offset:0 atIndex:1];
@@ -73,7 +72,7 @@ struct Engine {
             else
                 [enc dispatchThreadgroups:MTLSizeMake(CASES,1,1) threadsPerThreadgroup:MTLSizeMake(lanes,1,1)];
             [enc endEncoding];[cmd commit];[cmd waitUntilCompleted];
-            if(cmd.status!=MTLCommandBufferStatusCompleted)throw runtime_error("Metal dispatch");
+            if(cmd.status!=MTLCommandBufferStatusCompleted)throw DispatchFailure();
             return (const uint*)out.contents;
         }
     }
@@ -82,10 +81,11 @@ struct Engine {
     explicit Engine(bool tune){
         if(HAS_SPLIT)modes.push_back(SPLIT);
         if(groups>1)modes.push_back(REUSE);
-#ifdef GPU
+#ifdef ISC_METAL
         if(tune){
             double start=now();
             if(prepare())modes.push_back(METAL);
+            else cerr<<"Metal unavailable, using CPU strategies only\n";
             setup=now()-start;
         }
 #endif
@@ -94,7 +94,7 @@ struct Engine {
     const uint* run(Mode mode,const Words& input){
         const uint* a=input.data();
         if(!accepts(a,input.size()))throw range_error("input outside compiled family");
-#ifdef GPU
+#ifdef ISC_METAL
         if(mode==METAL)return metal(a);
 #endif
         auto dst=mode==REUSE?memo.data():result.data();
@@ -114,7 +114,7 @@ struct Engine {
         }
         uint count=mode==REUSE?uint(jobs.size()):CASES;
         auto ids=jobs.data();
-        uint workers=min(10u,count);
+        uint workers=min(worker_count(),count);
         auto range=[=](size_t worker){
             for(uint j=count*worker/workers;j<count*(worker+1)/workers;++j){
                 uint i=mode==REUSE?ids[j]:j;
@@ -122,13 +122,7 @@ struct Engine {
                 dst[i]=mode==CPU?plain_case(i,a,s):fast_case(i,a,s);
             }
         };
-#ifdef __APPLE__
-        if(workers>1)dispatch_apply(workers,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),
-                                    ^(size_t j){range(j);});
-        else if(workers==1)range(0);
-#else
-        for(uint j=0;j<workers;++j)range(j);
-#endif
+        pool.apply(workers,range);
         if(mode==REUSE)prev=input;
         return dst;
     }
@@ -206,8 +200,21 @@ static int execute(int argc,char** argv){
     double start=now();
     Engine engine(n>0);
     // A cold stream can share previous answers without a profiling pass.
-    Mode selected=n?train(engine,examples):(groups>1?REUSE:(HAS_SPLIT?SPLIT:CPU));
+    Mode selected=groups>1?REUSE:(HAS_SPLIT?SPLIT:CPU);
+    if(n){
+        try{selected=train(engine,examples);}
+        catch(const DispatchFailure&){
+            if(audit)throw;
+            cerr<<"Metal dispatch failed during training, selecting among CPU strategies\n";
+            erase(engine.modes,METAL);
+            engine.prev.clear();
+            selected=train(engine,examples);
+        }
+    }
     if(full)selected=HAS_SPLIT?SPLIT:CPU;
+    cerr<<"workers "<<worker_count()<<" eligible";
+    for(auto m:engine.modes)cerr<<" "<<label[m];
+    cerr<<"\n";
     cerr<<"selected "<<label[selected]<<" setup_and_training_ms "<<now()-start
         <<" metal_setup_ms "<<engine.setup<<"\n";
     // Start the test stream with a cold case cache.
@@ -223,7 +230,13 @@ static int execute(int argc,char** argv){
     }
     if(!audit){
         while(readFrame(input)){
-            auto values=engine.run(selected,input);
+            const uint* values;
+            try{values=engine.run(selected,input);}
+            catch(const DispatchFailure&){
+                selected=groups>1?REUSE:(HAS_SPLIT?SPLIT:CPU);
+                cerr<<"Metal dispatch failed, retrying on "<<label[selected]<<"\n";
+                values=engine.run(selected,input);
+            }
             if(fwrite(values,4,CASES,stdout)!=CASES || fflush(stdout))throw runtime_error("output error");
             ++count;
         }
@@ -270,7 +283,7 @@ static int execute(int argc,char** argv){
 
 int main(int argc,char** argv){
     try{
-#ifdef GPU
+#ifdef ISC_METAL
         @autoreleasepool {return execute(argc,argv);}
 #else
         return execute(argc,argv);

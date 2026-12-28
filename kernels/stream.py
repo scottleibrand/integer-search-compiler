@@ -80,7 +80,7 @@ def main():
     parser.add_argument('--train', type=int, default=12)
     parser.add_argument('--test', type=int, default=24)
     parser.add_argument('--seed', type=int, default=598)
-    parser.add_argument('--cpu', action='store_true')
+    parser.add_argument('--cpu', '--cpu-only', action='store_true')
     parser.add_argument('--only', nargs='+')
     args = parser.parse_args()
     if args.train < 2 or args.test < 1:

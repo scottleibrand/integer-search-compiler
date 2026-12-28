@@ -1,0 +1,237 @@
+codes cases=16384 inputWords=1121 stages=1 width=1 depth=1 source_ms=318.856
+triangle0 cases=316368 inputWords=10405 stages=1 width=1 depth=1 source_ms=448.985
+triangle1 cases=864000 inputWords=10405 stages=1 width=1 depth=1 source_ms=1196.933
+shifts_code cases=390625 inputWords=2951 stages=1 width=1 depth=1 source_ms=609.816
+shifts_table cases=390625 inputWords=1311 stages=1 width=1 depth=1 source_ms=300.420
+charge cases=26 inputWords=45397 stages=350 width=1261 depth=50 source_ms=1300.367
+build codes emit_ms 2.4905
+host_compile_s 3.091
+required_rows 1
+preflight_ms 5.72442 cells 1
+device CPU workers 6 gpu_setup_ms 0.194416
+time 0 1 1.08667
+time 0 0 0.888792
+time 1 0 0.95425
+time 1 1 0.876417
+time 2 1 0.8295
+time 2 0 1.64758
+time 3 0 1.11796
+time 3 1 1.58138
+time 4 1 2.38921
+time 4 0 3.78304
+time 5 0 11.0995
+time 5 1 7.90775
+time 6 1 3.93804
+time 6 0 2.36087
+time 7 0 1.38483
+time 7 1 1.41679
+time 8 1 4.199
+time 8 0 2.63704
+matched 16384 answers; staged comparisons 0
+median_ms codes 1.647580 1.581380 n/a  ratios 1.042 n/a
+build triangle0 emit_ms 2.1788
+host_compile_s 3.265
+required_rows 1
+preflight_ms 6.11029 cells 1
+device CPU workers 6 gpu_setup_ms 0.277458
+time 0 1 0.463333
+time 0 0 1.01842
+time 1 0 1.16258
+time 1 1 1.00854
+time 2 1 0.688583
+time 2 0 0.863041
+time 3 0 0.970541
+time 3 1 0.654958
+time 4 1 0.941541
+time 4 0 0.895208
+time 5 0 0.9935
+time 5 1 1.31725
+time 6 1 1.05804
+time 6 0 0.698792
+time 7 0 0.906541
+time 7 1 0.830833
+time 8 1 0.891333
+time 8 0 1.34667
+matched 316368 answers; staged comparisons 0
+median_ms triangle0 0.970541 0.891333 n/a  ratios 1.089 n/a
+build triangle1 emit_ms 3.5558
+host_compile_s 3.690
+required_rows 1
+preflight_ms 15.235 cells 1
+device CPU workers 6 gpu_setup_ms 0.356125
+time 0 1 2.31404
+time 0 0 2.28537
+time 1 0 1.82575
+time 1 1 2.05458
+time 2 1 1.83821
+time 2 0 1.75529
+time 3 0 1.95508
+time 3 1 2.15004
+time 4 1 2.32412
+time 4 0 2.75762
+time 5 0 2.61646
+time 5 1 2.43071
+time 6 1 1.77967
+time 6 0 2.75833
+time 7 0 2.89004
+time 7 1 1.78733
+time 8 1 1.19629
+time 8 0 1.75158
+matched 864000 answers; staged comparisons 0
+median_ms triangle1 2.285370 2.054580 n/a  ratios 1.112 n/a
+build shifts_code emit_ms 2.3688
+host_compile_s 3.327
+required_rows 1
+preflight_ms 6.59179 cells 1
+device CPU workers 6 gpu_setup_ms 0.304625
+time 0 1 1.1045
+time 0 0 0.861458
+time 1 0 1.74125
+time 1 1 2.33167
+time 2 1 1.51412
+time 2 0 1.95225
+time 3 0 3.54225
+time 3 1 2.21733
+time 4 1 2.16396
+time 4 0 2.84829
+time 5 0 1.88258
+time 5 1 1.37146
+time 6 1 3.43587
+time 6 0 2.59533
+time 7 0 1.68533
+time 7 1 1.39004
+time 8 1 1.8695
+time 8 0 2.58462
+matched 390625 answers; staged comparisons 0
+median_ms shifts_code 1.952250 1.869500 n/a  ratios 1.044 n/a
+build shifts_table emit_ms 4.2644
+host_compile_s 3.508
+required_rows 1
+preflight_ms 4.58746 cells 1
+device CPU workers 6 gpu_setup_ms 0.598625
+time 0 1 1.33571
+time 0 0 1.22233
+time 1 0 1.73317
+time 1 1 1.20979
+time 2 1 2.18075
+time 2 0 1.38225
+time 3 0 1.81579
+time 3 1 1.38983
+time 4 1 1.49504
+time 4 0 1.44971
+time 5 0 0.816292
+time 5 1 1.60342
+time 6 1 0.887
+time 6 0 0.769833
+time 7 0 0.97225
+time 7 1 1.11354
+time 8 1 1.34646
+time 8 0 0.870791
+matched 390625 answers; staged comparisons 0
+median_ms shifts_table 1.222330 1.346460 n/a  ratios 0.908 n/a
+build charge_full emit_ms 2.6512
+host_compile_s 3.546
+required_rows 50
+preflight_ms 99.7067 cells 11475100
+device CPU workers 6 gpu_setup_ms 0.294333
+time 0 1 1.48592
+time 0 3 3.36863
+time 0 4 4.60467
+time 0 5 3.50308
+time 0 0 3.21958
+time 1 3 2.96237
+time 1 4 5.87617
+time 1 5 2.61729
+time 1 0 2.71933
+time 1 1 1.22825
+time 2 4 5.94658
+time 2 5 2.46283
+time 2 0 2.48733
+time 2 1 1.16375
+time 2 3 3.67837
+time 3 5 1.97279
+time 3 0 2.97846
+time 3 1 1.11062
+time 3 3 3.48521
+time 3 4 5.03863
+time 4 0 2.33096
+time 4 1 1.23558
+time 4 3 2.96175
+time 4 4 5.43783
+time 4 5 2.73821
+time 5 1 0.973167
+time 5 3 3.91996
+time 5 4 6.08525
+time 5 5 2.20946
+time 5 0 3.66638
+time 6 3 3.16729
+time 6 4 5.57117
+time 6 5 2.63142
+time 6 0 2.67929
+time 6 1 1.84946
+time 7 4 5.58812
+time 7 5 2.86679
+time 7 0 2.88592
+time 7 1 1.1455
+time 7 3 3.16733
+time 8 5 1.85975
+time 8 0 3.00275
+time 8 1 1.31071
+time 8 3 3.34688
+time 8 4 5.06029
+matched 26 answers; staged comparisons 11475100
+matched_layout_ms charge_full 3.34688 5.57117 2.61729
+median_ms charge_full 2.885920 1.228250 n/a  ratios 2.350 n/a
+build charge emit_ms 2.4646
+host_compile_s 3.281
+required_rows 50
+preflight_ms 91.1795 cells 1639300
+device CPU workers 6 gpu_setup_ms 0.612
+time 0 1 0.773291
+time 0 3 2.35388
+time 0 4 5.69429
+time 0 5 2.02742
+time 0 0 3.16404
+time 1 3 3.51317
+time 1 4 5.55229
+time 1 5 2.35271
+time 1 0 3.26371
+time 1 1 0.670375
+time 2 4 5.77554
+time 2 5 2.25167
+time 2 0 3.10362
+time 2 1 0.939
+time 2 3 2.19633
+time 3 5 2.75329
+time 3 0 2.43896
+time 3 1 0.746083
+time 3 3 3.09196
+time 3 4 7.21038
+time 4 0 3.33542
+time 4 1 0.548792
+time 4 3 2.38904
+time 4 4 5.97642
+time 4 5 2.31629
+time 5 1 0.549375
+time 5 3 2.48233
+time 5 4 5.58929
+time 5 5 2.1695
+time 5 0 2.64512
+time 6 3 2.56067
+time 6 4 4.63267
+time 6 5 1.97029
+time 6 0 2.20483
+time 6 1 0.5535
+time 7 4 5.51337
+time 7 5 1.82571
+time 7 0 1.97042
+time 7 1 0.574
+time 7 3 2.87962
+time 8 5 2.32679
+time 8 0 2.16871
+time 8 1 0.727625
+time 8 3 1.89242
+time 8 4 4.94542
+matched 26 answers; staged comparisons 1639300
+matched_layout_ms charge 2.48233 5.58929 2.25167
+median_ms charge 2.645120 0.670375 n/a  ratios 3.946 n/a

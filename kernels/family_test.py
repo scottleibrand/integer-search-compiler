@@ -1,5 +1,7 @@
 """Portable CPU acceptance tests for family analysis, CLI and the stream runtime."""
 import ast
+import argparse
+import os
 import itertools
 import json
 import random
@@ -25,7 +27,7 @@ def choose(i, a, t, c, prior):
     return max(wait, prior(t-1, c-1) + a[i*10+t-1])
 
 
-def check_runtime(d):
+def check_runtime(d, args):
     schema = [(0, MAX//5)]*1000
     # The analyzer has a single output range per time step, hence it
     # conservatively assumes one reward at each of the ten steps.
@@ -43,7 +45,9 @@ def check_runtime(d):
     (d/'choose.py').write_text(getsource(choose))
     cmd = [sys.executable, '-B', str(root.parent/'emit.py'), 'choose.py', 'bin',
            '--cases', '100', '--words', '1000', '--steps', '11', '--width', '6',
-           '--bounds', 'schema.json', '--cpu-only']
+           '--bounds', 'schema.json']
+    if args.cpu_only:
+        cmd.append('--cpu-only')
     subprocess.run(cmd, cwd=d, check=True)
     rng = random.Random(109)
     data = array('I', [0]*1000)
@@ -59,8 +63,9 @@ def check_runtime(d):
         expected.append(array('I', (sum(sorted(data[i:i+10])[-5:])
                                      for i in range(0, 1000, 10))).tobytes())
     exe = str(d/'bin'/'adaptive')
-    def invoke(mode, n, stream, ok=True):
-        p = subprocess.run([exe, mode, str(n)], input=stream, cwd=d, capture_output=True)
+    def invoke(mode, n, stream, ok=True, **settings):
+        p = subprocess.run([exe, mode, str(n)], input=stream, cwd=d,
+                           capture_output=True, env={**os.environ, **settings})
         assert (p.returncode == 0) == ok, p.stderr
         return p
     for n in (0, 12):
@@ -71,6 +76,21 @@ def check_runtime(d):
     (d/'expected.bin').write_bytes(expected[0])
     audit = invoke('audit', 12, b''.join(frames))
     assert b'dirty=0\n' in audit.stderr and b'dirty=1\n' in audit.stderr and b'dirty=100\n' in audit.stderr
+    has_metal = b'train metal ' in audit.stderr
+    if args.metal:
+        assert has_metal, audit.stderr
+    if args.cpu_only or sys.platform != 'darwin':
+        assert not has_metal
+    # Exercise the *same* executable with device visibility disabled. The
+    # audit compares every CPU candidate independently against checked results.
+    disabled = invoke('audit', 12, b''.join(frames), ISC_DISABLE_METAL='1', ISC_WORKERS='4')
+    assert b'workers 4 eligible cpu split reuse\n' in disabled.stderr, disabled.stderr
+    for mode in ('run', 'full'):
+        single = invoke(mode, 0, b''.join(frames), ISC_WORKERS='1', ISC_DISABLE_METAL='1')
+        multi = invoke(mode, 0, b''.join(frames), ISC_WORKERS='4', ISC_DISABLE_METAL='1')
+        assert single.stdout == multi.stdout == b''.join(expected)
+    print('Automatic backend:', 'CPU + Metal' if has_metal else 'CPU')
+    print('Hidden-device audit retained plain, split and reuse paths. One and four workers agree.')
     for bad in (frames[0][:-1], array('I', [MAX]+[0]*999).tobytes()):
         for n in (0, 12):
             result = invoke('run', n, b''.join(frames[:n])+bad, False)
@@ -130,5 +150,10 @@ if __name__ == '__main__':
         raise ValueError('requires assertions')
     intervals()
     rejects()
+    parser=argparse.ArgumentParser()
+    backend=parser.add_mutually_exclusive_group()
+    backend.add_argument('--cpu-only', action='store_true')
+    backend.add_argument('--metal', action='store_true')
+    args=parser.parse_args()
     with TemporaryDirectory() as td:
-        check_runtime(Path(td))
+        check_runtime(Path(td), args)

@@ -2,18 +2,18 @@
 
 [Source loop](search.py) · [Lowering and code generation](lowering.py) · [Measurements](RESULTS.md) · [Reproduction guide](reproduce.md)
 
-The input is a restricted Python generator. For each candidate it checks which shifts leave a multiple of at least one selected prime power. It counts the marked positions allowed by that candidate and returns the survivors. This is the actual direct filter of the 65-bit route A search (optional benchmark source `low65.cpp`). The same calculation also verifies candidates from long progressions using all positions as the allowed set.
+The input is a restricted Python generator. For each candidate it checks which shifts leave a multiple of at least one selected prime power. It counts the marked positions allowed by that candidate and returns the survivors. This is the actual direct filter of the 65-bit route A search ([bundled source](route/low65.cpp)). The same calculation also verifies candidates from long progressions using all positions as the allowed set.
 
 The loop compiler reuses the [integer expression frontend](../views.py) to extract an affine expression in the candidate. Its new analysis identifies a reduction by bitwise OR over the prime and shift loops. Because OR is associative and idempotent, the code can group tests by modulus, replace sets of tests with cached residue tables and split each candidate across lanes. It preserves the entire bit mask as well as the decision to emit. This matters when a later check needs more than a count.
 
 ## Running it
 
-Python 3.10 or newer. No third-party Python modules. The CPU test uses a C++20 compiler supporting unsigned 128-bit integers. The Metal tests and integrated harness require a Mac with Metal and the Xcode toolchain. Run from this directory with assertions enabled.
+Python 3.10 or newer. No third-party Python modules. The CPU test uses a C++20 compiler supporting unsigned 128-bit integers. The integrated harness runs on CPU by default and also tests Metal on supported Macs. Run from this directory with assertions enabled.
 
 ~~~sh
 python3 -B emit.py search.py /tmp/route-generated
 python3 -B test.py
-python3 -B test.py --metal
+python3 -B bench.py 1 4 47 888 12 --modes 012345678 --audit 12345678
 python3 -B results.py
 ~~~
 

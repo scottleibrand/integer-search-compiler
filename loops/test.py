@@ -1,4 +1,4 @@
-"""Independent differential and rejected-input tests. Default CPU only. Use --metal on a Mac."""
+"""Independent differential and rejected-input tests. Use Metal when available."""
 import sys
 from random import Random
 from struct import pack
@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from pathlib import Path
 from lowering import parse,prime
 from search import scan
+from native import compile_native
 root=Path(__file__).resolve().parent
 source=(root/'search.py').read_text()
 def cases():
@@ -19,7 +20,7 @@ def cases():
     yield 'collision',(source.replace('2*x + 1','x').replace('range(16)','range(10)')
         .replace('2**(j+1)','j*9').replace('>= 6','>= 1')), [3,5,7],1,0,2,[j*9 for j in range(10)],1
 
-def test(folder,metal):
+def test(folder,metal,cpu_only):
     rng=Random(7339)
     n=1031
     for name,src,ps,a,b,k,shifts,need in cases():
@@ -41,10 +42,15 @@ def test(folder,metal):
             f.write(pack('<III',n,len(ps),max(1,len(plan.lookup))))
             for ty,arr in [('Q',xs),('I',valid),('I',expected)]:
                 f.write(pack(f'<{n}{ty}',*arr))
-        flags=['-x','objective-c++','-fobjc-arc','-framework','Foundation','-framework','Metal'] if metal else []
-        run(['c++','-O3','-std=c++20',*flags,'-I'+str(folder),str(root/'check.cpp'),'-o','test'],cwd=folder,check=True)
-        run(['./test'],cwd=folder,check=True)
-        print(name,n,'CPU + both Metal schedules' if metal else 'CPU','masks and decisions passed',flush=True)
+        compile_native(root/'check.cpp','test',cwd=folder,cpu=cpu_only)
+        result=run(['./test'],cwd=folder)
+        if result.returncode == 77:
+            if metal:raise RuntimeError('Metal required but unavailable')
+            report='CPU'
+        else:
+            result.check_returncode()
+            report='CPU + both Metal schedules'
+        print(name,n,report,'masks and decisions passed',flush=True)
 
 def reject():
     for bad in [source.replace('2*x','x*x'),source.replace('yield x, mask','print(mask)'),
@@ -60,5 +66,11 @@ def reject():
     print('12 rejected specifications or domains passed')
 if __name__=='__main__':
     if not __debug__:raise RuntimeError('requires assertions')
+    import argparse
+    parser=argparse.ArgumentParser()
+    backend=parser.add_mutually_exclusive_group()
+    backend.add_argument('--metal',action='store_true',help='require Metal')
+    backend.add_argument('--cpu-only',action='store_true')
+    args=parser.parse_args()
     reject()
-    with TemporaryDirectory() as d:test(Path(d),'--metal' in sys.argv)
+    with TemporaryDirectory() as d:test(Path(d),args.metal,args.cpu_only)

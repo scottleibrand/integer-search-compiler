@@ -6,8 +6,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <vector>
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
+#include "native.hpp"
 using namespace std;
 using uint=uint32_t;
 #include "baselines.hpp"
@@ -20,7 +19,7 @@ static vector<uint> readFile(const char *path,uint n){
     return data;
 }
 static double now(){return chrono::duration<double,milli>(chrono::steady_clock::now().time_since_epoch()).count();}
-int main(int argc,char**argv){@autoreleasepool{
+int main(int argc,char**argv){ISC_POOL{
     assert(argc==3);
     uint workers=atoi(argv[1]),repeats=atoi(argv[2]);
     assert(workers>0&&workers<=16&&repeats>=3);
@@ -51,35 +50,41 @@ int main(int argc,char**argv){@autoreleasepool{
     cout<<"required_rows "<<(maxLag+1)<<endl;
     cout<<"preflight_ms "<<now()-start<<" cells "<<cells<<endl;
     start=now();
-    auto device=MTLCreateSystemDefaultDevice();
-    if(!device){cerr<<"No Metal device visible"<<endl;return 2;}
+    Workers pool;
+    vector<int> modes={0,1};
+    uint *metalOut=nullptr, *metalState=nullptr;
+    const char* name="CPU";
+#ifdef ISC_METAL
+    auto device=metal_device();
     NSError* error=nil;
     auto src=[NSString stringWithContentsOfFile:@"generated.metal" encoding:NSUTF8StringEncoding error:&error];
-    auto lib=[device newLibraryWithSource:src options:nil error:&error];
-    if(!lib){NSLog(@"%@",error);return 3;}
-    auto pipe=[device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"evaluate"] error:&error];
-    if(!pipe){NSLog(@"%@",error);return 4;}
+    auto lib=src?[device newLibraryWithSource:src options:nil error:&error]:nil;
+    auto fn=[lib newFunctionWithName:@"evaluate"];
+    auto pipe=fn?[device newComputePipelineStateWithFunction:fn error:&error]:nil;
+    if(device && !pipe && error)NSLog(@"%@",error);
     auto queue=[device newCommandQueue];
-    auto data=[device newBufferWithBytes:a length:WORDS*4 options:MTLResourceStorageModeShared];
-    auto out=[device newBufferWithLength:CASES*4 options:MTLResourceStorageModeShared];
+    auto data=[device newBufferWithBytes:a length:size_t(WORDS)*4 options:MTLResourceStorageModeShared];
+    auto out=[device newBufferWithLength:size_t(CASES)*4 options:MTLResourceStorageModeShared];
     auto scratch=[device newBufferWithLength:cells*4 options:MTLResourceStorageModeShared];
-    assert(data&&out&&scratch);
     uint lanes=(STEPS==1?128:256);
-    assert(lanes<=pipe.maxTotalThreadsPerThreadgroup);
-    auto metalOut=(uint*)out.contents;
-    auto metalState=(uint*)scratch.contents;
-    cout<<"device "<<device.name.UTF8String<<" workers "<<workers<<" gpu_setup_ms "<<now()-start<<endl;
-    auto q=dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0);
-    // Extra native controls share the input representation, row budget and task count.
-    constexpr int variants=STEPS==1?3:6;
+    if(pipe && queue && data && out && scratch && lanes<=pipe.maxTotalThreadsPerThreadgroup){
+        metalOut=(uint*)out.contents;
+        metalState=(uint*)scratch.contents;
+        name=device.name.UTF8String;
+        modes.push_back(2);
+    }
+#endif
+    if constexpr(STEPS>1)modes.insert(modes.end(),{3,4,5});
+    cout<<"device "<<name<<" workers "<<workers<<" gpu_setup_ms "<<now()-start<<endl;
+    const int variants=int(modes.size());
     for(int rep=-1;rep<int(repeats);++rep){
-        for(int k=0;k<variants;k++){@autoreleasepool{
-            int mode=(k+rep+1)%variants;
+        for(int k=0;k<variants;k++){ISC_POOL{
+            int mode=modes[(k+rep+1)%variants];
             auto result=mode==0?native:mode==2?metalOut:gen;
             fill_n(result,CASES,UINT32_MAX);
             double wall=now();
             if(mode!=2){
-                dispatch_apply(workers,q,^(size_t j){
+                pool.apply(workers,[=](size_t j){
                     for(uint i=CASES*j/workers;i<CASES*(j+1)/workers;++i){
                         auto* ptr=check+(STEPS==1?0:i*STRIDE);
                         switch(mode){
@@ -91,7 +96,9 @@ int main(int argc,char**argv){@autoreleasepool{
                         }
                     }
                 });
-            }else{
+            }
+#ifdef ISC_METAL
+            else{
                 auto cmd=[queue commandBuffer];auto enc=[cmd computeCommandEncoder];
                 [enc setComputePipelineState:pipe];
                 [enc setBuffer:data offset:0 atIndex:0];[enc setBuffer:out offset:0 atIndex:1];
@@ -103,6 +110,7 @@ int main(int argc,char**argv){@autoreleasepool{
                 [enc endEncoding];[cmd commit];[cmd waitUntilCompleted];
                 if(cmd.status!=MTLCommandBufferStatusCompleted){NSLog(@"%@",cmd.error);return 5;}
             }
+#endif
             double ms=now()-wall;
             assert(equal(expected.begin(),expected.end(),result));
             if(rep<0&&mode!=0)checkState(mode==2?metalState:check);

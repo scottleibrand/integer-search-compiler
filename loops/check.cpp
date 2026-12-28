@@ -5,10 +5,7 @@
 #include <cstdio>
 #include <fstream>
 #include <vector>
-#ifdef __OBJC__
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-#endif
+#include "native.hpp"
 #include "scan.hpp"
 using namespace std;
 template<class T> vector<T> read_array(ifstream& input,size_t n){
@@ -33,10 +30,12 @@ int main(){
             assert(i==count++ && (bits|(uint32_t(pass)<<31))==expected[i]);
         });
     assert(count==n);
-#ifdef __OBJC__
+#ifdef ISC_METAL
     @autoreleasepool {
-        auto d=MTLCreateSystemDefaultDevice();assert(d);
+        auto d=metal_device();
+        if(!d)return 77;
         auto q=[d newCommandQueue];
+        if(!q)return 77;
         NSError* err=nil;
         auto source=[NSString stringWithContentsOfFile:@"scan.metal" encoding:NSUTF8StringEncoding error:&err];
         auto lib=[d newLibraryWithSource:source options:nil error:&err];
@@ -61,5 +60,7 @@ int main(){
             for(unsigned i=0;i<n;i++)assert(((uint32_t*)out.contents)[i]==expected[i]);
         }
     }
+#else
+    return 77; // all CPU checks completed, Metal absent
 #endif
 }

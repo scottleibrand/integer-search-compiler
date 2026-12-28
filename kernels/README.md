@@ -1,6 +1,6 @@
 # Compiling finite searches and staged recurrences
 
-[Bounded input families and streaming](FAMILIES.md) · [Measurements](RESULTS.md) · [Four example functions](jobs.py) · [Compiler](compiler.py) · [CPU optimization](segments.py) · [Mac runner](runner.mm)
+[Bounded input families and streaming](FAMILIES.md) · [Measurements](RESULTS.md) · [Four example functions](jobs.py) · [Compiler](compiler.py) · [CPU optimization](segments.py) · [Benchmark runner](runner.mm)
 
 The common question is which work can be shared across inputs or across successive decisions. The [prime-power scan](../loops/README.md) can cache divisibility by residue. Three other searches can assign one independent case to each worker. The battery optimizer shares a table of previous decisions across many possible charge levels. The same Python frontend in this folder handles both independent cases and tables. A [single command](../emit.py) also routes bounded generator loops to the earlier divisibility compiler.
 
@@ -30,12 +30,14 @@ python3 -B ../emit.py ../loops/search.py out/scan
 python3 -B compare.py
 ~~~
 
-For the full replay use a Mac with Metal, Xcode command-line tools and a local clone of [squarefree-remainders](https://github.com/scottleibrand/squarefree-remainders/tree/5f2c287da05faae72e0ac2b982b825dd97e15c3c) containing that revision. The benchmark runs trusted Python from the pinned commit, compiles in a temporary directory and removes intermediates on exit.
+For the full replay use a C++20 compiler and a local Git clone of [squarefree-remainders](https://github.com/scottleibrand/squarefree-remainders/tree/5f2c287da05faae72e0ac2b982b825dd97e15c3c) containing that revision. The benchmark runs trusted Python from the pinned commit, compiles in a temporary directory and removes intermediates on exit.
 
 ~~~sh
 python3 -B run.py --repo /path/to/squarefree-remainders --rounds 36 > replay.txt
 python3 -B compare.py replay.txt
 ~~~
+
+CPU comparisons work without a GPU. The runner includes Metal automatically when supported and prints n/a for unavailable timings. Use `--cpu-only` for an explicit CPU build. See [the backend replay](replays/README.md).
 
 Append `--only charge` to the benchmark command for the full and reduced table comparisons alone. To add a new job, supply its loop, input packing and a reference answer for each case. Standalone emission needs only the loop and dimensions. The benchmark also needs a matching C++ control in [baselines.hpp](baselines.hpp).
 
