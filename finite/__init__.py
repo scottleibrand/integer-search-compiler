@@ -5,6 +5,7 @@ from views import Factored
 from .frontend import Extract, Limit, BudgetError, body
 from .solve import eliminate, Answer
 from .bitsets import rows, decode, optimize
+from .sums import compile_sum, count_progressions
 
 
 class Search:
@@ -65,12 +66,27 @@ class Search:
     def maximum(self):
         return self._solve(self.scores, True)
 
+    def _sum_count(self):
+        if len(self.limits) == 1 and not self.gates and self._masks is None:
+            answer = count_progressions(self.limits[0], self.sizes, self.budget)
+            if answer is not None:
+                count, period = answer
+                self.stats = dict(method="periodic-sum" if period else "prefix-sum", period=period)
+                return count
+        return None
+
     def count(self):
+        count = self._sum_count()
+        if count is not None:
+            return count
         if self.limits:
             return sum(mask.bit_count() for mask in self._bits()[0])
         return self._solve(()).count
 
     def exists(self):
+        count = self._sum_count()
+        if count is not None:
+            return count != 0
         if self.limits:
             return any(self._bits()[0])
         return self._solve(()).count != 0

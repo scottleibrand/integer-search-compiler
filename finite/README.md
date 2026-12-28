@@ -43,6 +43,8 @@ After grouping, the solver repeatedly chooses the variable with the smallest imm
 
 ### Additive limits and ordered results
 
+[Exact sums over ranges](SUMS.md) can bypass the split for counting or existence under one arithmetic-progression limit. The direct range API also handles ordered ranks without materializing large domains.
+
 For constraints such as `sum(cost[i][x[i]] for i in range(n)) <= cap`, the [packed solver](bitsets.py) looks for a balanced cut where each summand belongs to one side. Simple predicates may cross the cut. For each prefix it stores a bit per suffix. A sorted sweep of the two sets of subtotals produces all compatible suffixes for each cap. Intersecting those masks gives the feasible pairs. Enumerating the set bits preserves input order.
 
 If the score also separates at the cut, each suffix has a fixed rank by score. Encode ranks in binary with one mask per digit. For each feasible row, start at the most significant digit and keep only zeroes whenever any remain. This preserves every tie for the best suffix. Adding the prefix score and comparing across rows gives the global optimum. A score crossing the cut falls back to scoring surviving pairs within budget. This method uses Python integers regardless of the elimination backend.
