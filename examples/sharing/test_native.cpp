@@ -25,5 +25,23 @@ int main() {
             tests += 2;
         }
     }
+    // Check every retained entry, including padding before target zero.
+    int weights[] = {3, 7, 7, 11, 13};
+    constexpr int width = 41;
+    std::vector<W> dp(8192, 0);
+    dp[0] = 1;
+    for (int w : weights)
+        for (int i = w; i < 8192; ++i) dp[i] += dp[i-w];
+    for (int n = 0; n < 8192; n += 11) {
+        U values[2*width] = {};
+        int bits = n < 4096 ? 64 : 128;
+        assert(!word_weighted(n, 5, weights, width, bits, values));
+        for (int j = 0; j < width; ++j) {
+            int i = n-width+1+j;
+            W got = W(values[j+width])<<64 | values[j];
+            assert(got == (i<0 ? 0 : dp[i]));
+            ++tests;
+        }
+    }
     std::cout << tests << " sanitizer comparisons passed\n";
 }

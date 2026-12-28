@@ -46,4 +46,4 @@ c++ -std=c++20 -O1 -fsanitize=address,undefined -fno-sanitize-recover=all exampl
 ASAN_OPTIONS=detect_leaks=0 /tmp/isc-word-sanitize
 ~~~
 
-The final command checks 96,280 native answers with address and undefined-behavior sanitizers. Leak detection was disabled on this traced host. The [C++ implementation](../../finite/word.cpp) uses unsigned 128-bit arithmetic. Its bridge, memory operations, planner and machine code are tested separately from the Lean model.
+The final command checks 126,825 native rank and weighted answers with address and undefined-behavior sanitizers. Leak detection was disabled on this traced host. The [C++ implementation](../../finite/word.cpp) uses unsigned 128-bit arithmetic. Its bridge, memory operations, planner and machine code are tested separately from the Lean model.

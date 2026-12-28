@@ -7,6 +7,7 @@ from .solve import eliminate, Answer
 from .bitsets import rows, decode, optimize
 from .sums import compile_sum, count_box_le, count_progressions
 from .rank_queries import rank_batch
+from .weighted import weighted_counts
 
 
 class Search:

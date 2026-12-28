@@ -241,3 +241,42 @@ API int word_ranks(int m, int width, int last, int size, const U* queries, U* ou
         return 0;
     } catch (const std::bad_alloc&) { return 2; }
 }
+
+// The initial window ends at target zero. Appending a bit interleaves
+// zeros, applies each (1+x^w) once, then retains the new window.
+template<class T>
+static void binary_window(U n, int d, const int* weights, int width, U* result) {
+    std::vector<T> row(width,0), scratch(2*width);
+    row.back()=1;
+    for (int i=int(std::bit_width(n))-1; i>=0; --i) {
+        for (int j=0; j<width; ++j) {
+            scratch[2*j]=row[j];
+            scratch[2*j+1]=0;
+        }
+        for (int j=0; j<d; ++j)
+            for (int k=2*width-1; k>=weights[j]; --k)
+                scratch[k]+=scratch[k-weights[j]];
+        int start=width-1+int((n>>i)&1);
+        std::copy_n(scratch.begin()+start,width,row.begin());
+    }
+    for (int i=0; i<width; ++i) {
+        result[i]=U(row[i]);
+        if constexpr (sizeof(T)>8) result[i+width]=U(row[i]>>64);
+    }
+}
+
+API int word_weighted(U n, int d, const int* weights, int width, int bits, U* result) {
+    if (width<=0 || width>1000000 || d<=0 || d>width ||
+        (bits!=64 && bits!=128) || U(d)*std::bit_width(n)>=U(bits)) return 1;
+    int sum=0;
+    for (int j=0; j<d; ++j) {
+        if (weights[j]<1 || weights[j]>width-sum) return 1;
+        sum+=weights[j];
+    }
+    if (sum!=width) return 1;
+    try {
+        if (bits==64) binary_window<U>(n,d,weights,width,result);
+        else binary_window<W>(n,d,weights,width,result);
+        return 0;
+    } catch (const std::bad_alloc&) { return 2; }
+}

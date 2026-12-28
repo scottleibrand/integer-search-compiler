@@ -21,8 +21,9 @@ def library():
         raise RuntimeError("unsupported C ABI")
     lib.word_prefix.argtypes = [i, i, p, i, i, i, p]
     lib.word_ranks.argtypes = [i, i, i, i, p, p]
+    lib.word_weighted.argtypes = [C.c_uint64, i, p, i, i, p]
     lib.word_pairs.argtypes = [i, i, i, i, p, p, p, p, p, i]
-    for f in (lib.word_prefix, lib.word_pairs, lib.word_ranks):
+    for f in (lib.word_prefix, lib.word_pairs, lib.word_ranks, lib.word_weighted):
         f.restype = i
     return lib, info
 
