@@ -49,3 +49,14 @@ The [multiset planner](../../examples/multisets/README.md) can infer a
 common reference even without an edit log. Inspect its report. Compare
 against caching by sorted capacities and, when available, updating a known
 base directly. Include independent verification time when pricing delegation.
+
+For a trusted Python fixture with repeated calls, use
+[runtime discovery](../../examples/runtime/README.md). Import any target
+libraries first. Scope the current-thread observer to the application.
+Inspect report, reuse hints and declines. Never auto-enable a review-only
+lead. Tune only pure, tractable calls. Supply expected batches and check
+whether the observed cache temperature matches deployment. Inspect losing
+routes and startup costs. Release snapshots, compare the selected plan on
+fresh inputs and test changed bindings, guard failure and fallback.
+Include the per-function Lean certificate for supported pair expressions
+and distinguish model proofs from measured Python/native behavior.

@@ -1,0 +1,667 @@
+{
+  "python": "3.12.14",
+  "arch": "x86_64",
+  "versions": {
+    "numpy": "2.3.5",
+    "scipy": "1.17.0",
+    "sympy": "1.14.0",
+    "scikit-learn": "1.8.0"
+  },
+  "wilcoxon": {
+    "instrumented_ns": 224060337,
+    "observations": {
+      "function": "_get_wilcoxon_distr",
+      "module": "scipy.stats._hypotests",
+      "kind": "signed_rank",
+      "captured": 16,
+      "declined": 0,
+      "inclusive_ns": 168440400,
+      "distinct": 16,
+      "duplicate_calls": 0,
+      "distinct_per_argument": [
+        16
+      ],
+      "shared_steps": 5640
+    },
+    "selection": {
+      "kind": "signed_rank",
+      "source_sha256": "342a6c915299948aeeee25c375702b290e122c011970c67e37cd4bc6f6e6e1c4",
+      "batches": 250,
+      "captured": 16,
+      "timings": {
+        "original": {
+          "first_ns": 183382065,
+          "samples_ns": [
+            156032295,
+            162501264,
+            159870827,
+            154486928,
+            157037566
+          ],
+          "median_ns": 157037566,
+          "setup_ns": 26344499,
+          "predicted_ns": 39285735999,
+          "details": {}
+        },
+        "shared-numpy": {
+          "first_ns": 42298138,
+          "samples_ns": [
+            13323551,
+            13033046,
+            12135914,
+            13907906,
+            11942664
+          ],
+          "median_ns": 13033046,
+          "setup_ns": 29265092,
+          "predicted_ns": 3287526592,
+          "details": {}
+        },
+        "signed-native": {
+          "first_ns": 597481827,
+          "samples_ns": [
+            3363405,
+            2957867,
+            4679614,
+            2552771,
+            5215637
+          ],
+          "median_ns": 3363405,
+          "setup_ns": 594118422,
+          "predicted_ns": 1434969672,
+          "details": {}
+        }
+      },
+      "rejected": {},
+      "selected": "signed-native",
+      "calibration_ns": 1722629124
+    },
+    "holdout": [
+      465,
+      480
+    ],
+    "measures": {
+      "ns": {
+        "original": [
+          348981970,
+          324991964,
+          376133593,
+          360672132,
+          359801585,
+          349066763,
+          365316613
+        ],
+        "selected": [
+          22410041,
+          20928372,
+          21915025,
+          21925230,
+          33829532,
+          22602333,
+          23096730
+        ],
+        "numpy": [
+          36834710,
+          34236424,
+          32013292,
+          35926381,
+          39213464,
+          32491019,
+          35964247
+        ],
+        "primed": [
+          6951454,
+          8164437,
+          9328118,
+          7542683,
+          12960670,
+          10884603,
+          7584301
+        ]
+      },
+      "median_ns": {
+        "original": 359801585,
+        "selected": 22410041,
+        "numpy": 35926381,
+        "primed": 8164437
+      }
+    }
+  },
+  "ranks": {
+    "instrumented_ns": 54229677,
+    "observations": {
+      "function": "count_box_le",
+      "module": "finite.sums",
+      "kind": "box",
+      "captured": 32,
+      "declined": 0,
+      "inclusive_ns": 26770400,
+      "distinct": 32,
+      "duplicate_calls": 0,
+      "distinct_per_argument": [
+        1,
+        32,
+        32
+      ],
+      "short_dimensions": 1
+    },
+    "selection": {
+      "kind": "box",
+      "source_sha256": "f603ccdc658c5704bf9687465269367b38d524cf4ab8ff9bfecfe58c9aebeb41",
+      "batches": 500,
+      "captured": 32,
+      "timings": {
+        "original": {
+          "first_ns": 22309961,
+          "samples_ns": [
+            22898035,
+            22884194,
+            25863347,
+            24668633,
+            23887767
+          ],
+          "median_ns": 23887767,
+          "setup_ns": 0,
+          "predicted_ns": 11943883500,
+          "details": {}
+        },
+        "rank-native": {
+          "first_ns": 2432418795,
+          "samples_ns": [
+            239151,
+            240572,
+            119099,
+            231169,
+            274033
+          ],
+          "median_ns": 239151,
+          "setup_ns": 2432179644,
+          "predicted_ns": 2551755144,
+          "details": {
+            "builds": 1,
+            "users": 32,
+            "corrections": 0,
+            "independent": 0
+          }
+        },
+        "rank-scalar-native": {
+          "first_ns": 945615,
+          "samples_ns": [
+            559603,
+            724992,
+            604190,
+            609898,
+            639223
+          ],
+          "median_ns": 609898,
+          "setup_ns": 2432179644,
+          "predicted_ns": 2737128644,
+          "details": {}
+        }
+      },
+      "rejected": {},
+      "selected": "rank-native",
+      "calibration_ns": 2580574806
+    },
+    "holdout": 32,
+    "measures": {
+      "ns": {
+        "original": [
+          23616528,
+          24063050,
+          30698883,
+          27052334,
+          27714281,
+          24269922,
+          27071472
+        ],
+        "selected": [
+          263678,
+          160892,
+          111889,
+          266722,
+          197998,
+          135825,
+          205329
+        ],
+        "rank-native": [
+          131618,
+          114442,
+          132320,
+          118799,
+          309997,
+          367784,
+          365170
+        ],
+        "rank-scalar-native": [
+          527504,
+          678833,
+          771142,
+          1470275,
+          768017,
+          684371,
+          608697
+        ]
+      },
+      "median_ns": {
+        "original": 27052334,
+        "selected": 197998,
+        "rank-native": 132320,
+        "rank-scalar-native": 684371
+      }
+    }
+  },
+  "inventory": {
+    "instrumented_ns": 123261861,
+    "observations": {
+      "function": "nC",
+      "module": "sympy.functions.combinatorial.numbers",
+      "kind": "inventory",
+      "captured": 90,
+      "declined": 0,
+      "inclusive_ns": 92184299,
+      "distinct": 53,
+      "duplicate_calls": 37,
+      "distinct_per_argument": [
+        53,
+        1
+      ],
+      "inventory_shapes": 53,
+      "different_capacities": 88
+    },
+    "selection": {
+      "kind": "inventory",
+      "source_sha256": "7ccf285ded40c9f0699a598b723bfc379cfb6802565c20debcfae0a6dc6baac1",
+      "batches": 500,
+      "captured": 90,
+      "timings": {
+        "original": {
+          "first_ns": 85658152,
+          "samples_ns": [
+            84491023,
+            98981143,
+            75278796,
+            80760494,
+            104654931
+          ],
+          "median_ns": 84491023,
+          "setup_ns": 1167129,
+          "predicted_ns": 42246678629,
+          "details": {}
+        },
+        "memo": {
+          "first_ns": 57248023,
+          "samples_ns": [
+            44648742,
+            66564368,
+            42380235,
+            47230111,
+            69275812
+          ],
+          "median_ns": 47230111,
+          "setup_ns": 10017912,
+          "predicted_ns": 23625073412,
+          "details": {}
+        },
+        "shared-inventory": {
+          "first_ns": 1814914,
+          "samples_ns": [
+            1225026,
+            17233612,
+            1260939,
+            1697508,
+            1477125
+          ],
+          "median_ns": 1477125,
+          "setup_ns": 337789,
+          "predicted_ns": 738900289,
+          "details": {
+            "tables": 1,
+            "distinct": 53,
+            "inferred_bases": 1,
+            "checked_proposals": 0
+          }
+        }
+      },
+      "rejected": {},
+      "cache_delta": {
+        "hits": 0,
+        "misses": 90
+      },
+      "calibration_cache": "fresh",
+      "selected": "shared-inventory",
+      "calibration_ns": 883715366
+    },
+    "holdout": 90,
+    "measures": {
+      "ns": {
+        "original": [
+          107994206,
+          80549035,
+          83798039,
+          78052955,
+          93950314,
+          74933986,
+          81569182
+        ],
+        "selected": [
+          1780142,
+          1845049,
+          2011580,
+          3418229,
+          1743526,
+          1294891,
+          1738159
+        ],
+        "memo": [
+          44509893,
+          43422795,
+          55453234,
+          42528698,
+          48164223,
+          53718060,
+          54986435
+        ],
+        "shared-inventory": [
+          1773251,
+          1737778,
+          1446970,
+          1537146,
+          1531808,
+          1452758,
+          1212577
+        ]
+      },
+      "median_ns": {
+        "original": 81569182,
+        "selected": 1780142,
+        "memo": 48164223,
+        "shared-inventory": 1531808
+      }
+    }
+  },
+  "inventory_warm": {
+    "instrumented_ns": 64458735,
+    "observations": {
+      "function": "nC",
+      "module": "sympy.functions.combinatorial.numbers",
+      "kind": "inventory",
+      "captured": 90,
+      "declined": 0,
+      "inclusive_ns": 3357356,
+      "distinct": 53,
+      "duplicate_calls": 37,
+      "distinct_per_argument": [
+        53,
+        1
+      ],
+      "inventory_shapes": 53,
+      "different_capacities": 88
+    },
+    "selection": {
+      "kind": "inventory",
+      "source_sha256": "7ccf285ded40c9f0699a598b723bfc379cfb6802565c20debcfae0a6dc6baac1",
+      "batches": 500,
+      "captured": 90,
+      "timings": {
+        "original": {
+          "first_ns": 301063,
+          "samples_ns": [
+            270908,
+            222004,
+            248013,
+            223006,
+            228965
+          ],
+          "median_ns": 228965,
+          "setup_ns": 72098,
+          "predicted_ns": 114554598,
+          "details": {}
+        },
+        "memo": {
+          "first_ns": 485672,
+          "samples_ns": [
+            475036,
+            456768,
+            537099,
+            485381,
+            538311
+          ],
+          "median_ns": 485381,
+          "setup_ns": 291,
+          "predicted_ns": 242690791,
+          "details": {}
+        },
+        "shared-inventory": {
+          "first_ns": 1379037,
+          "samples_ns": [
+            1305086,
+            1387621,
+            1306158,
+            1393760,
+            1205476
+          ],
+          "median_ns": 1306158,
+          "setup_ns": 72879,
+          "predicted_ns": 653151879,
+          "details": {
+            "tables": 1,
+            "distinct": 53,
+            "inferred_bases": 1,
+            "checked_proposals": 0
+          }
+        }
+      },
+      "rejected": {},
+      "cache_delta": {
+        "hits": 90,
+        "misses": 0
+      },
+      "calibration_cache": "warm",
+      "selected": "original",
+      "calibration_ns": 12715575
+    },
+    "holdout": 90,
+    "measures": {
+      "ns": {
+        "original": [
+          378350,
+          306201,
+          239261,
+          247913,
+          1778449,
+          222735,
+          307403
+        ],
+        "selected": [
+          234814,
+          478521,
+          248695,
+          478821,
+          494765,
+          280723,
+          289456
+        ],
+        "memo": [
+          667074,
+          612943,
+          913035,
+          796079,
+          578472,
+          1467010,
+          508656
+        ],
+        "shared-inventory": [
+          2551344,
+          1497446,
+          1513560,
+          1693712,
+          1528282,
+          1322302,
+          1548843
+        ]
+      },
+      "median_ns": {
+        "original": 306201,
+        "selected": 289456,
+        "memo": 667074,
+        "shared-inventory": 1528282
+      }
+    }
+  },
+  "pairs": {
+    "instrumented_ns": 424437120,
+    "observations": {
+      "function": "within",
+      "module": "examples.runtime.source",
+      "kind": "pairs",
+      "captured": 24,
+      "declined": 0,
+      "inclusive_ns": 368015581,
+      "distinct": 24,
+      "duplicate_calls": 0,
+      "distinct_per_argument": [
+        1,
+        1,
+        24
+      ],
+      "array_pairs": 1
+    },
+    "selection": {
+      "kind": "pairs",
+      "source_sha256": "7e0e6897088dedcded46ec0f04f74851169916fc4011a779c423d3ea7f801212",
+      "batches": 500,
+      "captured": 24,
+      "timings": {
+        "original": {
+          "first_ns": 24894835,
+          "samples_ns": [
+            23634020,
+            23894927,
+            24516691,
+            38707006,
+            23987917
+          ],
+          "median_ns": 23987917,
+          "setup_ns": 906918,
+          "predicted_ns": 11994865418,
+          "details": {}
+        },
+        "bisect": {
+          "first_ns": 1878954,
+          "samples_ns": [
+            1293786,
+            1644107,
+            1169366,
+            1329960,
+            1520620
+          ],
+          "median_ns": 1329960,
+          "setup_ns": 548994,
+          "predicted_ns": 665528994,
+          "details": {}
+        },
+        "shared-sort": {
+          "first_ns": 1119180,
+          "samples_ns": [
+            1110968,
+            1197559,
+            1164760,
+            1199442,
+            1411515
+          ],
+          "median_ns": 1197559,
+          "setup_ns": 0,
+          "predicted_ns": 598779500,
+          "details": {}
+        },
+        "sum-histogram": {
+          "first_ns": 1014311,
+          "samples_ns": [
+            940809,
+            889511,
+            972587,
+            1359685,
+            832144
+          ],
+          "median_ns": 940809,
+          "setup_ns": 73502,
+          "predicted_ns": 470478002,
+          "details": {}
+        }
+      },
+      "rejected": {},
+      "certificate_sha256": "e074e476ea3e268889ae29f8ba16a234cf7b4fb5fe132b527717c6a562be10a7",
+      "proof_ns": 1281886849,
+      "selected": "sum-histogram",
+      "calibration_ns": 1463969311
+    },
+    "holdout": 28,
+    "measures": {
+      "ns": {
+        "original": [
+          29782860,
+          27577059,
+          26931639,
+          26581317,
+          27226006,
+          26839739,
+          27952850
+        ],
+        "selected": [
+          453139,
+          451616,
+          419928,
+          444195,
+          519138,
+          376642,
+          356151
+        ],
+        "bisect": [
+          978987,
+          829650,
+          882891,
+          793656,
+          869521,
+          826436,
+          787627
+        ],
+        "shared-sort": [
+          1012358,
+          710519,
+          737931,
+          738932,
+          855540,
+          789509,
+          795819
+        ],
+        "sum-histogram": [
+          426438,
+          367197,
+          1094483,
+          344483,
+          433478,
+          437425,
+          444335
+        ],
+        "known-sorted": [
+          576526,
+          506659,
+          655416,
+          510465,
+          507361,
+          542925,
+          708807
+        ]
+      },
+      "median_ns": {
+        "original": 27226006,
+        "selected": 444195,
+        "bisect": 829650,
+        "shared-sort": 789509,
+        "sum-histogram": 433478,
+        "known-sorted": 542925
+      }
+    }
+  }
+}

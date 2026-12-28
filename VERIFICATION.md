@@ -4,6 +4,29 @@ The core compiler can emit Lean source alongside a plan. The checker verifies ma
 
 For example, a [batch](finite/BATCH.md) can turn 78 separate optimization problems into one pass over 864,000 assignments. The checker can validate the rearrangement by examining the local tables and small lists of adjustments. It does not have to enumerate 864,000 assignments or trust a performance heuristic.
 
+## Runtime discovery
+
+[Runtime.lean](isc/Runtime.lean) proves that choosing among guarded sound
+backends preserves the reference through fallback, that sufficient cache
+keys permit reuse, and that the modeled selector minimizes measured cost.
+The last claim is about a supplied list of costs. Timing accuracy and future
+performance are empirical.
+
+[Pair translation](isc/pair_source.py) emits a typed pair-loop predicate
+and a proposed normalization to the shared integer kernel. The generated
+Lean theorems `translated`, `port`, `sortedPort`, `histogramPort` and
+`sharedPort` check all integer inputs for that expression. The sorting
+and histogram routes require permutations or multiplicities representing
+their input lists. The model also proves the prefix and weight identities.
+The [tests](runtime_test.py) include changing the proposed sign and requiring
+Lean to reject it. Missing Lean or failed proof leaves the original route.
+
+The AST extractor, operational equivalence of Python loops to the typed
+source model, live binding checks, caches, serialization, library functions
+and actual Python/C++ execution are trusted or tested. A successful replay
+of sampled inputs adds differential evidence only. Other routes inherit
+their existing mathematical guarantees. [Usage and limits](examples/runtime/README.md).
+
 ## Shared weighted counts
 
 [Weighted.lean](finite/Weighted.lean) proves that each nonnegative vector

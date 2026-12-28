@@ -11,6 +11,22 @@ For broader searches, the [catalog](isc/catalog.py) exposes the other compiler
 backends and command-line tools. These require explicit modeling. A catalog
 entry alone gives no assurance of equivalence to your source.
 
+## Find related calls before modeling them
+
+Use [runtime discovery](examples/runtime/README.md) when the reusable unit
+may span many requests. It complements the static scan. Import the relevant
+libraries and wrap a trusted fixture in `with isc.observe(paths="src") as trace:`.
+Then inspect `trace.report()`, `trace.reuse()` and `trace.candidates()`.
+Use `plan = trace.tune(fn, batches=100)` on a reviewed, tractable candidate
+to compare eligible routes for 100 expected batches. Call `trace.clear()`
+to release observations. Time `plan.batch(requests)` on fresh positional
+argument tuples. The observer itself never replaces a live call.
+
+The selector uses explicit adapters and Python/native backends.
+For supported pair expressions it first replays a source-specific Lean
+certificate. Each path has a [documented trust boundary](VERIFICATION.md#runtime-discovery).
+This is a separate interface from Suite and its compiled Lean worker.
+
 ## Five-minute trial
 
 Use a trusted checkout on Linux, CPython 3.12, Lean 4.35.0 on PATH and a C

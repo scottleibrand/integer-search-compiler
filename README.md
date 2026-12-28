@@ -12,6 +12,21 @@ For batches with changing limits, the [multiset planner](examples/multisets/READ
 can infer a common inventory from the requests, reuse one polynomial across
 hundreds of distinct problems, and independently check proposed coefficients.
 
+## Find work to share at runtime
+
+[Observe a representative run](examples/runtime/README.md) to find repeated
+work even when all the arguments differ. The SDK can replay selected pure
+functions, compare the original with memoization and specialized algorithms,
+and choose a guarded route for new batches. It recognizes selected SciPy,
+SymPy and rank APIs and can generate a Lean proof for an individual integer
+pair-counting expression. Unknown functions produce review leads only.
+
+In a held-out, exact SciPy Wilcoxon call with 16 different sample sizes,
+runtime discovery selected a shared native recurrence. The full call took
+22.41 ms versus 359.80 ms originally and 35.93 ms with shared NumPy.
+A primed cache took 8.16 ms. Observation and calibration took 1.95 seconds.
+[Costs, cache effects and reproduction](examples/runtime/README.md#held-out-linux-results).
+
 ## Try the SDK on an existing function
 
 Run from a source checkout. Scanning reads Python syntax without importing the target or building a worker. You can also pass `--profile app.prof` with a trusted cProfile recording to prioritize functions by time spent.
@@ -46,6 +61,7 @@ Keep the suite open across calls to amortize setup. **If the original search wou
 
 | Workload | Where to start |
 |---|---|
+| Many similar calls occur inside an application | [Observe, select and replay](examples/runtime/README.md) on trusted inputs. Compare a held-out batch and retain the original on decline. |
 | An existing Python loop sums a linear expression, finds a first crossing, counts pairs or computes rank counts and cutoffs | [Check the five built-in rules](SDK.md#supported-source-shapes). Compare a wrapped function with your best implementation using `isc.assess`. |
 | A fast solver proposes a rank cutoff | [Check its answer independently](SDK.md#check-proposals-batch-calls-and-pin-the-application) and save a receipt for the application function. |
 | A new mathematical shortcut applies under specific conditions | [Write a plugin](SDK.md#add-a-plugin) with an input guard, a Lean model and a proof of equivalence on accepted inputs. |
