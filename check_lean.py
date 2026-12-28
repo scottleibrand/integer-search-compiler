@@ -116,6 +116,10 @@ def examples(mathlib):
         yield 'BadLookup',scan.certificate(),True
         scan.lookup[0] ^= 1
         yield 'Period',scan.period_certificate(),False
+        wide = parse(text.replace('2*x + 1','255*x + 1')).plan([5,7,257])
+        assert not wide.pack_low
+        wide.pack_low = True
+        yield 'BadPackedBound',wide.certificate(),True
         yield 'Scalar',Program([('vp','x**5*y',2,32),('mod','(x+1)//7',17),
                                ('vp','x+y',3,4),('exact','abs(y)+(x & 13)')]).certificate(),False
     import sys

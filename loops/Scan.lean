@@ -113,4 +113,42 @@ theorem combine (masks : List ℕ) (j : ℕ) :
 
 #print axioms valid_dot
 #print axioms combine
+
+def packedFits (scale bias : ℕ) (w : List ℕ) :=
+  decide (scale*(2^24-1) + bias + 255*(w.drop 3).sum < 2^32)
+
+theorem low_bytes (x : ℕ) :
+    x % 2^24 = x % 256 + 256*(x / 256 % 256) + 65536*(x / 65536 % 256) := by
+  omega
+
+/-- The first three bytes can be combined before visiting any modulus.
+    The other five weights are the original reduced coefficients. -/
+theorem packed_dot (scale bias q b0 b1 b2 rest : ℕ) :
+    (scale*(b0+256*b1+65536*b2) + bias + rest) ≡
+      (bias%q + b0*(scale%q) + b1*((scale*256)%q) +
+        b2*((scale*65536)%q) + rest) [MOD q] := by
+  have reduced (x : ℕ) : x % q ≡ x [MOD q] := Nat.mod_mod ..
+  have h := ((((reduced bias).add ((reduced scale).mul_left b0)).add
+      ((reduced (scale*256)).mul_left b1)).add
+      ((reduced (scale*65536)).mul_left b2)).add (Nat.ModEq.refl rest)
+  exact (show scale*(b0+256*b1+65536*b2)+bias+rest =
+    bias+b0*scale+b1*(scale*256)+b2*(scale*65536)+rest by ring) ▸ h.symm
+
+/-- The compile-time bound covers every packed input, before reduction. -/
+theorem packed_bound (scale bias lo : ℕ) (bytes : ℕ → ℕ) (w : List ℕ)
+    (l : lo < 2^24) (h : ∀ j, bytes j ≤ 255) :
+    scale*lo + bias + dot (w.zipIdx.map fun a => (bytes (a.2+3),a.1)) ≤
+      scale*(2^24-1) + bias + 255*w.sum := by
+  have bound (v : List ℕ) (i : ℕ) :
+      dot ((v.zipIdx i).map fun a => (bytes (a.2+3),a.1)) ≤ 255*v.sum := by
+    induction v generalizing i with
+    | nil => simp [dot]
+    | cons x xs ih =>
+      simp only [List.zipIdx_cons, List.map_cons, dot, List.sum_cons, Nat.mul_add]
+      exact Nat.add_le_add (Nat.mul_le_mul_right x (h (i+3))) (ih _)
+  exact Nat.add_le_add (Nat.add_le_add_right (Nat.mul_le_mul_left scale (by omega)) bias) (bound w 0)
+
+#print axioms low_bytes
+#print axioms packed_dot
+#print axioms packed_bound
 end ScanProof

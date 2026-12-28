@@ -141,6 +141,10 @@ class Plan:
                        for q in qs[:self.split])
         self.lookup=[]
         self.rows=[]
+        # Fold three bytes into a shared value only when the larger
+        # unreduced coefficients still fit in every Metal accumulator.
+        low_max=spec.scale*(2**24-1)+spec.bias
+        self.pack_low=True
         for i,q in enumerate(qs):
             off=len(self.lookup)
             if i<self.split:
@@ -154,6 +158,8 @@ class Plan:
             bias=spec.bias%q
             if bias+255*sum(w)>2**32-1:
                 raise ValueError('Metal byte dot product needs a wider accumulator')
+            if low_max+255*sum(w[3:])>=2**32:
+                self.pack_low=False
             if spec.scale*(q-1)+spec.bias>=2**32:
                 raise ValueError('CPU affine residue exceeds 32 bits')
             self.rows.append((q,(1<<32)//q,*w,off if i<self.split else 0,bias))
@@ -208,6 +214,9 @@ class Plan:
             q,inv,*w,off,bias=row
             code.append(f'theorem row{i} : validRow {s.scale} {s.bias} {q} {inv} {bias} '
                         f'{w} = true := by decide +kernel')
+            if self.pack_low:
+                code.append(f'theorem packed{i} : packedFits {s.scale} {s.bias} {w} '
+                            '= true := by decide +kernel')
             if i<self.split:
                 pairs=[]
                 for r,v in enumerate(self.lookup[off:off+q]):
@@ -295,14 +304,19 @@ void cpu_scan(uint32_t n,const uint64_t* xs,const uint32_t* valid,const Entry* t
 
     def metal(self):
         s=self.spec
-        dot=' + '.join(f'b{j}*t[k].w[{j}]' for j in range(8))
-        unpack='\n  '.join(f'uint b{j}=(v[{j//4}]>>{8*(j%4)}u)&255u;' for j in range(8))
+        indices=range(3 if self.pack_low else 0,8)
+        seed='low' if self.pack_low else 't[k].bias'
+        dot=seed+''.join(f' + b{j}*t[k].w[{j}]' for j in indices)
+        parts=[f'uint b{j}=(v[{j//4}]>>{8*(j%4)}u)&255u;' for j in indices]
+        if self.pack_low:
+            parts.append(f'uint low={s.scale}u*(v[0]&16777215u)+{s.bias}u;')
+        unpack='\n  '.join(parts)
         def loop(lo,hi,hit):
             if lo==hi:return ''
             return f'''
   for(uint k={lo}u+lane;k<{hi}u;k+=stride){{
     uint q=t[k].q;
-    uint a=t[k].bias + {dot};
+    uint a={dot};
     uint r=a-mulhi(a,t[k].inv)*q;
     r=r>=q?r-q:r;
     mask |= {hit};
