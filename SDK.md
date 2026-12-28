@@ -111,11 +111,20 @@ on a miss are accepted. It works in methods and nested functions if the
 loop uses only parameters. `--explain` gives a line and reason for each function
 with a loop that was left alone.
 
-Every rewrite is first run against the original on up to 400 small random inputs. Only
-the recognized arithmetic executes. A loop whose constants make even those runs
-too long, such as `range(1000000000)`, is declined. `--prove` also requires a Lean proof, for all
-integers, that the loop model equals the emitted expression. `--export FILE`
-creates a new proof file and refuses to overwrite an existing path.
+The emitter compares each rewrite on up to 400 small random inputs. Only
+recognized arithmetic runs. By default it skips trials beyond a five-million
+iteration budget per function and declines loops with too few remaining
+nonempty trials.
+
+Use `--prove` (Python API `emit.rewrite(source, verify=True)`) for large fixed
+bounds such as `range(1000000000)`. In over-budget trials a second calculation
+uses the original bounds and one-iteration body. It pairs endpoints for affine
+sums or binary-searches a rising comparison after checking the endpoints.
+A binary search wider than 512 bits is declined. The CLI reports these
+probes separately. Emission requires Lean to prove the modeled result for all
+integer inputs. A failed proof produces no patch. `--export FILE` writes
+a new proof file without overwriting an existing path. Export alone does
+not enable large-range probes.
 
 Before checking or exporting a proof, the emitter rebuilds the Python from
 the model and checks that it matches both the code tested and the lines

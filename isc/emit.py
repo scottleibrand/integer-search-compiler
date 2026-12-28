@@ -574,36 +574,105 @@ def splice(source, fn, loop, int_only):
     return ''.join(rows[:body[0].lineno-1]+new+rows[stop:])
 
 
+def isolated(fn, body):
+    f = copy.deepcopy(fn)
+    f.decorator_list, f.returns, f.body = [], None, body
+    if hasattr(f, 'type_params'):
+        f.type_params = []
+    f.args.defaults, f.args.kw_defaults = [], [None]*len(f.args.kwonlyargs)
+    for a in ast.walk(f.args):
+        if isinstance(a, ast.arg):
+            a.annotation = None
+    space = {}
+    exec(compile(ast.fix_missing_locations(ast.Module([f], [])), '<isc emit>', 'exec', dont_inherit=True), space)
+    return space[fn.name]
+
+
 def callables(fn, loop):
     """The original and the bare fast path, without decorators, defaults or annotations."""
-    def build(body):
-        f = copy.deepcopy(fn)
-        f.decorator_list, f.returns, f.body = [], None, body
-        if hasattr(f, 'type_params'):
-            f.type_params = []
-        f.args.defaults, f.args.kw_defaults = [], [None]*len(f.args.kwonlyargs)
-        for a in ast.walk(f.args):
-            if isinstance(a, ast.arg):
-                a.annotation = None
-        space = {}
-        exec(compile(ast.fix_missing_locations(ast.Module([f], [])), '<isc emit>', 'exec', dont_inherit=True), space)
-        return space[fn.name]
     head = [f'from bisect import {h}' for h in ('bisect_left', 'bisect_right') if h in loop.answer]
     fast = ast.parse('\n'.join(['def f():']+['    '+x for x in head+loop.setup+['return '+loop.answer]])).body[0].body
-    return build(copy.deepcopy(fn.body)), build(fast)
+    return isolated(fn, copy.deepcopy(fn.body)), isolated(fn, fast)
+
+
+def range_probe(fn, loop):
+    """Extract the original bounds, initial value or miss, and one iteration.
+
+    Only called after structural recognition. Use source statements directly,
+    independently of polynomial simplification or the generated root formula.
+    """
+    body = copy.deepcopy(body_of(fn)[0])
+    k = next(i for i, s in enumerate(body) if not isinstance(s, (ast.Assign, ast.AnnAssign)))
+    stmt = body[k]
+    name = fresh('_term', {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)}
+                 | {n.arg for n in ast.walk(fn) if isinstance(n, ast.arg)})
+    term = ast.parse('def f(i): pass').body[0]
+    term.name, term.args.args[0].arg = name, loop.i
+    if isinstance(stmt, ast.Return):
+        gen = stmt.value.args[0]
+        bounds, default = gen.generators[0].iter, ast.Constant(0)
+        term.body = [ast.Return(gen.elt)]
+    else:
+        steps = stmt.body
+        if isinstance(stmt, ast.For):
+            bounds = stmt.iter
+        else:
+            steps = steps[:-1]  # final counter increment
+            t = stmt.test
+            stop = t.comparators[0] if isinstance(t.left, ast.Name) and t.left.id == loop.i else t.left
+            if isinstance(t.ops[0], (ast.LtE, ast.GtE)):
+                stop = ast.BinOp(stop, ast.Add(), ast.Constant(1))
+            bounds = ast.Call(ast.Name('range', ast.Load()), [ast.Name(loop.i, ast.Load()), stop], [])
+        if loop.kind == 'sum':
+            acc, value = increment(steps[-1])
+            default = ast.Name(acc, ast.Load())
+        else:
+            value = steps[-1].test
+            default = (body[k+1].value if k+1 < len(body) else None) or ast.Constant(None)
+        term.body = steps[:-1] + [ast.Return(value)]
+    triple = ast.Tuple([bounds, default, ast.Name(name, ast.Load())], ast.Load())
+    return isolated(fn, body[:k]+[term, ast.Return(triple)])
+
+
+def probe_answer(kind, bounds, default, term):
+    """Endpoint pairing for affine sums, binary search for an affine predicate."""
+    lo, hi = bounds.start, bounds.stop
+    if bounds.step != 1:
+        raise Decline('unexpected range step in source probe')
+    if lo >= hi:
+        return default
+    if kind == 'sum':
+        return default + (hi-lo)*(term(lo)+term(hi-1))//2
+    if term(lo):
+        return lo
+    if not term(hi-1):
+        return default
+    # False at the first and true at the last implies a rising predicate.
+    if (hi-lo).bit_length() > 512:
+        raise Decline('range exceeds binary search probe budget')
+    hi -= 1
+    while hi-lo > 1:
+        mid = (lo+hi)//2
+        if term(mid):
+            hi = mid
+        else:
+            lo = mid
+    return hi
 
 
 def evaluate(p, values):
     return sum(c*prod(values[n] for n in m) for m, c in p.items())
 
 
-def compare(fn, loop, trials=400, seed=0):
+def compare(fn, loop, trials=400, seed=0, *, proof_pending=False):
     """Run both versions on small inputs. Only the recognized arithmetic is executed.
 
-    Constants in the source can make a loop long even so. Inputs that would exceed
-    the step budget are skipped, and the loop is declined if too few others remain.
+    Over-budget trials are skipped unless a Lean proof is required before
+    output. In that case, compare against an independent source probe.
     """
     slow, fast = callables(fn, loop)
+    probe = None
+    loop.probed = 0
     rng = random.Random(seed)
     a = fn.args
     budget, skipped, ran = STEPS, 0, 0
@@ -615,15 +684,25 @@ def compare(fn, loop, trials=400, seed=0):
                            else rng.randint(-size, size) if p in loop.ints else object())
         args = [value(p.arg) for p in a.posonlyargs+a.args]
         kw = {p.arg: value(p.arg) for p in a.kwonlyargs}
+        reference = slow
         if loop.kind != 'pairs':
             named = {**dict(zip([p.arg for p in a.posonlyargs+a.args], args)), **kw}
             size = max(0, evaluate(loop.hi[0], named) - evaluate(loop.lo[0], named))
             if size > budget:
-                skipped += 1
-                continue
-            budget -= size
-            ran += size > 0
-        x, y = slow(*args, **kw), fast(*args, **kw)
+                if not proof_pending:
+                    skipped += 1
+                    continue
+                if probe is None:
+                    probe = range_probe(fn, loop)
+                reference = probe
+                loop.probed += 1
+            else:
+                budget -= size
+                ran += size > 0
+        x = reference(*args, **kw)
+        if reference is probe:
+            x = probe_answer(loop.kind, *x)
+        y = fast(*args, **kw)
         if type(x) is not type(y) or x != y:
             raise AssertionError(f'{fn.name}{tuple(args)} returned {x!r} but the rewrite returned {y!r}')
     if skipped and ran < 5:
@@ -767,7 +846,15 @@ def files(paths):
         yield from sorted(p.rglob('*.py')) if p.is_dir() else [p]
 
 
-def rewrite(source, *, function=None, int_only=False):
+def rewrite(source, *, function=None, int_only=False, verify=False):
+    """Return rewritten Python. Large-range probes require a successful Lean proof."""
+    result = _prepare(source, function=function, int_only=int_only, proof_pending=verify)
+    if verify and result[1]:
+        prove([g.loop for g in result[1]])
+    return result
+
+
+def _prepare(source, *, function, int_only, proof_pending):
     """Return (new source, accepted rows, declined rows). Never executes the module."""
     tree = ast.parse(source)
     good, bad, edits = [], [], []
@@ -777,7 +864,7 @@ def rewrite(source, *, function=None, int_only=False):
         try:
             loop = convert(fn, outer, int_only=int_only)
             splice(source, fn, loop, int_only)
-            compare(fn, loop)
+            compare(fn, loop, proof_pending=proof_pending)
         except (SyntaxError, ValueError, RecursionError, OverflowError) as why:
             bad.append(dict(function=name, line=fn.lineno, reason=f'unsupported expression: {why}'))
             continue

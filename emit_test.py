@@ -382,12 +382,83 @@ def wrong():
         yield loop
 
 
+def large_ranges(lean_available):
+    source = """
+def total():
+    return sum([i for i in range(1000000000)])
+
+def threshold(a, k, miss):
+    for i in range(-5, 100000000000000000000):
+        z = a*i
+        if z >= k:
+            return i
+    return miss
+
+def accumulate(n, a):
+    t = a
+    i = -7
+    while 1000000000*n >= i:
+        z = (a-1)*i
+        t += z + 3
+        i += 1
+    return t
+
+def last():
+    i = 1
+    while i <= 1000000000:
+        if i > 999999999:
+            return i
+        i += 1
+    return -1
+"""
+    assert [g.function for g in one(source)[1]] == ['accumulate']
+    # Force the independent probe even at small sizes, then compare to real loops.
+    small = source.replace('100000000000000000000', '22').replace('1000000000', '20').replace('999999999', '19')
+    for fn in ast.parse(small).body:
+        loop = emit.convert(fn)
+        actual, _ = emit.callables(fn, loop)
+        probe = emit.range_probe(fn, loop)
+        for i in range(-5, 6):
+            args = [i, i+3, 'miss'][:len(fn.args.args)]
+            assert emit.probe_answer(loop.kind, *probe(*args)) == actual(*args)
+    fn = ast.parse(source).body[-1]
+    loop = emit.convert(fn)
+    loop.answer = '-1'
+    try:
+        emit.compare(fn, loop, proof_pending=True)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError('last hit was missed')
+    with TemporaryDirectory() as d:
+        path = Path(d)/'big.py'
+        path.write_text(source)
+        cmd = [sys.executable, '-m', 'isc', 'emit', str(path), '--prove', '--export', str(path.with_suffix('.lean'))]
+        r = subprocess.run(cmd, cwd=here, env={'PATH': d}, capture_output=True, timeout=20)
+        assert r.returncode and not r.stdout and b'Lean missing' in r.stderr and not path.with_suffix('.lean').exists(), r
+        if not lean_available:
+            return
+        r = subprocess.run(cmd, cwd=here, capture_output=True, timeout=60)
+        assert not r.returncode and b'large-range probes' in r.stderr, r
+        space = {}
+        exec(r.stdout, space)
+        assert space['total']() == 499999999500000000
+        assert space['last']() == 10**9
+        assert space['threshold'](1, 10**20-1, None) == 10**20-1
+        assert space['threshold'](1, 10**20, 'missing') == 'missing'
+        assert space['threshold'](-2, 10, None) == -5
+        assert space['threshold'](0, 1, None) is None
+        assert space['accumulate'](1, 1) == 1 + 3*(10**9 + 8)
+        assert space['accumulate'](-1, 2) == 2
+
+
 def main():
     loops = accepted()
     refused()
     fallback()
     patches()
     binding()
+    large_ranges(shutil.which("lean"))
     random_loops = fuzz()
     damaged = list(wrong())
     if not {'--lean', '--prove-all'}.intersection(sys.argv) and not shutil.which('lean'):
