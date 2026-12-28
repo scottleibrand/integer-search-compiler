@@ -37,3 +37,9 @@ For repeated calls, look for `shared_intermediate` in scan output. Compare
 Check order, duplicates, refusals, changed keys, different widths and breaks
 in the mathematical bound. Check against a prepared library control too.
 See [SDK.md](../../SDK.md#sharing-intermediate-results) for the proof interface.
+
+If exact matches are rare, rerun the scanner with `--opportunities`.
+A `review_only` finding is a lead for inspection, never a proof of
+equivalence. Check the real class and call site. Preserve ordering, duplicate
+coordinates and object semantics. Compare a direct library call before
+writing a new plugin. See the [SageMath trial](../../examples/sage/README.md).

@@ -4,6 +4,15 @@ The core compiler can emit Lean source alongside a plan. The checker verifies ma
 
 For example, a [batch](finite/BATCH.md) can turn 78 separate optimization problems into one pass over 864,000 assignments. The checker can validate the rearrangement by examining the local tables and small lists of adjustments. It does not have to enumerate 864,000 assignments or trust a performance heuristic.
 
+## Shared weighted counts
+
+[Weighted.lean](finite/Weighted.lean) proves that each nonnegative vector
+of the required length and weighted sum occurs exactly once for positive
+weights. It proves the binary recurrence, lookup for all positions of the
+final window and a bit-width bound. The [planner](finite/weighted.py)
+chooses between this and other methods. That choice, the concrete arrays,
+native execution and application adapters remain outside the proof.
+
 ## Guarded SDK checks
 
 The [SDK](SDK.md) supports three kinds of checks. Choose the one that matches the code you run.

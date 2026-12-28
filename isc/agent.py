@@ -8,22 +8,31 @@ import tokenize
 
 from . import build, matcher
 from .sites import identify
+from .discovery import opportunities as review_sites
 
 
-def scan(paths, *, profile=None, extra=()):
+def scan(paths, *, profile=None, extra=(), opportunities=False):
     rules = build.plugins(extra)
     templates = build.templates(rules)
     costs = {}
     if profile:
-        for (path, _, name), (_, calls, own, cumulative, _) in pstats.Stats(str(profile)).stats.items():
+        for (path, line, name), (_, calls, own, cumulative, _) in pstats.Stats(str(profile)).stats.items():
             key = (Path(path).resolve(), name)
-            costs.setdefault(key, []).append((calls, own, cumulative))
+            costs.setdefault(key, []).append((line, calls, own, cumulative))
     hits = []
     for source in paths:
         path = Path(source)
         for file in sorted(path.rglob('*.py')) if path.is_dir() else [path]:
             with tokenize.open(file) as f:
                 tree = ast.parse(f.read(), filename=str(file))
+            if opportunities:
+                for row in review_sites(tree,file):
+                    key = (file.resolve(), row['function'].split('.')[-1])
+                    samples = [v for v in costs.get(key,[]) if v[0]==row['function_line']]
+                    if len(samples)==1:
+                        _, calls, own, cumulative = samples[0]
+                        row.update(calls=calls, self_seconds=own, cumulative_seconds=cumulative)
+                    hits.append(row)
             for node in tree.body:
                 if not isinstance(node, ast.FunctionDef):
                     continue
@@ -42,7 +51,7 @@ def scan(paths, *, profile=None, extra=()):
                     row['reason'] = ('decorator or unsupported signature' if not matcher.shape(node)
                                      else 'no exact or normalized integer template')
                 if len(samples) == 1:
-                    calls, own, cumulative = samples[0]
+                    _, calls, own, cumulative = samples[0]
                     row.update(calls=calls, self_seconds=own, cumulative_seconds=cumulative)
                 hits.append(row)
     return sorted(hits, key=lambda r: -r.get('cumulative_seconds', 0))

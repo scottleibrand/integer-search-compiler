@@ -43,6 +43,33 @@ def inspect_profile():
         f = Path(d)/'unsafe.py'
         f.write_text('raise RuntimeError("executed scan target")\n')
         assert not isc.scan([f])
+        f.write_text('''
+raise RuntimeError("must not import")
+class Index:
+    def cardinality(self):
+        return int(sum(1 for _ in self))
+    def choices(self):
+        def inner(xs):
+            return len(list(xs))
+        return inner(self)
+def best(y,scores):
+    for t in sorted(set(scores)):
+        matrix = metrics.confusion_matrix(y, scores >= t)
+class Parent:
+    def __init__(self):
+        self.category = FiniteEnumeratedSets()
+    def __iter__(self):
+        yield 1
+''')
+        assert not isc.scan([f])
+        reviews = isc.scan([f],opportunities=True)
+        assert {r['function']:r['review_only'] for r in reviews} == {
+            'Index.cardinality':'count-by-iteration', 'Index.choices.inner':'materialized-count',
+            'best':'threshold-sweep', 'Parent.__iter__':'inherited-cardinality'}
+        assert all(r['candidate'] is None for r in reviews)
+        rows=isc.scan([hot.__file__],opportunities=True,profile=p)
+        assert any(r.get('shared_intermediate')=='rank_table' for r in rows)
+        assert rows[0]['function']=='cost' and rows[0]['calls']==1
 
 
 def rejected():

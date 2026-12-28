@@ -15,6 +15,8 @@ def main():
         cmd.add_argument('--plugin', action='append', default=[], type=Path)
         if name == 'scan':
             cmd.add_argument('paths', nargs='+')
+            cmd.add_argument('--opportunities', action='store_true',
+                             help='also show review-only expressions inside functions and methods')
             cmd.add_argument('--profile', help='trusted cProfile file')
         if name == 'check':
             cmd.add_argument("--fresh", action="store_true", help="bypass compiled worker cache")
@@ -27,7 +29,7 @@ def main():
                       explicit=[dict(name=k, entry=f, use=u, guide=d) for k,f,u,d in ROWS],
                       tools=[dict(command='python '+c+' --help', use=u, guide=d) for c,u,d in COMMANDS])
     elif args.command == 'scan':
-        result = scan(args.paths, profile=args.profile, extra=args.plugin)
+        result = scan(args.paths, profile=args.profile, extra=args.plugin, opportunities=args.opportunities)
     else:
         with Suite(extra=args.plugin, only=args.only, strict=True, cache=not args.fresh) as s:
             result = s.report

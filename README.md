@@ -19,6 +19,8 @@ python3 -m isc scan examples/guarded/hot.py
 python3 -m isc catalog
 ~~~
 
+To look inside methods and larger functions, add [`--opportunities`](SDK.md#find-opportunities-inside-methods). The scanner separates leads for manual review from functions that match a guarded rule. See [two examples in SageMath](examples/sage/README.md).
+
 The [example function](examples/guarded/hot.py) checks months one at a time until `slope * month + offset >= target`. With positive slope the SDK can calculate the first month directly. A negative slope sends the call back to the original loop.
 
 Run this example with Lean 4.35.0 and a C compiler on your path. The SDK has been tested on Linux x86-64 with CPython 3.12. Use `strict=True` during testing to surface setup errors.
@@ -46,6 +48,7 @@ Keep the suite open across calls to amortize setup. **If the original search wou
 | Many assignments have the same effect on a count or optimum | [Model a finite search](finite/README.md) to count ties, recover a witness or eliminate variables. |
 | Related requests repeat a sort or rebuild rank distributions | [Batch calls across functions](SDK.md#sharing-intermediate-results). The worker groups compatible requests and checks each reuse. [Compare 1,024 cutoff searches](examples/sharing/README.md). |
 | Scores change between solves or many questions share one search | [Update affected tables](finite/INCREMENTAL.md) or [compile queries together](finite/BATCH.md). |
+| You need counts for nearby weighted sums with a large period | [Compute a block of neighboring values](finite/WEIGHTED.md) by reading the bits of the largest target. |
 | You need a count or histogram without listing every solution | Select a model for [bounded sums](finite/SUMS.md), [ranges](finite/RANGES.md), [Boolean configurations](finite/CNF.md) or [overlapping sets](finite/PAIRS.md). |
 | A decision depends on a ratio or a changing budget | Compare [products and ratios](PRODUCTS.md) exactly or [find intervals with the same outcome](PATHS.md). |
 | A scan or recurrence needs native execution | Generate C++ for [search loops](loops/README.md) or [recurrences](kernels/README.md). Selected kernels also support Apple Metal. |

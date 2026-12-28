@@ -166,6 +166,23 @@ explicit selection and has different verification coverage.
 [Examples and measurements](examples/guarded/README.md) include a case where
 optimizing the existing native implementation was the better choice.
 
+## Find opportunities inside methods
+
+Use `python -m isc scan --opportunities src/` or
+`isc.scan(paths, opportunities=True)` to inspect expressions within
+functions, methods and nested functions. The optional pass flags counts
+by iteration, materialized counts such as `len(list(...))`, repeated
+confusion matrices in distinct-threshold loops, and iterators of finite
+Sage classes that may inherit a counting method. It reads syntax without
+importing the target. No candidate code is executed.
+
+A `review_only` row with `candidate: null` cannot enable a rule. Names
+can be shadowed, iteration can have side effects and an inherited method
+may already be efficient. Review the caller and profile real inputs.
+A profile time on an expression belongs to the enclosing function. Do
+not sum it across repeated leads. The [SageMath trial](examples/sage/README.md)
+shows how to turn a lead into an independently tested counting model.
+
 ## Supported source shapes
 
 The matcher uses a structural Python AST comparison, allowing local and
@@ -206,6 +223,8 @@ incremental edits and hardware selection.
 The library includes scalar projections, product cutoffs, parametric paths,
 budget decisions, finite elimination, sparse tails, Boolean counting, exact
 sums, connected coverage, word recovery, scans and recurrence families.
+Use `isc.technique("weighted")` for [large weighted sums](finite/WEIGHTED.md)
+and `isc.technique("rank_batch")` for [rank batches](finite/SUMS.md#shared-rank-queries).
 See [the verification guide](VERIFICATION.md) and each backend's guide.
 The [Boolean prototype](finite/CNF.md) has a separate interface because
 it certifies an individual answer and predicate over a small domain.
