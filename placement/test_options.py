@@ -28,11 +28,12 @@ def sample(rng):
              max_moves=rng.randrange(1, 4), pools={},
              objective=dict(peak_resources=rng.choice([["cpu"], ["ram"], ["cpu", "ram"]]),
                             peak_over=rng.choice(["all_hosts", "changed_hosts"])),
+             departure_credit={r: 0 for r in RESOURCES if rng.random() < .25},
              forbidden_assignments=[{v: rng.choice(hs) for v in rng.sample(list(vms), rng.randrange(1, 3))}
                                     for _ in range(rng.randrange(3))])
     members = [v for v in vms if vms[v]["service"] == "1"]
     placed = [v for v in members if vms[v]["current"]]
-    if len(members) > 1 and placed and not any("optional" in vms[v] for v in members) and rng.random() < .7:
+    if len(members) > 1 and placed and not any("optional" in vms[v] for v in members) and not s["departure_credit"] and rng.random() < .7:
         s["pools"] = {"1": dict(remove=rng.randint(1, min(len(placed), len(members)-1)))}
     return s
 
@@ -57,6 +58,10 @@ def judge(s, a, retired):
         return None
     over, moved = {}, [v for v in here if vms[v]["current"] not in (None, here[v])]
     touched, peak = set(), F(0)
+    def final(h, r):
+        if r in s["departure_credit"] and h not in retired:
+            return sum(old[v][r] for v in vms if h in (vms[v]["current"], here.get(v)))
+        return sum(size[v][r] for v in here if here[v] == h)
     if len(moved) > s["max_moves"]:
         over["max_moves"] = F(len(moved)-s["max_moves"], max(1, s["max_moves"]))
     for h in hosts:
@@ -66,11 +71,11 @@ def judge(s, a, retired):
             touched.add(h)
         for r in RESOURCES:
             cap = F(hosts[h][r])
-            before, after = sum(old[v][r] for v in was), sum(size[v][r] for v in now)
+            before, after = sum(old[v][r] for v in was), final(h, r)
             if no_worse and before > cap and h not in s["offline"]:
                 if after > before or any(size[v][r] for v in now-was):
                     return None
-            elif after > cap:
+            elif after > cap and h not in s["offline"]:
                 over["capacity", h, r] = (after-cap)/(cap or F(1, 2))
         for service, cap in s["service_caps"].items():
             n = {v for v in now if vms[v]["service"] == service}
@@ -88,7 +93,7 @@ def judge(s, a, retired):
         if h not in s["offline"] and (h in touched or s["objective"]["peak_over"] == "all_hosts"):
             for r in s["objective"]["peak_resources"]:
                 if F(hosts[h][r]):
-                    peak = max(peak, sum(size[v][r] for v in here if here[v] == h)/F(hosts[h][r]))
+                    peak = max(peak, final(h, r)/F(hosts[h][r]))
     # Fewer unplaced at the highest priority wins, then the next priority, and so on.
     lost = tuple(sum(v not in here and row.get("priority") == p for v, row in vms.items()) for p in (2, 1, 0))
     return (lost, sum(vms[v]["move_cost"] for v in moved), peak), over

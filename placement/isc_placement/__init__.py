@@ -51,7 +51,7 @@ class Model:
     def __init__(self, snapshot):
         fields(snapshot, ["hosts", "vms"], ["service_caps", "apart", "offline", "retire",
                                            "existing_violations", "forbidden_assignments", "max_moves",
-                                           "objective", "pools"])
+                                           "objective", "pools", "departure_credit"])
         self.snapshot = snapshot
         hosts, vms = snapshot["hosts"], snapshot["vms"]
         require(type(hosts) is dict and hosts and all(map(name, hosts)), "invalid hosts")
@@ -116,6 +116,12 @@ class Model:
         require(policy in ("forbid", "no_worse"), "invalid existing_violations")
         self.no_worse = policy == "no_worse"
         self.share(snapshot.get("pools", {}))
+        credit = snapshot.get("departure_credit", {})
+        require(type(credit) is dict and all(r in self.resources and type(n) is int and n in (0, 1)
+                for r, n in credit.items()), "invalid departure_credit")
+        # Resources whose measured load stays on a host after a VM leaves it.
+        self.sticky = {r for r, n in credit.items() if n == 0}
+        require(not (self.sticky and self.pools), "pools need departure credit")
         self.excuse()
 
     def share(self, pools):
@@ -191,6 +197,10 @@ def check(snapshot, plan):
     fields(a, [v for v in m.vms if v not in m.optional and v not in removed],
            [v for v in m.optional])
     loads = {h: dict.fromkeys(m.resources, Fraction(0)) for h in m.hosts}
+    for h in m.hosts:
+        for r in m.sticky if h not in retired else ():
+            loads[h][r] = m.start[h][r]
+            require(loads[h][r] <= m.limit[h][r], f"{h}: {r} capacity")
     counts = {}
     moves = cost = 0
     for v in sorted(a):
@@ -204,6 +214,8 @@ def check(snapshot, plan):
         counts[k] = counts.get(k, 0) + 1
         require(service not in m.caps or counts[k] <= m.slots(h, service), f"{h}: {service} cap")
         for r, x in m.demand[v].items():
+            if r in m.sticky and m.current[v] == h:
+                continue     # Already in the starting load.
             loads[h][r] += x
             require(loads[h][r] <= m.limit[h][r], f"{h}: {r} capacity")
     for v, u in m.apart:
@@ -258,7 +270,7 @@ class State:
             return "forbidden destination"
         others = self.on[h] - {leaving}
         for r, x in m.demand[v].items():
-            load = self.load[h][r] - (m.demand[leaving][r] if leaving else 0)
+            load = self.load[h][r] - (m.demand[leaving][r] if leaving and r not in m.sticky else 0)
             if x and load + x > m.limit[h][r]:
                 return f"{r} capacity"
         s = m.service[v]
@@ -275,12 +287,22 @@ class State:
         if src in self.on:
             self.on[src].remove(v)
             for r, x in self.m.demand[v].items():
-                self.load[src][r] -= x
+                if r not in self.m.sticky:
+                    self.load[src][r] -= x
         self.at[v] = h
         if h in self.on:
             self.on[h].add(v)
             for r, x in self.m.demand[v].items():
                 self.load[h][r] += x
+
+    def undo(self, v, h):
+        """Reverse put(v, ...), returning v to h."""
+        dest = self.at[v]
+        self.put(v, h)
+        for r in self.m.sticky:
+            self.load[dest][r] -= self.m.demand[v][r]
+            if h in self.on:
+                self.load[h][r] -= self.m.demand[v][r]
 
 
 def run_steps(m, steps, retired=()):
@@ -346,7 +368,7 @@ def order(snapshot, plan, budget=20_000):
     def undo(n):
         while len(steps) > n:
             v = steps.pop()
-            state.put(v, m.current[v])
+            state.undo(v, m.current[v])
             pending.add(v)
 
     def go():
@@ -393,8 +415,9 @@ def blocked(snapshot, plan):
     m = Model(snapshot)
     state = State(m, plan["retired"])
     state.at, state.on = {}, {h: set() for h in m.hosts}
-    state.load = {h: dict.fromkeys(m.resources, Fraction(0)) for h in m.hosts}
     for v, h in plan["assign"].items():
         state.put(v, h)
+    state.load = {h: {r: Fraction(x) for r, x in row.items()}
+                  for h, row in check(snapshot, plan)["loads"].items()}
     return {v: {h: state.problem(v, h) or "excluded by another rule" for h in m.allowed[v]}
             for v in m.optional if v not in plan["assign"]}

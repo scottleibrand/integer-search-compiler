@@ -34,6 +34,10 @@ It says nothing about other possible plans. Use `read(path)` to reject duplicate
   VM is on its listed host. Each row is one forbidden combination.
 * `"move_cost"` on a VM is a nonnegative integer, default 1. `"max_moves"` on the
   snapshot limits the number of moved VMs. Placing a new VM is not a move.
+* `"departure_credit": {"cpu": 0}` keeps a departing VM's load of that resource on
+  the host it leaves, and counts arrivals in full. The default is 1. Limits, peak
+  and reported loads all use this figure. Retiring a host clears it. In a sequence, a VM that
+  leaves and returns counts twice. It cannot be combined with `pools`.
 * `"objective": {"peak_resources": ["cpu"], "peak_over": "changed_hosts"}` limits
   which utilizations the peak covers. The default is every resource on
   `"all_hosts"`. A changed host gains or loses a VM, or holds a pool member whose

@@ -126,8 +126,8 @@ class Search:
         def at_most(pairs, bound, key=None):
             pairs = [(c, var) for c, var in pairs if c]
             if relax and key:
-                most = max(0, sum(c for c, _ in pairs)-bound)
-                if most:
+                most = max(0, sum(c for c, _ in pairs if c > 0)-bound)
+                if most:     # A negative coefficient belongs to a host that may retire.
                     require(most < BIG, "one host's total demand is too large for CP-SAT")
                     if key[0] == "service_cap":     # Shared by all hosts.
                         most = len(m.vms)
@@ -136,9 +136,9 @@ class Search:
                     var = slack[key][0]
                     model.add(total([v for _, v in pairs], [c for c, _ in pairs])-var <= bound)
                 return
-            if bound < 0:
+            if bound < sum(c for c, _ in pairs if c < 0):
                 return impossible()
-            size = sum(c for c, _ in pairs)
+            size = sum(c for c, _ in pairs if c > 0)
             if size > bound:
                 g = gcd(*(c for c, _ in pairs))
                 require(size // g < BIG, "one host's total demand is too large for CP-SAT")
@@ -151,10 +151,15 @@ class Search:
                 lost[h] = True
         for h in m.hosts:
             for i in range(len(m.resources)):
-                base = sum(self.demand[v][i] for v in held[h])
-                pairs = [(self.demand[v][i], x[v, h]) for v in where[h] if self.demand[v][i]]
                 r = m.resources[i]
-                at_most(pairs, self.limit[h][i]-base, None if (h, r) in m.over else ("capacity", h, r))
+                stuck = r in m.sticky     # Residents are in the starting load whether they stay or go.
+                base = sum(self.demand[v][i] for v in held[h] if not stuck or m.current[v] != h)
+                pairs = [(self.demand[v][i], x[v, h]) for v in where[h]
+                         if self.demand[v][i] and (not stuck or m.current[v] != h)]
+                if stuck:
+                    base += int(m.start[h][r]*self.unit[r])
+                empty = off.get(h) if stuck and base else None     # Retiring clears a sticky load.
+                at_most(pairs+([(-base, empty)] if empty is not None else []), self.limit[h][i]-base, None if (h, r) in m.over else ("capacity", h, r))
                 cap = self.capacity[h][i]
                 if cap and i in self.goals and not relax:
                     start = ceil_div(base*self.scale, cap)
@@ -163,10 +168,10 @@ class Search:
                     require(high < BIG, "peak_scale is too large")
                     sure = not m.changed_only or any(self.changes(v, h) for v in held[h]) or lost[h]
                     top = max(top, high)
-                    if sure:
+                    if sure and empty is None:
                         floor = max(floor, start)
-                    if pairs or not sure:
-                        rows.append((high, start, pairs, None if sure else h))
+                    if pairs or not sure or empty is not None:
+                        rows.append((high, start, pairs, None if sure else h, empty))
             groups = {}
             for v in where[h]:
                 if m.service[v] in m.caps:
@@ -214,9 +219,10 @@ class Search:
             model.add(cost >= gone+sum(sorted(leave.values())[:m.retire])-self.spared())
         peak = model.new_int_var(floor, max(floor, top), "peak")
         touched = {}
-        for high, start, pairs, h in rows:
+        for high, start, pairs, h, empty in rows:
             if high > floor:
                 row = model.add(total([var for _, var in pairs], [c for c, _ in pairs]) + start <= peak)
+                when = [] if empty is None else [empty.negated()]
                 if h is not None:
                     if h not in touched:
                         touched[h] = model.new_bool_var("")
@@ -225,7 +231,9 @@ class Search:
                                 model.add_implication(x[v, h], touched[h])
                             if m.current[v] == h:
                                 model.add_bool_or([x[v, h], touched[h]])
-                    row.only_enforce_if(touched[h])
+                    when.append(touched[h])
+                if when:
+                    row.only_enforce_if(when)
         missed = sum(w for v, w in self.weight.items() if v in fixed and fixed[v] is None) + total(
             [x[v, None] for v in self.weight if (v, None) in x],
             [w for v, w in self.weight.items() if (v, None) in x])

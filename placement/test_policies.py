@@ -153,6 +153,17 @@ class Solve(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pools"):
             propose(s, executable=True)
 
+    def test_no_departure_credit(self):
+        s = dict(hosts=hosts(a=10, b=20), vms=dict(
+            go=vm(4, "a", ["b"]), stay=vm(5, "a", ["a"]), new=vm(4, eligible=["a"])))
+        self.assertEqual(propose(s)["receipt"]["loads"]["a"]["ram"], "9")
+        s["departure_credit"] = {"ram": 0}
+        self.assertEqual(propose(s)["status"], "infeasible_unverified")
+        with self.assertRaisesRegex(ValueError, "a: ram capacity"):
+            check(s, dict(assign=dict(go="b", stay="a", new="a"), retired=[]))
+        self.assertEqual(explain(s)["raise_limits"],
+                         [dict(limit="capacity", host="a", resource="ram", increase="3")])
+
     def test_explain(self):
         s = dict(hosts=hosts(a=10, b=11), vms={k: vm(6) for k in "xyz"})
         r = explain(s)

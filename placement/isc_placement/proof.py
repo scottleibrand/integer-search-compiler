@@ -35,6 +35,7 @@ def replay(snapshot, plan=None):
 #print axioms impossibleDistribution
 """
     receipt = check(snapshot, plan)
+    require(not m.sticky, "Lean replay does not support departure_credit 0")
     # The Lean model has absolute limits, so it cannot excuse a remaining violation.
     require(not any(Fraction(v["end"]) > Fraction(v["limit"]) if "limit" in v else v["end"]
                     for v in receipt.get("existing_violations", [])),
