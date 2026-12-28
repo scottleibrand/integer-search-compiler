@@ -44,3 +44,45 @@ python3 -B loops/bench.py 3 10 0 512 48 --modes 01345 --audit 345
 ~~~
 
 The recorded runs used a dedicated developer directory for generated files. The commands here use the same generator, flags and runners with automatically managed output paths.
+
+## Sharing the low 24 bits
+
+[Packed arithmetic and proofs](https://github.com/scottleibrand/integer-search-compiler/commit/9ba2891) · [Independent loop schedule](https://github.com/scottleibrand/integer-search-compiler/commit/a74d5ca) · [Final checks](packed-checks.txt)
+
+For the query 2x + 1, compute 2 times the low 24 bits of x plus 1 once per candidate. Each modulus then needs only five more byte products. For general affine queries the compiler checks the largest possible packed sum against the unsigned 32-bit limit at every modulus. If a single row could overflow, the entire plan uses eight reduced byte weights. The [Lean model](../Scan.lean) checks the decomposition, modular identity and bound. Generated certificates check the bound for every packed row. The compiler, Metal toolchain and hardware scheduling are outside that proof.
+
+In a [paired full-shard comparison](paired-prefix.txt), the original and packed per-candidate Metal shaders ran within the same experimental host with the same single-batch synchronization. Each round rotated execution order. Elapsed seconds follow.
+
+| Shader | Mode in this experiment | Round 1 | Round 2 | Round 3 | Median |
+|---|---:|---:|---:|---:|---:|
+| Original eight bytes | 4 | 8.646 | 8.092 | 10.974 | 8.646 |
+| Shared prefix | 5 | 7.638 | 6.860 | 8.781 | 7.638 |
+
+The packed shader took 11.7% less time by the ratio of medians. This comparison isolates packing before the scheduling change. The experimental harness uses different mode numbers from bench.py. Mode 0 is hand CPU, 1 hand Metal, 6 packed with a guarded rounded-up reciprocal, 7 original with alternating buffers and 9 packed with both experiments. Among the generated alternatives, only packing gave a consistent advantage over the original in all three rounds. All counters and final outputs matched. The extra mask audits here cover modes 6 and 9.
+
+## GPU scheduling
+
+[Device timestamps](device.csv) isolate the first 262,144 candidates from a single-worker run of job 0 of 8,192. For each shader the host checked every packed mask and threshold decision against the original CPU filter. All gave 23,859 passing inputs. Median GPU command times over 12 measured trials after two warmups follow, in milliseconds. They exclude host work and dispatch latency.
+
+| Shader | CSV variant | One thread per candidate | Cooperative |
+|---|---:|---:|---:|
+| Original | 0 | 3.528 | 3.822 |
+| Packed | 1 | 2.718 | 3.565 |
+| Packed, unroll 4 | 7 | 1.346 | 3.663 |
+| Packed, unroll 8 | 8 | 1.315 | 4.444 |
+| Packed, unroll 16 | 9 | 1.607 | 4.474 |
+| Packed, unroll 32 | 10 | 1.787 | 4.445 |
+
+Schedule 0 assigns one thread per candidate. Schedule 1 shares a candidate across a SIMD group. Variant 6 unrolls the original loop by eight. Variants 2, 3, 4, 5 and 11 use the experimental rounded-up reciprocal with no hint, then factors 2, 4, 8 and 16 respectively.
+
+The compiler requests eight-way unrolling only for independent loops with at least 32 rows. The 32-row cutoff is a heuristic to keep small loops simple. The final combination uses the first schedule from variant 8 and the second from variant 1. The 2.68× device ratio applies to the filter alone. Production runtime also includes enumeration, long-row sieving and finalist checks.
+
+## Final integrated check
+
+Both [full mask audits](final-route.txt) passed on job 0 of 512, including all final counters and the archived result. All nine input families agreed with Python. The known witness passed using Metal, a runtime CPU fallback and a CPU-only build. The emitted CPU, portable kernel, binary tables and host files matched 28dad58 byte for byte on both plans.
+
+The final run had substantial competing load. The unchanged CPU control varied from 19.8 to 54.1 seconds. The final independent GPU search had a 13.09 s median versus 11.48 s for hand-written Metal and 11.95 s for the cooperative path. These results do not establish an end-to-end win over hand-written Metal. Run the following on an idle Mac to repeat the final comparison.
+
+~~~sh
+python3 -B loops/bench.py 3 10 0 512 48 --modes 0145 --audit 45
+~~~
