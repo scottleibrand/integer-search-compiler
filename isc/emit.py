@@ -8,6 +8,7 @@ import ast
 import copy
 import difflib
 from itertools import product
+from math import prod
 from pathlib import Path
 import random
 import re
@@ -18,6 +19,7 @@ import textwrap
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent
+STEPS = 5_000_000     # loop iterations spent testing one function
 AXIOMS = {'propext', 'Classical.choice', 'Quot.sound'}
 MIRROR = {ast.Lt: ast.Gt, ast.Gt: ast.Lt, ast.LtE: ast.GtE, ast.GtE: ast.LtE}
 LEAN_OPS = {ast.Add: '+', ast.Sub: '-', ast.Mult: '*',
@@ -276,6 +278,8 @@ def read(fn):
         acc, value = inc
         if acc not in before or acc == i:
             raise Decline(f"'{acc}' has no simple starting value", end)
+        if acc in stored(inside[:-1]):
+            raise Decline(f"'{acc}' is overwritten inside the loop", end)
         finish(rest, acc)
         term = linear(value, env)
         slope(term[0], i, end)
@@ -329,6 +333,8 @@ def nested(s, rest, env, params):
         raise Decline("inner loop is not 'if ...: total += 1'", t)
     if inc[0] not in env or env[inc[0]][0] != {}:
         raise Decline(f"'{inc[0]}' does not start at 0", s)
+    if inc[0] in (target(s.target), target(t.target)):
+        raise Decline(f"'{inc[0]}' is also a loop variable", s)
     finish(rest, inc[0])
     env = {k: v for k, v in env.items() if k not in stored([s])}
     return pairs([(target(s.target), s.iter), (target(t.target), t.iter)], t.body[0].test, env, params)
@@ -476,8 +482,9 @@ def convert(fn, outer=frozenset(), *, int_only=False):
     loop.ints = [p for p in order if p in seen and p not in loop.lists
                  and not (seen.count(p) == 1 and handed == p)]
     code = '\n'.join(setup+[value]) + (' type int list tuple all range' if not int_only else ' range')
-    clash = {'type', 'int', 'list', 'tuple', 'all', 'max', 'sum', 'len', 'sorted', 'range'} & (
-        outer | set(order) | stored(fn.body)) & set(re.findall(r'\w+', code))
+    local = {a.arg for a in ast.walk(fn.args) if isinstance(a, ast.arg)} | stored(fn.body)     # includes *args
+    clash = ({'type', 'int', 'list', 'tuple', 'all', 'max', 'sum', 'len', 'sorted', 'range'} & (outer | local) |
+             {'bisect_left', 'bisect_right'} & local) & set(re.findall(r'\w+', code))
     if clash or '*' in outer:
         raise Decline(f"rebinds {', '.join(sorted(clash)) or 'names through import *'}", fn)
     lines = ([f'from bisect import {helper}'] if helper else []) + setup + [f'return {value}']
@@ -499,9 +506,14 @@ def convert(fn, outer=frozenset(), *, int_only=False):
     return loop
 
 
+def split(source):
+    """Lines as Python counts them. str.splitlines also breaks at form feeds and U+2028."""
+    return re.findall(r'[^\n]*\n|[^\n]+', source)
+
+
 def splice(source, fn, loop, int_only):
     """Edit only the lines of this function. Comments elsewhere and formatting survive."""
-    rows = source.splitlines(keepends=True)
+    rows = split(source)
     body, _ = body_of(fn)
     if body[0].lineno == fn.lineno or (body is not fn.body and fn.body[0].end_lineno == body[0].lineno):
         raise Decline('function body shares a line with its header', fn)
@@ -532,21 +544,42 @@ def callables(fn, loop):
     return build(copy.deepcopy(fn.body)), build(fast)
 
 
+def evaluate(p, values):
+    return sum(c*prod(values[n] for n in m) for m, c in p.items())
+
+
 def compare(fn, loop, trials=400, seed=0):
-    """Run both versions on small inputs. Only the recognized arithmetic is executed."""
+    """Run both versions on small inputs. Only the recognized arithmetic is executed.
+
+    Constants in the source can make a loop long even so. Inputs that would exceed
+    the step budget are skipped, and the loop is declined if too few others remain.
+    """
     slow, fast = callables(fn, loop)
     rng = random.Random(seed)
     a = fn.args
+    budget, skipped, ran = STEPS, 0, 0
+    if not loop.ints and not loop.lists:
+        trials = 1
     for t in range(trials):
         size = 2 + t % 12
         value = lambda p: ([rng.randint(-size, size) for _ in range(rng.randrange(7))] if p in loop.lists
                            else rng.randint(-size, size) if p in loop.ints else object())
         args = [value(p.arg) for p in a.posonlyargs+a.args]
         kw = {p.arg: value(p.arg) for p in a.kwonlyargs}
+        if loop.kind != 'pairs':
+            named = {**dict(zip([p.arg for p in a.posonlyargs+a.args], args)), **kw}
+            size = max(0, evaluate(loop.hi[0], named) - evaluate(loop.lo[0], named))
+            if size > budget:
+                skipped += 1
+                continue
+            budget -= size
+            ran += size > 0
         x, y = slow(*args, **kw), fast(*args, **kw)
         if type(x) is not type(y) or x != y:
             raise AssertionError(f'{fn.name}{tuple(args)} returned {x!r} but the rewrite returned {y!r}')
-    return trials
+    if skipped and ran < 5:
+        raise Decline('loop is too long to test, even on small inputs', fn)
+    return trials-skipped
 
 
 def lean(node, names):
@@ -677,18 +710,21 @@ def rewrite(source, *, function=None, int_only=False):
     """Return (new source, accepted rows, declined rows). Never executes the module."""
     tree = ast.parse(source)
     good, bad, edits = [], [], []
-    for name, fn, outer in scopes(tree):
+    for index, (name, fn, outer) in enumerate(scopes(tree)):
         if function is not None and name != function and fn.name != function:
             continue
         try:
             loop = convert(fn, outer, int_only=int_only)
             splice(source, fn, loop, int_only)
             compare(fn, loop)
+        except AssertionError as why:     # one bad reading must not end a scan
+            bad.append(dict(function=name, line=fn.lineno, reason=f'failed its own test, please report: {why}'))
+            continue
         except Decline as why:
             if function is not None or interesting(fn):
                 bad.append(dict(function=name, line=why.line or fn.lineno, reason=str(why)))
             continue
-        good.append(SimpleNamespace(function=name, line=fn.lineno, loop=loop))
+        good.append(SimpleNamespace(function=name, index=index, line=fn.lineno, loop=loop))
         edits.append((fn, loop))
     for fn, loop in sorted(edits, key=lambda e: -e[0].lineno):
         source = splice(source, fn, loop, int_only)
@@ -699,17 +735,17 @@ def rewrite(source, *, function=None, int_only=False):
 def diff(old, new, path):
     name = Path(path).as_posix().lstrip('/')
     return ''.join(x if x.endswith('\n') else x+'\n\\ No newline at end of file\n' for x in difflib.unified_diff(
-        old.splitlines(True), new.splitlines(True), 'a/'+name, 'b/'+name))
+        split(old), split(new), 'a/'+name, 'b/'+name))
 
 
 def functions(source, good):
     """Just the rewritten functions, for reading or pasting."""
     tree = ast.parse(source)
-    found = {name: fn for name, fn, _ in scopes(tree)}
-    rows = source.splitlines()
+    found = [fn for _, fn, _ in scopes(tree)]     # by position, since names can repeat
+    rows = source.split('\n')
     out = []
     for g in good:
-        fn = found[g.function]
+        fn = found[g.index]
         start = min([fn.lineno]+[d.lineno for d in fn.decorator_list])
         out.append(textwrap.dedent('\n'.join(rows[start-1:fn.end_lineno])))
     return '\n\n\n'.join(out)

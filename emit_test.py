@@ -106,10 +106,35 @@ def refused():
         ('    return n', '    else:\n        return 3\n    return n'), ('a*i', 'a/i'), ('b >=', '1.5 >='),
         ('b >=', 'g >='), ('b >=', 'True >='), ('n, a', 'n: float, a'), ('for i', 'for n'),
         ('        if', '        b = b + 1\n        if'), ('def f', 'async def f'),
-        ('    for', '    range = list\n    for'), ('n, a, b', 'n, a, b, range'), ('n, a, b', 'n, a, b, type')]]
+        ('    for', '    range = list\n    for'), ('n, a, b', 'n, a, b, range'), ('n, a, b', 'n, a, b, type'),
+        ('b, k', 'b, k, *type'), ('b, k', 'b, k, **max')]]
     cases += ['from x import *\n'+LOOP, 'range = g\n'+LOOP, 'def h():\n    global max\n    max = g\n'+LOOP,
               'def outer(max):\n'+textwrap.indent(LOOP, '    ')]
     cases += ['''
+def f(n):
+    t = 0
+    for i in range(n):
+        t = i
+        t += 3
+    return t
+''', '''
+def f(xs, ys, k):
+    c = 0
+    for c in xs:
+        for y in ys:
+            if c + y <= k:
+                c += 1
+    return c
+''', '''
+def f(xs, ys, bisect_right):
+    return sum(1 for x in xs for y in ys if x + y <= bisect_right)
+''', '''
+def f():
+    return sum(i for i in range(1000000000))
+''', '''
+def f(n):
+    return sum(i for i in range(n*1000000000))
+''', '''
 def f(n, a):
     t = 0
     for i in range(n):
@@ -187,6 +212,7 @@ def f(n):
     for source in cases:
         new, good, bad = one(source)
         assert not good and new == textwrap.dedent(source), (source, new)
+        assert not any('failed its own test' in b['reason'] for b in bad), (source, bad)
     new, good, bad = one(LOOP.replace('range(n)', 'range(0, n, 2)'))
     assert bad == [dict(function='f', line=3, reason='range step is not 1')]
 
@@ -249,6 +275,13 @@ def patches():
         run = subprocess.run([sys.executable, '-m', 'isc', 'emit', str(Path(d)/'m.py')], cwd=here,
                              capture_output=True, text=True, encoding='utf-8')
         assert run.returncode == 0 and run.stdout.startswith('@staticmethod\ndef f'), run
+    for odd in ('\x0c\n', 'S = "\u2028"\n', '# \x85\n'):      # not line breaks to Python
+        new, good, bad = one(odd+LOOP)
+        assert len(good) == 1 and new.startswith(odd+'\ndef f'), bad
+        assert emit.diff(odd+LOOP, new, 'm.py').count('\n-') == 0     # nothing removed
+    twice = ''.join(f'if A{k}:\n    def f(n):\n        return sum({k}*i for i in range(n))\n' for k in (2, 3))
+    new, good, _ = one(twice)
+    assert [f'{k}*i' in part for k, part in zip((2, 3), emit.functions(new, good).split('\n\n\n'))] == [True, True]
     source = 'def f(n): return sum(i for i in range(n))\n'
     assert 'shares a line' in one(source)[2][0]['reason']
 

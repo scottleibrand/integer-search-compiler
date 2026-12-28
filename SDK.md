@@ -111,8 +111,9 @@ on a miss are accepted. It works in methods and nested functions if the
 loop uses only parameters. `--explain` gives a line and reason for each function
 with a loop that was left alone.
 
-Every rewrite is first run against the original on 400 small random inputs. Only
-the recognized arithmetic executes. `--prove` also requires a Lean proof, for all
+Every rewrite is first run against the original on up to 400 small random inputs. Only
+the recognized arithmetic executes. A loop whose constants make even those runs
+too long, such as `range(1000000000)`, is declined. `--prove` also requires a Lean proof, for all
 integers, that the loop model equals the emitted expression. `--export FILE`
 saves that proof. The reading of Python into the model, the type check, the
 value returned on a miss, and Python's `sorted` and `bisect` are trusted.
