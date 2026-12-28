@@ -78,7 +78,7 @@ python3 -m isc emit examples/guarded/hot.py --explain
 python3 -m isc emit examples/guarded/hot.py --diff --prove > fast.patch
 ~~~
 
-`--explain` says why each other loop was left alone. `--prove` prints nothing unless Lean 4.35.0 proves every rewrite. [Supported loops, timings and limits](SDK.md#emit-plain-python).
+`--explain` says why each other loop was left alone. `--prove` enables checks for large fixed ranges and prints nothing unless Lean 4.35.0 proves every rewrite. [Supported loops, timings and limits](SDK.md#emit-plain-python).
 
 ## Which approach fits?
 

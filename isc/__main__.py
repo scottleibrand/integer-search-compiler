@@ -17,7 +17,8 @@ def run_emit(args):
                 source = stream.read()
             if '\r' in source:
                 raise ValueError('expected Unix line endings')
-            new, good, bad = emit.rewrite(source, function=args.function, int_only=args.int_only)
+            new, good, bad = emit._prepare(source, function=args.function, int_only=args.int_only,
+                                           proof_pending=args.prove)
         except (SyntaxError, UnicodeDecodeError, ValueError) as why:
             print(f'{path}: skipped, {why}', file=sys.stderr)
             continue
@@ -40,6 +41,8 @@ def run_emit(args):
             sys.exit(f'Cannot create proof file: {why}')
     print(('' if args.diff else '\n\n').join(shown), end='')
     checked = ', proved by Lean' if args.prove and loops else ''
+    if any(loop.probed for loop in loops):
+        checked += f', {sum(loop.probed for loop in loops)} large-range probes'
     print(f'{len(loops)} rewritten{checked}, {len(declined)} declined', file=sys.stderr)
     if not loops:
         sys.exit(1)
