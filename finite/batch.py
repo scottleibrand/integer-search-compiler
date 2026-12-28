@@ -104,6 +104,9 @@ class Shared:
         self.data = (C.c_int64*len(data)).from_buffer(data)
         self.choices = [tuple(q.choices(sizes,tables,bins[q.scope])) for q in queries]
         self.layout = (axes(range(len(tables))),base,gates)
+        self.inputs = [(p.scores,p.gates) for p in plans]
+        self.tables = tuple(tables)
+        self.offsets = bins
         self.queries = queries
         self.domains = [p.domains for p in plans]
         cut = shape.prefix(64)
@@ -212,20 +215,76 @@ class Batch:
     def first(self):
         return tuple(x.witness for x in self._solve(0))
 
+    def certificates(self, *, scoring=True):
+        """Check shared splits and individually check any separate fallback."""
+        if all(part for _,part in self.groups) and self.groups:
+            yield self.certificate()
+            return
+        for indices,part in self.groups:
+            if part:
+                yield self._shared_file([part])
+            else:
+                for i in indices:
+                    plan = self.plans[i]
+                    if plan.limits:
+                        yield plan.certificate(scoring=scoring)
+                    else:
+                        with plan.native(device='cpu',workers=self.workers,cache=self.cache) as session:
+                            yield session.certificate(scoring=scoring)
+
     def certificate(self):
         """Return a standalone Lean file checking every shared structural split."""
         if not self.groups or any(part is None for _,part in self.groups):
             raise ValueError('a batch certificate requires shared plans throughout')
+        return self._shared_file([part for _,part in self.groups])
+
+    @staticmethod
+    def _shared_file(parts):
         from .proofs import source,grid
-        code = [source('Batch','Grid'),'open Batch']
-        for j,(_,part) in enumerate(self.groups):
+        code = [source('Batch','Grid','Scatter'),'open Batch']
+        for j,part in enumerate(parts):
             sizes = tuple(map(len,part.domains[0]))
             code.append(grid(sizes,len(sizes)-part.cut,63,f'grid{j}'))
             axes,scores,gates = part.layout
             code.append(f'def layout{j} : Layout := ⟨{list(map(list,axes))}, {list(scores)}, {list(gates)}⟩')
+            code.append(f'def dims{j} : List Nat := {list(sizes)}')
+            regions = [(list(s),n) for s,n in part.offsets.items()]
+            code.append(f'def regions{j} : List Scatter.Region := {regions}')
+            code.append(f'theorem spaces{j} : Scatter.allocated dims{j} {part.cells} regions{j} '
+                        '= true := by decide +kernel')
+            # The certificate uses the unmodified term data and the exact
+            # filtered offsets and deltas consumed by solve(), including holes.
+            for i,table in enumerate(part.tables):
+                code.append(f'def cell{j}_{i} : List Int := {list(map(int,table.values))}')
+            names = ', '.join(f'cell{j}_{i}' for i in range(len(part.tables)))
+            code.append(f'def values{j} : List (List Int) := [{names}]')
+            code.append(f'def data{j} : Tables := Scatter.tables dims{j} layout{j} values{j}')
+            code.append(f'def term{j} (i : Nat) := (axesOf layout{j} i, values{j}[i]?.getD [])')
+            # Re-read the input factors independently of the planner's IDs.
+            # Share large literals by their entire value tuple, never by a hash alone.
+            literals = {f.values:f'cell{j}_{i}' for i,f in enumerate(part.tables)}
+            def original(fs):
+                cells = []
+                for f in fs:
+                    name = literals.get(f.values)
+                    if name is None:
+                        name = str(list(map(int,f.values)))
+                    cells.append(f'({list(f.axes)}, {name})')
+                return '['+', '.join(cells)+']'
             for k,q in enumerate(part.queries):
                 fields = (q.scores,q.gates,q.plus,q.minus,q.tests,q.scope)
                 args = ', '.join(str(list(f)) for f in fields)
                 code.append(f'def query{j}_{k} : Query := ⟨{args}⟩')
+                scores0, gates0 = part.inputs[k]
+                code.append(f'theorem source{j}_{k} : '
+                            f'(query{j}_{k}.scores.map term{j}, query{j}_{k}.gates.map term{j}) = '
+                            f'({original(scores0)}, {original(gates0)}) := by rfl')
                 code.append(f'theorem split{j}_{k} : accepts layout{j} query{j}_{k} = true := by decide +kernel')
+                base = part.offsets[q.scope]
+                code.append(f'theorem allocated{j}_{k} : (query{j}_{k}.scope, {base}) ∈ regions{j} '
+                            ':= by decide +kernel')
+                choices = [(i,int(d)) for i,d in part.choices[k]]
+                code.append(f'def edits{j}_{k} : Scatter.Choices := {choices}')
+                code.append(f'theorem checkEdits{j}_{k} : Scatter.corrections dims{j} layout{j} '
+                            f'query{j}_{k} data{j} {base} = edits{j}_{k} := by decide +kernel')
         return '\n'.join(code)+'\n'

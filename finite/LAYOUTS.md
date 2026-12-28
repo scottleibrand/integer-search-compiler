@@ -92,4 +92,4 @@ python3 -B bench_layouts.py
 python3 -B bench_layouts.py --repo out/data
 ~~~
 
-The benchmark uses a temporary cache. [Cache tests](../cache_test.py) include simultaneous builds, changed values, invalidation, damaged files and bypass. [Sparse tests](../sparse_test.py) cover 100 changing tables against exhaustive evaluation, grouped and ungrouped execution, tied and empty results, wide counts and witness ranks, disconnected components, budget failures and parallel joins. These are executable checks. The repository's Lean proofs cover separate mathematical rules.
+The benchmark uses a temporary cache. [Cache tests](../cache_test.py) include simultaneous builds, changed values, invalidation, damaged files and bypass. [Sparse tests](../sparse_test.py) cover 100 changing tables against exhaustive evaluation, grouped and ungrouped execution, tied and empty results, wide counts and witness ranks, disconnected components, budget failures and parallel joins. [Lean plan checks](../VERIFICATION.md) cover the grouping and elimination rules, the proposed partitions and the instruction schedule.

@@ -19,6 +19,8 @@ def grid(sizes, cut, bits, name='grid_ok'):
 
 
 def schedule(shape, scoring, order=None):
+    if len(shape.terms)>4096:
+        raise ValueError('certificate slot ID space exhausted')
     axes,refs,steps = instructions_for(shape,scoring,order)
     inputs = [(4096*int(is_score)+j,list(scope))
               for j,(scope,_,is_score) in enumerate(shape.layout()) if scoring or not is_score]
@@ -30,7 +32,8 @@ def schedule(shape, scoring, order=None):
     return (f'def inputs : List Elimination.Slot := {inputs}\n'
             f'def emitted : List Elimination.Op := {ops}\n'
             f'theorem schedule_ok : Elimination.accepts {len(shape.sizes)} {order} inputs emitted '
-            '= true := by decide +kernel\n')
+            '= true := by decide +kernel\n'
+            'theorem reads_ok : Dependencies.accepts [] emitted = true := by decide +kernel\n')
 
 
 def signatures(shape, data, axis, scoring):
@@ -85,7 +88,7 @@ def native_certificate(session, scoring, merge):
     for i,n in enumerate(shape.sizes):
         groups.append([(layout[at+2*j],layout[at+2*j+1]) for j in range(layout[i])])
         at += 2*n
-    text = source('Batch','Elimination','Grouping','Incremental','Grid')
+    text = source('Batch','Elimination','Dependencies','Grouping','Incremental','Grid')
     bits = 64*session._limbs if session.method=='sparse' else 63
     text += grid(shape.sizes,len(shape.sizes)-shape.prefix(64),bits)
     if session._gpu and session._fits:
@@ -116,7 +119,7 @@ def python_certificate(plan, scoring):
     terms = (plan.scores if scoring else ()) + plan.gates
     shape = Shape(plan.sizes,tuple(f.axes for f in plan.scores) if scoring else (),
                   tuple(f.axes for f in plan.gates))
-    sizes, text = shape.sizes, source('Batch','Elimination','Grouping','Grid')
+    sizes, text = shape.sizes, source('Batch','Elimination','Dependencies','Grouping','Grid')
     text += grid(sizes,0,plan.candidates.bit_length())
     if plan.merge:
         reps, weights, _ = quotient(sizes,terms)
@@ -124,5 +127,9 @@ def python_certificate(plan, scoring):
         data = [a for f in terms for a in f.values]
         text += grouping(shape,data,scoring,groups)
         sizes = tuple(map(len,reps))
+        # Python elimination inserts one additional unary multiplicity factor
+        # per compressed axis. These have their own final consumers.
+        counts = tuple((i,) for i,n in enumerate(sizes) if n<shape.sizes[i])
+        shape = Shape(sizes,shape.scores,shape.gates+counts)
     order = order_for(sizes,shape.terms,plan.budget)
     return text + schedule(shape,scoring,order)

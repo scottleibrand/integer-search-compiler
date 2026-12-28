@@ -132,14 +132,39 @@ class Plan:
         from finite.coverage import period_summary
         return period_summary(self, valid, budget)
 
-    def period_certificate(self):
+    def certificates(self, *, period=False, valid=None):
+        yield self.certificate()
+        if period:
+            yield self.period_certificate(valid)
+
+    def period_certificate(self,valid=None):
         """Certify independence of the period and the union row reductions."""
         root=Path(__file__).resolve().parent.parent/'finite'
         pre=(root/'Period.lean').read_text()
         coverage=(root/'Coverage.lean').read_text().removeprefix('import Std')
-        return (pre+coverage+'\nset_option maxRecDepth 8192\nset_option maxHeartbeats 8000000\n'
+        text = (pre+coverage+'\nset_option maxRecDepth 8192\nset_option maxHeartbeats 8000000\n'
                 f'theorem independent_period : Period.independent {list(self.qs)} = true '
                 ':= by decide +kernel\n')
+
+        from finite.coverage import period_rows
+        valid,rows,reps=period_rows(self,valid)
+        s=self.spec
+        code=[text]
+        for i,(q,row,rep) in enumerate(zip(self.qs,rows,reps,strict=True)):
+            facts=[f'decide (0 < {q})']
+            for j,shift in enumerate(s.shifts):
+                if valid >> j & 1:
+                    roots=[r for m,r in rep.items() if m >> j & 1]
+                    if len(roots)>1:
+                        raise ArithmeticError('target hit by distinct residue classes')
+                    root=f'(some {roots[0]})' if roots else 'none'
+                    facts.append(f'Period.validRoot {q} {s.scale} {s.bias} {shift} {root}')
+            for m,w in row.items():
+                if m:
+                    facts.append(f'decide ({w} = Nat.gcd {q} {s.scale})')
+            facts.append(f'decide ({sum(row.values())} = {q})')
+            code.append(f'theorem roots{i} : ['+', '.join(facts)+'].all id = true := by decide +kernel')
+        return '\n'.join(code)+'\n'
 
     def certificate(self):
         """Validate emitted dot weights, bounds, reciprocal and all live lookup bits."""

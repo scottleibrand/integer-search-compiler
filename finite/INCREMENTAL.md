@@ -76,4 +76,4 @@ python3 -B incremental_test.py
 python3 -B bench_incremental.py --repo ../squarefree-remainders --workers 6 --rounds 12
 ~~~
 
-Use `--only pin0 pin1` for just the fixed-row cases. The [tests](../incremental_test.py) include 240 successive edits and rebindings, changes to grouping and feasibility, tied counts and first ranks, a failed budget check, scalar terms and parallel comparisons. These tests check the implementation experimentally. The repository's Lean proofs cover separate rules.
+Use `--only pin0 pin1` for just the fixed-row cases. The [tests](../incremental_test.py) include 240 successive edits and rebindings, changes to grouping and feasibility, tied counts and first ranks, a failed budget check, scalar terms and parallel comparisons. [Lean checks](../VERIFICATION.md) cover the update rule and schedule dependencies. If you know the whole series ahead of time, try [compiling the batch](BATCH.md).

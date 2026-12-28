@@ -1,0 +1,130 @@
+Lean (version 4.35.0, arm64-apple-darwin24.6.0, commit eb6cafb7290e8bd5f2937522d8d804f58f02bafc, Release)
+Mathlib 56a005855ea17e0b0958f73ec801ae140b0a1679
+Data scottleibrand/squarefree-remainders 5f2c287da05faae72e0ac2b982b825dd97e15c3c
+python3 -B check_lean.py --lean /path/to/lean --mathlib /path/to/mathlib --examples --repo ../squarefree-remainders
+Axiom reports shown once per model. Repeated output from generated files omitted.
+Checking kernels/Family
+'Family.reuse' does not depend on any axioms
+'Family.distinct' depends on axioms: [propext, Quot.sound]
+'Family.retained' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Family.charge_word' depends on axioms: [propext, Classical.choice, Quot.sound]
+Checking kernels/Bounds
+'WordBounds.certified' depends on axioms: [propext, Classical.choice, Quot.sound]
+'WordBounds.live' depends on axioms: [propext, Classical.choice, Quot.sound]
+'WordBounds.segment' depends on axioms: [propext, Classical.choice, Quot.sound]
+'WordBounds.guardSegment' depends on axioms: [propext, Classical.choice, Quot.sound]
+'WordBounds.ordered' depends on axioms: [propext]
+Checking finite/Coverage
+'Coverage.exact' depends on axioms: [propext, Quot.sound]
+Checking finite/Incremental
+'Incremental.correct' depends on axioms: [propext, Quot.sound]
+'Incremental.every_edit' depends on axioms: [propext, Quot.sound]
+Checking finite/Grid
+'Grid.decode' depends on axioms: [propext, Quot.sound]
+'Grid.certified' depends on axioms: [propext, Quot.sound]
+'Grid.worker' depends on axioms: [propext, Quot.sound]
+Checking finite/Batch
+'Batch.assoc' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Batch.chunks' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Batch.fuse' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Batch.certified' depends on axioms: [propext, Classical.choice, Quot.sound]
+Checking finite/Scatter
+'Scatter.disjoint' depends on axioms: [propext, Quot.sound]
+'Scatter.address' depends on axioms: [propext, Quot.sound]
+'Scatter.certified' depends on axioms: [propext, Classical.choice, Quot.sound]
+Checking finite/Optimum
+'Optimum.exact' depends on axioms: [propext, Classical.choice, Quot.sound]
+Checking finite/Elimination
+'Elimination.distributes' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Elimination.order_free' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Elimination.one_step' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Elimination.certified' depends on axioms: [propext, Classical.choice, Quot.sound]
+Checking finite/Dependencies
+'Dependencies.valid' depends on axioms: [propext, Quot.sound]
+'Dependencies.cold' depends on axioms: [propext, Quot.sound]
+'Dependencies.correct' depends on axioms: [propext, Quot.sound]
+Checking finite/Grouping
+'Grouping.certified' depends on axioms: [propext, Classical.choice, Quot.sound]
+Checking finite/Packed
+'Packed.threshold' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Packed.intersect' depends on axioms: [propext, Quot.sound]
+'Packed.keep' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Packed.all_ties' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Packed.plane' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Packed.sweep' depends on axioms: [propext, Classical.choice, Quot.sound]
+Checking Projection
+'Projection.correct' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Projection.cap_residue' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Projection.cap_times' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Projection.cap_power' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Projection.certified' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Projection.vp_correct' depends on axioms: [propext, Classical.choice, Quot.sound]
+Checking loops/Scan
+'ScanProof.lookup' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ScanProof.suffix_mod' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ScanProof.reciprocal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ScanProof.dot_mod' depends on axioms: [propext]
+'ScanProof.valid_dot' depends on axioms: [propext, Quot.sound]
+'ScanProof.combine' depends on axioms: [propext, Quot.sound]
+Checking finite/Period
+'Period.unique' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Period.reorder' depends on axioms: [propext, Quot.sound]
+'Period.root' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Period.multiplicity' depends on axioms: [propext, Quot.sound]
+Checking emitted Scan 6376 bytes
+Checking emitted BadLookup 6384 bytes
+Rejected deliberately invalid BadLookup.lean
+Checking emitted Period 14471 bytes
+Checking emitted Scalar 7873 bytes
+Checking emitted Recurrence 11525 bytes
+Checking emitted BadHistory 11525 bytes
+Rejected deliberately invalid BadHistory.lean
+Checking emitted Chain 39569 bytes
+Checking emitted Projected 30529 bytes
+Checking emitted BadRank 30529 bytes
+Rejected deliberately invalid BadRank.lean
+Checking emitted BadStep 30515 bytes
+Rejected deliberately invalid BadStep.lean
+Checking emitted NativeClasses 33287 bytes
+Checking emitted Shared 18617 bytes
+Checking emitted BadScope 18616 bytes
+Rejected deliberately invalid BadScope.lean
+Checking emitted BadCorrection 18618 bytes
+Rejected deliberately invalid BadCorrection.lean
+Checking emitted Inequality 18611 bytes
+Checking emitted FullScan 71369 bytes
+Checking emitted FullPeriod 343669 bytes
+Checking emitted Bounds_codes_0 119923 bytes
+Checking emitted Bounds_triangle0_0 9649 bytes
+Checking emitted Bounds_triangle1_0 9649 bytes
+Checking emitted Bounds_shifts_code_0 96034 bytes
+Checking emitted Bounds_shifts_table_0 44824 bytes
+Checking emitted Bounds_charge_0 830538 bytes
+Checking emitted Bounds_charge_1 833447 bytes
+Checking emitted Bounds_charge_2 780630 bytes
+Checking emitted Bounds_charge_3 803437 bytes
+Checking emitted Bounds_charge_4 798311 bytes
+Checking emitted Bounds_charge_5 768444 bytes
+Checking emitted Bounds_charge_6 552949 bytes
+Checking emitted RadarBatch0 68995 bytes
+Checking emitted RadarBatch1 84710 bytes
+Checking emitted RadarGroups 50456 bytes
+Checking emitted RadarBatch2 69186 bytes
+Lean checks passed
+
+Supplementary replay after adding the original table comparison and explicit Python multiplicity factors.
+These rechecked files supersede the corresponding files above. Remaining certificates unchanged.
+Checking emitted Projected 30569 bytes
+Checking emitted BadRank 30569 bytes
+Rejected deliberately invalid BadRank.lean
+Checking emitted BadStep 30553 bytes
+Rejected deliberately invalid BadStep.lean
+Checking emitted Shared 18959 bytes
+Checking emitted BadScope 18958 bytes
+Rejected deliberately invalid BadScope.lean
+Checking emitted BadCorrection 18960 bytes
+Rejected deliberately invalid BadCorrection.lean
+Checking emitted RadarBatch0 92813 bytes
+Checking emitted RadarBatch1 113722 bytes
+Checking emitted RadarBatch2 75276 bytes
+Supplementary replay passed.

@@ -1,0 +1,62 @@
+# What the Lean checker certifies
+
+The compiler can emit Lean source alongside a plan. The checker verifies mathematical rules and checks concrete choices made by the planner against those rules. The input to this process is the extracted problem, such as a list of local factors, a scan specification or an interval trace. Compilation and execution remain available without Lean.
+
+For example, a [batch](finite/BATCH.md) can turn 78 separate optimization problems into one pass over 864,000 assignments. The checker can validate the rearrangement by examining the local tables and small lists of adjustments. It does not have to enumerate 864,000 assignments or trust a performance heuristic.
+
+## Check your own plan
+
+Append these lines to the [batch example](finite/BATCH.md#try-it) after selecting `method='shared'`. Use the path to your Lean 4.35.0 executable.
+
+~~~python
+from pathlib import Path
+from check_lean import verify
+
+verify(batch, lean="/path/to/lean")
+Path("BatchProof.lean").write_text(batch.certificate())
+~~~
+
+Run `lean -DwarningAsError=true BatchProof.lean` independently. A shared plan's certificate embeds its tables. Treat the file as you would the input data. For trusted programs only, [verify](check_lean.py) generates the proof files in a temporary directory, checks each one, and returns their number. A missing checker, empty list, timeout or rejected obligation raises an error. Run it before relying on a plan. An ordinary call to `minimum()` does not trigger verification. Native and shared solvers break ties by original rank. The standalone Python elimination solver can return a different optimum in elimination order.
+
+* For a finite search or an open native session, pass the object to `verify`. The default checks scored execution. Use `scoring=False` for feasibility, counts or the first feasible witness. For native sessions use the same `merge` setting as execution. Recheck after an edit, a rebind or a change of reduction.
+* For a mixed batch, `verify` checks shared groups and separate plans. Use `batch.certificates()` to save all files. An all-shared certificate covers both score directions and feasibility.
+* For a bounded recurrence, verify the result of [`certify`](kernels/bounds.py) or use `emit.py --bounds ... --lean /path/to/lean`. Large traces split into several files. Keep all of them. Checked emission requires input bounds, which can be singleton intervals for fixed inputs.
+* For a scalar `Program` or a divisibility scan, pass `mathlib="/path/to/mathlib"` as well. On scan plans add `period=True` to include the full-period calculation and use the same `valid` mask as the computation. The command below checks a scan before writing output.
+
+~~~sh
+python3 -B emit.py loops/search.py out/scan --upper 1600 --lean /path/to/lean --mathlib /path/to/mathlib
+~~~
+
+## Coverage
+
+| Transformation | What Lean establishes | Evidence specific to a plan |
+|---|---|---|
+| [Integer projections](Projection.lean) | Reduction through signed arithmetic, positive constant division, absolute value, low-bit masks, capped valuations and exact demands | Expression trees, merged input requirements and prime conditions for each query |
+| [Divisibility scans](loops/Scan.lean) | Modular dot products, reciprocal reduction, power-of-two suffixes and bitwise union | Byte weights, bounds, reciprocals, bias, every live lookup bit including collisions, and direct suffix assumptions |
+| [Complete periods](finite/Period.lean) and [coverage](finite/Coverage.lean) | Unique simultaneous residue, affine root classes and multiplicities, row commutation and the compressed regular-row recurrence | Pairwise coprimality, root or absence for each active target, weights and totals |
+| [Bounded kernels](kernels/Bounds.lean) and [families](kernels/Family.lean) | Unsigned interval arithmetic, guard conditions, capped runs of columns, rolling history, and safe reuse given sufficient dependencies | Local operation bounds, input read intervals and history lags from the analyzer |
+| [Grid](finite/Grid.lean) and [optimum](finite/Optimum.lean) | Mixed-radix inverse, prefix splitting, worker bounds, empty results, optimum, ties and earliest rank | Domain sizes, split points and width checks |
+| [Grouping](finite/Grouping.lean) | Replacing equal incident slices by the earliest representative with its multiplicity preserves a reduction | Signature partition, representatives and counts. Native plans export the partition from the implementation |
+| [Elimination](finite/Elimination.lean) | Local joins and reductions agree with exhaustive elimination in any permutation | Reconstruct each step from input scopes. Check its references, remaining axes, all eliminated variables and the final scalar join |
+| [Sparse updates](finite/Dependencies.lean) and [edit streams](finite/Incremental.lean) | Cold results are independent of prior contents. Reusing a valid cache is exact when all local keys and incoming tables agree. Propagation by whole-table equality is sound | The same instruction list used to generate sparse code is checked for forward references, repeated outputs and missing conditioning axes |
+| [Packed inequalities](finite/Packed.lean) | Separable subtotals, threshold sweep, intersection and bit-plane selection retaining every tie | Left and right term partitions and the split point for applicable rules |
+| [Related searches](finite/Batch.lean) and [physical offsets](finite/Scatter.lean) | A bin with a uniform cost change or rejection suffices. Worker reductions compose. Projected keys are in range and distinct regions are disjoint | Correspondence between input factors and numbered tables, repeated terms, common gates, query scopes, allocated regions and actual filtered offsets and signed adjustments recomputed from local tables |
+
+## Trust boundary
+
+These certificates are useful for detecting a bad transformation even when a small test set happens to pass. **A successful check is a statement about the supplied plan under its hypotheses.** It does not certify the numerical output of a native run. There is no single proof connecting every input program to every backend.
+
+1. The frontend and exporter supply the problem. They are responsible for faithful parsing, input values, factor identities, complete incident slices and the association between names, indices and table contents. A wrong problem supplied consistently can pass its checks. A caller-provided `direct` function remains the caller's responsibility.
+2. The interval analyzer still establishes the origin of branch facts, reachability and completeness of the trace. The cache theorem needs every observable input in the key. The native tests exercise actual invalidation flags, mode switches and recovery after failed solves.
+3. The arithmetic proofs assume that execution implements the specified operations. Packed mask construction and sorting, exceptional period row assembly, histogram witness reconstruction, native memory accesses, thread coverage and emitted C++ or device code still have executable checks. The plan certificates do not authenticate compiled binaries or cached libraries.
+
+## Replay
+
+Use Lean **4.35.0** and a built checkout of [Mathlib at 56a0058](https://github.com/leanprover-community/mathlib4/tree/56a005855ea17e0b0958f73ec801ae140b0a1679). The first command checks the standard-library models and examples with a C++20 compiler. The second adds the Mathlib proofs and the [pinned public research inputs](https://github.com/scottleibrand/squarefree-remainders/tree/5f2c287da05faae72e0ac2b982b825dd97e15c3c). It reads that revision with Git and runs trusted reference code. Both work on CPU.
+
+~~~sh
+python3 -B check_lean.py --lean /path/to/lean --examples
+python3 -B check_lean.py --lean /path/to/lean --mathlib /path/to/mathlib --examples --repo ../squarefree-remainders
+~~~
+
+The [replay log](verification-mac.txt) lists the checked models, emitted certificates, expected failures and reported axioms. Lean runs with warnings fatal, two threads and a 2,304 MiB limit per invocation. Concrete checks use kernel reduction. Invalid examples include a changed lookup bit, insufficient history, a wrong class size, a missing factor, an omitted projection axis and a corrupted cost adjustment. The runner requires Lean to reject each false check. Use [standalone.py](standalone.py) for differential execution tests and [the batch benchmark](finite/BATCH.md#measured-results) for timing measurements.

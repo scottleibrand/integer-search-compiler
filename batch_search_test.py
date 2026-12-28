@@ -65,6 +65,23 @@ def edits():
     print('Snapshots preserve the input and automatically share 21 queries')
 
 
+def mixed():
+    # Equal radices with different values require separate witness decoding.
+    def price(x):
+        return (x[0]+x[1])%2
+    def cutoff(x):
+        return sum(x[i] for i in range(4))<=3
+    p=compile_search([range(5),range(3)],score=price)
+    q=compile_search([range(4)]*4,where=cutoff)
+    a=compile_search([(2,3,4,5,6),(-2,1,4)],score=price)
+    batch=compile_batch([p,q,a],method='auto')
+    assert [s['method'] for s in batch.stats]==['shared','separate']
+    assert batch.count()==(15,35,15)
+    assert batch.first()==((0,0),(0,0,0,0),(2,-2))
+    assert batch.minimum()[2]==Answer(0,8,(2,-2))
+    print('Mixed groups preserve query order and per-query domain values')
+
+
 def limits():
     def total(x):
         return sum(x[i] for i in range(3))<=3
@@ -91,4 +108,5 @@ if __name__=='__main__':
         raise ValueError('requires assertions')
     series()
     edits()
+    mixed()
     limits()

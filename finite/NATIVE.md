@@ -47,7 +47,7 @@ Initially all 4,096 assignments tie and one representative suffices. After the e
 
 Use [native sparse elimination](LAYOUTS.md) for sparse graphs and wider counts. The Python planner also supports arbitrary-precision counts, additive limits and ordered enumeration. Native compilation is explicit. It handles local factors on up to 64 coordinates with up to 4,096 terms. The product of representative counts must fit the plan's budget and be below 2³¹. The original product and the sum of maximum absolute term magnitudes must each be below 2⁶³. Metal also requires an original product below 2³² and an absolute cost bound below 2³¹. Automatic mode retains the CPU path for wider inputs. These are the dense engine limits. The count bound covers every partial multiplicity, tie count and original rank.
 
-The native code is tested by differential checks. The separate Lean proof about full-period coverage does not verify this code generator. The OpenCL, CUDA and HIP scan driver is a separate interface for divisibility filters.
+The [Lean plan checker](../VERIFICATION.md) checks exported grouping decisions, grid bounds and sparse schedules. The native code is tested by differential checks. The OpenCL, CUDA and HIP scan driver is a separate interface for divisibility filters.
 
 ## Measurements on an Apple M1 Pro
 

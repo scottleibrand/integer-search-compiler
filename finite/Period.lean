@@ -72,3 +72,57 @@ theorem reorder {xs ys : List Row} (h : xs.Perm ys) (f : ℕ → ℕ) :
 #print axioms unique
 #print axioms reorder
 end Period
+
+namespace Period
+
+/-- The checker can test one representative per target, independent of q's
+    size. A missing root needs a gcd obstruction. -/
+def validRoot (q a b s : ℕ) : Option ℕ → Bool
+  | none => decide (b % q.gcd a ≠ s % q.gcd a)
+  | some r => decide (r < q / q.gcd a ∧ (a*r+b)%q = s%q)
+
+theorem root (q a b s x : ℕ) (pos : 0 < q) (r : Option ℕ) (ok : validRoot q a b s r = true) :
+    a*x+b ≡ s [MOD q] ↔ r = some (x % (q / q.gcd a)) := by
+  cases r with
+  | none =>
+    simp only [validRoot,decide_eq_true_eq] at ok
+    have no (h : a*x+b ≡ s [MOD q]) : False := by
+      have e := h.of_dvd (Nat.gcd_dvd_left q a)
+      have d := dvd_mul_of_dvd_left (Nat.gcd_dvd_right q a) x
+      apply ok
+      exact (show b ≡ a*x+b [MOD q.gcd a] from by
+        change b % _ = _ % _
+        rw [Nat.add_mod,Nat.mod_eq_zero_of_dvd d,Nat.zero_add,Nat.mod_mod]).trans e
+    simp; exact no
+  | some v =>
+    simp only [validRoot,decide_eq_true_eq] at ok
+    have hr : a*v+b ≡ s [MOD q] := ok.2
+    rw [Option.some.injEq]
+    constructor
+    · intro h
+      have he := (Nat.ModEq.add_right_cancel' b (hr.trans h.symm)).cancel_left_div_gcd pos
+      exact (Nat.mod_eq_of_lt ok.1).symm.trans he
+    · intro h
+      have he : x ≡ v [MOD q / q.gcd a] := h.symm.trans (Nat.mod_eq_of_lt ok.1).symm
+      have lifted := (he.mul_left (a / q.gcd a)).mul_left' (q.gcd a)
+      rw [Nat.mul_div_cancel' (Nat.gcd_dvd_left _ _),← Nat.mul_assoc,← Nat.mul_assoc,
+          Nat.mul_div_cancel' (Nat.gcd_dvd_right _ _)] at lifted
+      exact (lifted.add_right b).trans hr
+
+theorem multiplicity (q g r : ℕ) (hg : g ∣ q) (h : r < q/g) :
+    ∀ t, r + (q/g)*t < q ↔ t < g := by
+  intro t
+  have eq := Nat.div_mul_cancel hg
+  constructor
+  · intro lt
+    by_contra ge
+    have := Nat.mul_le_mul_left (q/g) (show g ≤ t by omega)
+    omega
+  · intro lt
+    have l := Nat.mul_le_mul_left (q/g) lt
+    rw [Nat.mul_succ] at l
+    omega
+
+#print axioms root
+#print axioms multiplicity
+end Period

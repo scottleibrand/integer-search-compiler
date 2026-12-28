@@ -2,6 +2,8 @@
 
 Write a score and a condition on a tuple. Ask for a count, a witness or an optimum. The planner looks for input distinctions it can discard while still answering that question. It accepts a small, trusted subset of Python.
 
+[Related searches](BATCH.md) · [Incremental edits](INCREMENTAL.md) · [Lean certificates](../VERIFICATION.md)
+
 Save this in a file in the repository root. The frontend reads the function source.
 
 ~~~python
@@ -104,4 +106,4 @@ For each modulus, solve the linear congruences and assign weights to the possibl
 
 For [the bundled scan](../loops/search.py), the 249 primes from 5 through 1,600 give a 1,346-digit product. The counter used at most 17 histogram states. [The demo](../period_demo.py) checks all bins by an independent binomial identity and all 17 witnesses by direct evaluation. This computes the exact full-period distribution of the selected sieve. The actual 65-bit search has interval boundaries and candidate-specific masks, so it still requires a separate search.
 
-[Coverage.exact](Coverage.lean) proves equality between labeled choices and the compressed recurrence for any sequence of regular rows and any terminal payoff depending on cardinality. Run Lean 4.35 with `lean -DwarningAsError=true finite/Coverage.lean`. The congruence frontend, exceptional rows, reconstruction, other solvers and emitted code rely on executable tests. [The test suite](../finite_test.py) includes 100 random graphs, 100 inequality systems, 100 weighted mask products and 80 small complete periods with direct enumeration.
+[Coverage.exact](Coverage.lean) proves equality between labeled choices and the compressed recurrence for any sequence of regular rows and any terminal payoff depending on cardinality. Run Lean 4.35 with `lean -DwarningAsError=true finite/Coverage.lean`. [Period certificates](../VERIFICATION.md) add root classes, weights and coprimality checks. Exceptional row assembly, reconstruction and emitted code rely on executable tests. [The test suite](../finite_test.py) includes 100 random graphs, 100 inequality systems, 100 weighted mask products and 80 small complete periods with direct enumeration.

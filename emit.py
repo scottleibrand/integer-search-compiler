@@ -12,6 +12,8 @@ def main():
     parser.add_argument('source',type=Path)
     parser.add_argument('out',type=Path)
     parser.add_argument('--function')
+    parser.add_argument('--lean',type=Path,help='require successful Lean plan checks before emission')
+    parser.add_argument('--mathlib',type=Path,help='prebuilt Mathlib tree for checked scans')
     parser.add_argument('--bounds', type=Path, help='JSON list of [low, high] pairs, one per word')
     parser.add_argument('--cpu-only', action='store_true', help='compile a family without Metal')
     parser.add_argument('--rows', action='store_true', help='also generate full-history CPU row reuse')
@@ -25,6 +27,10 @@ def main():
     parser.add_argument('--period', action='store_true', help='write an exact full-cycle histogram for a divisibility scan')
     parser.add_argument('--valid', type=lambda s:int(s,0), help='fixed mask for --period (default all shifts)')
     args=parser.parse_args()
+    if args.mathlib and not args.lean:
+        parser.error('--mathlib requires --lean')
+    if args.lean:
+        from check_lean import verify
     if args.valid is not None and not args.period:
         parser.error('--valid requires --period')
     if args.rows and not args.bounds:
@@ -40,6 +46,10 @@ def main():
         if args.bounds:parser.error('bounds are for maps and recurrences')
         if not 3<=args.lower<=args.upper<=100000:parser.error('invalid prime bounds')
         plan=parse(src).plan([x for x in range(args.lower,args.upper+1) if prime(x)])
+        if args.lean:
+            if not args.mathlib:
+                parser.error('checked divisibility scans require --mathlib')
+            verify(plan,lean=args.lean,mathlib=args.mathlib,period=args.period,valid=args.valid)
         if args.period:
             from decimal import Decimal
             result = plan.period(args.valid)
@@ -69,10 +79,14 @@ def main():
                 parser.error('the bounded compiler infers --depth')
             grid=Grid(args.cases,args.words,args.steps,args.width)
             family=certify(src,grid,json.loads(args.bounds.read_text()))
+            if args.lean:
+                verify(family,lean=args.lean)
             args.out.mkdir(parents=True,exist_ok=True)
             build(family,args.out,args.cpu_only,rows=args.rows)
             print(node.name,family.grid,'groups',len(family.reads),'executable',args.out/'adaptive')
             return
+        if args.lean:
+            parser.error('checked recurrences need --bounds, including fixed inputs as singleton intervals')
         grid=Grid(args.cases,args.words,args.steps,args.width,args.steps if args.depth is None else args.depth)
         h,m=emit_source(src,grid)
         args.out.mkdir(parents=True,exist_ok=True)

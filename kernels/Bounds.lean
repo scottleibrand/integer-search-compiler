@@ -128,3 +128,26 @@ theorem live (words t depth : Nat) (groups : List Span) (r : Bool × Span)
 #print axioms certified
 #print axioms live
 end WordBounds
+
+namespace WordBounds
+
+/-- The segmented CPU emitter converts a unit-stride address with a cap
+    into either a contiguous load up to the cap, or a broadcast after it. -/
+theorem segment (limit start offset : Nat)
+    (insideRun : start < limit → offset ≤ limit-start) :
+    min limit (start+offset) =
+      min limit start + (if min limit start < limit then offset else 0) := by
+  split <;> omega
+
+theorem guardSegment (first stop bound c : Nat) (hc : first ≤ c ∧ c < stop)
+    (cut : first < bound → stop ≤ bound) : c < bound ↔ first < bound := by omega
+
+/-- Branch information for a checked subtraction. -/
+theorem ordered (x y : Nat) (h : eval x y .lt = 0) : y ≤ x := by
+  simp [eval] at h
+  omega
+
+#print axioms segment
+#print axioms guardSegment
+#print axioms ordered
+end WordBounds

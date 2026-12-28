@@ -4,6 +4,10 @@ Compile a finite integer search from Python, find which inputs behave identicall
 
 Suppose you have 26 bus timetables and one trip price changes. Which schedules do you have to optimize again? For a restricted Python recurrence, the compiler can work out which input words each answer might depend on. In a [192-edit experiment](kernels/STREAMS.md) it recomputed one timetable per edit after the first frame. Median elapsed time on an Apple M1 Pro fell from 135 to 38 ms, including process startup and I/O. Building the executable took another 2.1 seconds.
 
+When all the questions are available at once, [compile them together](finite/BATCH.md). The compiler recognized three groups of related radar searches and answered 163 questions in three passes. On the largest group, prepared execution took 4.66 ms for 78 answers versus 36.54 ms for repeated dense solves. First-time planning and compilation added 1.18 seconds. The compiler kept four other research workloads separate.
+
+[Lean verification](VERIFICATION.md) covers mathematical transformations and checks concrete plans. The guide lists the assumptions for each solver and how to check your own searches.
+
 ## Quick start
 
 Use Python 3.10+ and a C++20 compiler with unsigned 128-bit integer support. The core tests require no third-party Python packages or research data.
@@ -14,7 +18,7 @@ cd integer-search-compiler
 python3 -B standalone.py
 ~~~
 
-[Compile a small example](kernels/FAMILIES.md) to select the five best rewards from each list of ten. The standalone suite also exercises a [real 65-bit squarefree search](loops/reproduce.md) using the [bundled CPU implementation](loops/route/low65.cpp) and [benchmark driver](loops/route/route.mm). Add `--lean /path/to/lean` for the standard-library proofs in [Family.lean](kernels/Family.lean). [Projection.lean](Projection.lean) separately requires Mathlib.
+[Compile a small example](kernels/FAMILIES.md) to select the five best rewards from each list of ten. The standalone suite also exercises a [real 65-bit squarefree search](loops/reproduce.md) using the [bundled CPU implementation](loops/route/low65.cpp) and [benchmark driver](loops/route/route.mm). Add `--lean /path/to/lean` for the standard-library models. Add `--mathlib /path/to/mathlib` for the remaining models. Use [check_lean.py](check_lean.py) to replay emitted certificates.
 
 ## Try a search without a native build
 
@@ -56,7 +60,7 @@ For a stream, `adaptive run 0` starts immediately on CPU with any applicable cac
 
 [emit.py](emit.py) selects a loop or recurrence from a Python file. The [stream runtime](kernels/FAMILIES.md) can time candidate strategies on training inputs or start immediately on the CPU. Use trusted source and explicit input layouts. The compiler accepts a subset of Python. If it cannot establish the bounds for a family of inputs, it rejects that family.
 
-The [Lean proofs](kernels/Family.lean) cover the mathematical rules under stated hypotheses. The Python analysis, code generation and native runtime rely on [executable tests](standalone.py).
+The [certificate guide](VERIFICATION.md) explains the interval checks and cache hypotheses. The [executable tests](standalone.py) exercise the Python analysis, code generator and native runtime.
 
 ## Scalar projections
 
@@ -84,11 +88,11 @@ Supported expressions use x and y, integer literals, unary negation, +, -, *, no
 
 [One local run](results.txt) compared 9,282 integer results with direct evaluation, plus factored inputs, unhandled expressions and a billion-bit example. In a synthetic polynomial workload on 2,500 inputs of 2,048 bits, the projected calculation skipped the large intermediate. On a separate set of 5,000 inputs the handwritten modular calculation was faster than generated Python. The small retry workload used an entire congruence class with identical clues. Even with that much reuse, key construction was more expensive than direct evaluation. Training picked uncached projection for the powers and direct arithmetic for the small case. Compilation and training costs are excluded. No universal speedup is implied.
 
-A next frontend could propagate these same demands across pure loop bodies to a fixed point and specialize fixed-size batches. Mutation would require versioned keys or invalidation. Resource thresholds would prevent disproportionate moduli or expensive expansion. Mathematical correctness of the emitted code is tested here. The Lean developments about decision trees and modular summaries do not constitute a verified compiler.
+A future frontend could propagate demands across pure loop bodies to a fixed point. Mutation would require versioned keys or invalidation. Resource thresholds would prevent disproportionate moduli or expensive expansion.
 
 ## Verified arithmetic core
 
-[Projection.lean](Projection.lean) proves by structural induction that the projected evaluator for variables, constants, sums, differences, products, powers and positive-constant floor division and remainder agrees with exact integer evaluation followed by reduction. This includes negative dividends. It also proves preservation of capped prime exponents by reduction modulo p^k, their saturated addition on products, and scaling on powers, with a separate zero convention. Tested with Lean and mathlib v4.35.0 using `lean -DwarningAsError=true Projection.lean` with the matching mathlib in LEAN_PATH. [All four theorems](axioms.txt) use only standard Lean axioms. The proof covers the mathematical rules. Python parsing, the bit-mask and absolute-value cases, code generation, merging keys, cache state and the profiler still rely on ordinary software validation.
+[Projection.lean](Projection.lean) proves that evaluation with sufficient input residues preserves the requested answers. Its expression language includes signed arithmetic, powers, positive constant floor division and remainder, absolute value and low-bit masks. It also treats capped prime exponents on products and powers with a separate zero convention. [Verify a scalar program](VERIFICATION.md) to check the input requirements and queries against the model.
 
 An SDK could retain normal integer semantics as the default. Analyze the operations from each observable result backward, specialize only pure regions whose costs justify it, and emit an ordinary exact operation elsewhere. Branch tests also count as observations. Unknown inputs, changing divisors, unbounded products of demanded moduli, mutation, callbacks or a need to inspect every digit can eliminate the benefit. The optimal representation can depend on future inputs. An exhaustive strategy search or a proof of equivalence for arbitrary code is unnecessary to use the local rules. Measure at the boundary of the whole computation.
 

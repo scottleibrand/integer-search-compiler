@@ -1,6 +1,6 @@
 # Compiling a family of integer searches
 
-[Measurements](STREAMS.md) · [Range analysis](bounds.py) · [Runtime](adaptive.mm) · [Lean proofs](Family.lean)
+[Measurements](STREAMS.md) · [Range analysis](bounds.py) · [Runtime](adaptive.mm) · [Lean proofs](Family.lean) · [Checked interval traces](../VERIFICATION.md)
 
 A family specifies which input words can change and how far. The compiler follows all those possibilities through a restricted integer program. It derives a safe amount of history and an overestimate of the input addresses that each case may read. For each incoming frame the runtime checks the declared word bounds once. An unchanged set of relevant words lets it reuse the preceding answer, even if the rest of the input has changed.
 

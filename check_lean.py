@@ -6,35 +6,59 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent
-STD = ['kernels/Family','kernels/Bounds','finite/Coverage','finite/Incremental','finite/Grid','finite/Batch','finite/Optimum',
-       'finite/Elimination','finite/Grouping','finite/Packed']
+STD = ['kernels/Family','kernels/Bounds','finite/Coverage','finite/Incremental','finite/Grid','finite/Batch','finite/Scatter','finite/Optimum',
+       'finite/Elimination','finite/Dependencies','finite/Grouping','finite/Packed']
+
+
+def runner(lean, env):
+    def run(path, out=None, reject=False):
+        args = [lean,'-j2','-M','2304','-DwarningAsError=true',path]
+        if out:
+            out.parent.mkdir(exist_ok=True,parents=True)
+            args.extend(['-o',out])
+        p = subprocess.run(args,env=env,cwd=ROOT,capture_output=True,text=True)
+        msg = p.stdout+p.stderr
+        if reject:
+            if not p.returncode or 'decide' not in msg or 'false' not in msg:
+                raise AssertionError('expected rejected certificate: '+msg[:800])
+            print('Rejected deliberately invalid',path.name,flush=True)
+            return
+        if p.returncode or 'sorryAx' in msg or 'Lean.ofReduceBool' in msg:
+            raise RuntimeError(f'Lean failed: {path}\n{msg[-2000:]}')
+        print(msg[:1600],end='',flush=True)
+    return run
+
+
+def mathlib_paths(mathlib):
+    if not mathlib:
+        return []
+    m=Path(mathlib).resolve()
+    return [str(m/'.lake/build/lib/lean'),*map(str,(m/'.lake/packages').glob('*/.lake/build/lib/lean'))]
+
+
+def verify(plan, *, lean, mathlib=None, **options):
+    """Run all certificates on a trusted plan, raising on any failed file."""
+    with TemporaryDirectory() as td:
+        env = {**os.environ,'LEAN_PATH':os.pathsep.join(mathlib_paths(mathlib))}
+        run = runner(Path(lean).resolve(),env)
+        certs = plan.certificates(**options) if hasattr(plan,'certificates') else [plan.certificate(**options)]
+        count = 0
+        for count,code in enumerate(certs,1):
+            path = Path(td)/f'Proof{count}.lean'
+            path.write_text(code)
+            run(path)
+        if not count:
+            raise ValueError('no certificate')
+        return count
 
 
 def check(lean, mathlib=None, tests=False, repo=None):
     lean = Path(lean).resolve()
     with TemporaryDirectory() as td:
         tmp = Path(td)
-        paths = [str(tmp)]
-        if mathlib:
-            mathlib = Path(mathlib).resolve()
-            paths += [str(mathlib/'.lake/build/lib/lean')]
-            paths += list(map(str,(mathlib/'.lake/packages').glob('*/.lake/build/lib/lean')))
+        paths = [str(tmp),*mathlib_paths(mathlib)]
         env = {**os.environ,'LEAN_PATH':os.pathsep.join(paths),'ISC_CACHE_DIR':str(tmp/'cache')}
-        def run(path, out=None, reject=False):
-            args = [lean,'-j2','-M','2304','-DwarningAsError=true',path]
-            if out:
-                out.parent.mkdir(exist_ok=True,parents=True)
-                args.extend(['-o',out])
-            p = subprocess.run(args,env=env,cwd=ROOT,capture_output=True,text=True)
-            msg = p.stdout+p.stderr
-            if reject:
-                if not p.returncode or 'decide' not in msg or 'false' not in msg:
-                    raise AssertionError('expected rejected certificate: '+msg[:800])
-                print('Rejected deliberately invalid',path.name,flush=True)
-                return
-            print(msg[:1600],end='',flush=True)
-            if p.returncode or 'sorryAx' in msg or 'Lean.ofReduceBool' in msg:
-                raise RuntimeError(f'Lean failed: {path}')
+        run = runner(lean, env)
         for name in STD+(['Projection','loops/Scan','finite/Period'] if mathlib else []):
             print('Checking',name,flush=True)
             run(name+'.lean',tmp/(name+'.olean'))
@@ -71,6 +95,10 @@ def examples(mathlib):
         text = (ROOT/'loops/search.py').read_text()
         scan = parse(text).plan([3,5,7,11,257,263])
         yield 'Scan',scan.certificate(),False
+        # Flip a live lookup bit rather than just changing proof text.
+        scan.lookup[0] ^= 1
+        yield 'BadLookup',scan.certificate(),True
+        scan.lookup[0] ^= 1
         yield 'Period',scan.period_certificate(),False
         yield 'Scalar',Program([('vp','x**5*y',2,32),('mod','(x+1)//7',17),
                                ('vp','x+y',3,4),('exact','abs(y)+(x & 13)')]).certificate(),False
@@ -94,15 +122,18 @@ def examples(mathlib):
     code = p.certificate()
     yield 'Projected',code,False
     yield 'BadRank',code.replace('⟨0, 3, [2, 4]⟩','⟨0, 2, [2, 4]⟩'),True
-    yield 'BadStep',code.replace('[(4096, [0, 1])]', '[]',1),True
+    yield 'BadStep',code.replace('(4096, [0, 1]), ', '',1),True
     with p.native(method='dense',device='cpu') as s:
         yield 'NativeClasses',s.certificate(),False
     def gate(x):
         return x[1]==1
     q = compile_search(p.domains,score=pair,where=gate)
-    code = compile_batch([p,q],method='shared').certificate()
+    collection = compile_batch([p,q],method='shared')
+    code = collection.certificate()
     yield 'Shared',code,False
     yield 'BadScope',code.replace('[1], [1]⟩','[1], []⟩'),True
+    collection.groups[0][1].choices[1] = ((1,-1),)
+    yield 'BadCorrection',collection.certificate(),True
     def cap(x):
         return sum(x[i] for i in range(4)) <= 3
     yield 'Inequality',compile_search([range(4)]*4,where=cap).certificate(),False

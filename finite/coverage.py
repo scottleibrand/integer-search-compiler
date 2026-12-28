@@ -91,8 +91,8 @@ class Period:
     exceptional_moduli: int
 
 
-def period_summary(plan, valid=None, budget=200_000):
-    """Count all x mod product(q), for a single fixed validity mask."""
+def period_rows(plan, valid=None):
+    """Build mask rows for evaluation and certificate export."""
     s, qs = plan.spec, plan.qs
     valid = s.mask if valid is None else valid
     if type(valid) is not int or valid < 0 or valid & ~s.mask:
@@ -116,6 +116,13 @@ def period_summary(plan, valid=None, budget=200_000):
         rows.append(options)
         representatives.append(reps)
 
+    return valid,rows,representatives
+
+
+def period_summary(plan, valid=None, budget=200_000):
+    """Count all x mod product(q), for a single fixed validity mask."""
+    s, qs = plan.spec, plan.qs
+    valid,rows,representatives = period_rows(plan,valid)
     summary = union_counts(rows, valid, budget)
     length = prod(qs)
     if sum(summary.counts) != length:
