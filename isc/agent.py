@@ -11,7 +11,8 @@ from .sites import identify
 
 
 def scan(paths, *, profile=None, extra=()):
-    templates = build.templates(build.plugins(extra))
+    rules = build.plugins(extra)
+    templates = build.templates(rules)
     costs = {}
     if profile:
         for (path, _, name), (_, calls, own, cumulative, _) in pstats.Stats(str(profile)).stats.items():
@@ -33,6 +34,8 @@ def scan(paths, *, profile=None, extra=()):
                     continue
                 row = dict(file=str(file), line=node.lineno, function=node.name,
                            candidate=match[1] if match else None)
+                if match and (family := build.family(rules[match[0]])):
+                    row['shared_intermediate'] = family
                 if adapter:
                     row["explicit_adapter"] = adapter
                 elif not match:

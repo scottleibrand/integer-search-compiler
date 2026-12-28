@@ -119,7 +119,8 @@ def generate(rules):
     if any(p.model in (RULES/'ranks', RULES/'rank_limit') for p in rules):
         chunks.append((ROOT.parent/'finite/RankTail.lean').read_text().removeprefix('import Std'))
         chunks.extend(['namespace RankSDK', (ROOT/'RankModel.lean').read_text(),
-                       (ROOT/'RankPrefix.lean').read_text(), (ROOT/'RankShare.lean').read_text(),
+                       (ROOT/'RankPrefix.lean').read_text(), (ROOT/'RankCorrection.lean').read_text(),
+                       (ROOT/'RankShare.lean').read_text(),
                        'end RankSDK'])
     checks = []
     if any((p.rule/'Check.lean').is_file() for p in rules):

@@ -22,7 +22,7 @@ def main():
             cmd.add_argument('--only', nargs='+')
     args = p.parse_args()
     if args.command == 'catalog':
-        result = dict(guarded=[dict(name=r.name, templates=str(r.model/'source.py'))
+        result = dict(guarded=[dict(name=r.name, shared_intermediate=build.family(r), templates=str(r.model/'source.py'))
                                for r in build.plugins(args.plugin)],
                       explicit=[dict(name=k, entry=f, use=u, guide=d) for k,f,u,d in ROWS],
                       tools=[dict(command='python '+c+' --help', use=u, guide=d) for c,u,d in COMMANDS])

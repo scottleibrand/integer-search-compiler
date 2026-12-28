@@ -39,6 +39,7 @@ class Suite:
         self.error = None
         self.report = {}
         self.templates = {}
+        self._families = {}
         start = time.perf_counter()
         try:
             rules = build.plugins(extra)
@@ -48,6 +49,7 @@ class Suite:
                 if not rules or len(rules) != len(selected):
                     raise ValueError('expected known plugin names')
             self.templates = build.templates(rules)
+            self._families = {p.name:build.family(p) for p in rules}
             self.source = build.generate(rules)
             self._tmp = tempfile.TemporaryDirectory()
             folder = Path(self._tmp.name)
@@ -141,12 +143,20 @@ class Suite:
                 raise TypeError('report must be a plain dict')
             report.clear()
         queries = []
+        seen = set()
+        repeated = False
         for fn, args in calls:
             if not isinstance(fn, Guarded) or fn.suite is not self:
                 raise ValueError('expected functions wrapped by this suite')
-            queries.append(fn._query(tuple(args), {}))
+            encoded = fn._query(tuple(args), {})
+            queries.append(encoded)
+            if share and encoded is not None and not repeated:
+                family = self._families.get(fn.plugin)
+                if family is not None:
+                    repeated = family in seen
+                    seen.add(family)
         valid = [q for q in queries if q is not None]
-        replies = iter(self._ask(valid, share=share, report=report))
+        replies = iter(self._ask(valid, share=repeated, report=report))
         return [next(replies) if q is not None else None for q in queries]
 
     def _stop(self):

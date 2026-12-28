@@ -201,3 +201,43 @@ API int word_pairs(int k,int size,int blocks,int depth,const U* limit,
         return 0;
     } catch (...) { return -1; }
 }
+
+// A shared Gaussian-binomial prefix. With width == last there is no
+// numerator shift through last. Otherwise all consumers use this width.
+// Intermediate operations are modulo 2^128. The final row is exact since
+// the caller checked binom(m+width,m) < 2^128.
+API int word_ranks(int m, int width, int last, int size, const U* queries, U* out) {
+    if (m<1 || m>128 || width<1 || width>last || last>=100000 || size<0) return 1;
+    try {
+        std::vector<W> row(last+1,1);
+        for (int w=1; w<=m; ++w) {
+            for (int j=w; j<=last; ++j) row[j]+=row[j-w];
+            for (int j=last; j>=width+w; --j) row[j]-=row[j-width-w];
+        }
+        for (int i=0; i<size; ++i, queries+=5, out+=2) {
+            if (queries[0]>U(last) || queries[1]>U(last)) return 1;
+            const int n=int(queries[0]), k=int(queries[1]);
+            if (width!=last ? n!=width : k>2*n+2) return 1;
+            auto value = [&](int x) {
+                W v=row[x];
+                if (width==last)
+                    for (int j=std::max(0,x-n-m); j<x-n; ++j) v-=row[j];
+                return v;
+            };
+            W answer;
+            if (queries[2]) {
+                const W allowed=(W(queries[4])<<64) | queries[3];
+                int lo=0,hi=k+1;
+                while (lo<hi) {
+                    int mid=(lo+hi)/2;
+                    if (value(mid)>allowed) hi=mid;
+                    else lo=mid+1;
+                }
+                answer=lo;
+            } else answer=value(k);
+            out[0]=U(answer);
+            out[1]=U(answer>>64);
+        }
+        return 0;
+    } catch (const std::bad_alloc&) { return 2; }
+}

@@ -44,6 +44,15 @@ def exercise():
         batch = [(f,(8,10**9,3000)), (g,(9000,8,3001,0)), (f,(8,5000,2900))]
         assert suite.try_many(batch,report=report)==suite.try_many(batch,share=False)
         assert report == {'rank_table':dict(builds=1,users=3,units=3001)}
+        # Different answers, one unrestricted row. At the next score
+        # the same correction would over-subtract the first double shift.
+        for m in range(3,9):
+            asks = [(m,n,2*n+2) for n in range(9,22)]
+            got = f.try_many(asks,report=report)
+            assert got == f.try_many(asks,share=False) and len(set(got))>1
+            assert report == {'rank_table':dict(builds=1,users=13,units=45)}
+            past = [(m,n,2*n+3) for n in range(9,22)]
+            assert f.try_many(past,report=report)==f.try_many(past,share=False) and not report
         assert f.try_many([],report=report)==[] and not report
         assert f.try_many([(0,0,0)],report=report)==[1] and not report
         assert g.try_fast(10**60,10**80,0,0)==0
@@ -68,7 +77,7 @@ def exercise():
 
 
 def extension():
-    # An unrelated external plugin may prepare a pure partial expression once.
+    # An external plugin can share exact duplicates without changing the registry.
     with TemporaryDirectory() as tmp:
         d=Path(tmp)
         (d/'plugin.json').write_text('{"name":"factor","replaces":"affine"}')

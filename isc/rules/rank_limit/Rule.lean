@@ -70,11 +70,12 @@ theorem bisect_cut (hit : Nat → Bool) (lo hi k : Nat) (left : lo ≤ k) (right
 termination_by hi-lo
 decreasing_by all_goals omega
 
-def lookup (r : Request) (data : Array Nat) : Int :=
-  bisect (fun i => decide (arg r 3 < ((data[i]?.getD 0 : Nat) : Int))) 0 (arg r 2).toNat
+def lookup (r : Request) (value : Nat → Nat) : Int :=
+  bisect (fun i => decide (arg r 3 < (value i : Int))) 0 (arg r 2).toNat
 
-theorem lookup_ok (r : Request) (h : guard r = true) (w : Nat) (hw : (arg r 2).toNat ≤ w) :
-    lookup r (RankSDK.prepare (shape r (arg r 2).toNat).1 w) = reference r := by
+theorem lookup_ok (r : Request) (h : guard r = true) (value : Nat → Nat)
+    (agree : ∀ i < (arg r 2).toNat, value i = raw (arg r 0).toNat (arg r 1).toNat i) :
+    lookup r value = reference r := by
   let a := (arg r 0).toNat
   let b := (arg r 1).toNat
   let stop := (arg r 2).toNat
@@ -87,7 +88,7 @@ theorem lookup_ok (r : Request) (h : guard r = true) (w : Nat) (hw : (arg r 2).t
   unfold lookup
   rw [bisect_cut _ 0 stop _ (Nat.zero_le _) bound (by
     intro i _ hi
-    simp only [read_ok r (arg r 2).toNat w i hw hi]
+    simp only [agree i hi]
     exact spec i hi)]
   have pos : 0 ≤ arg r 2 := by simp only [guard, decide_eq_true_eq] at h; exact h.2.2.1
   change (↑(((List.range stop).find? p).getD stop) : Int) =
@@ -96,7 +97,8 @@ theorem lookup_ok (r : Request) (h : guard r = true) (w : Nat) (hw : (arg r 2).t
 
 def fast (r : Request) : Int :=
   let len := (arg r 2).toNat
-  lookup r (RankSDK.prepare (shape r len).1 len)
+  let data := RankSDK.prepare (shape r len).1 len
+  lookup r fun i => data[i]?.getD 0
 
 theorem correct (r : Request) (h : guard r = true) : fast r = reference r :=
-  lookup_ok r h _ (Nat.le_refl _)
+  lookup_ok r h _ fun i hi => read_ok r _ _ i (Nat.le_refl _) hi

@@ -20,8 +20,9 @@ def library():
     if array('Q').itemsize != 8 or array('i').itemsize != 4 or C.sizeof(i) != 4:
         raise RuntimeError("unsupported C ABI")
     lib.word_prefix.argtypes = [i, i, p, i, i, i, p]
+    lib.word_ranks.argtypes = [i, i, i, i, p, p]
     lib.word_pairs.argtypes = [i, i, i, i, p, p, p, p, p, i]
-    for f in (lib.word_prefix, lib.word_pairs):
+    for f in (lib.word_prefix, lib.word_pairs, lib.word_ranks):
         f.restype = i
     return lib, info
 

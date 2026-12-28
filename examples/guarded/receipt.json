@@ -1,7 +1,7 @@
 {
   "api": 2,
   "lean": "Lean (version 4.35.0, x86_64-unknown-linux-gnu, commit eb6cafb7290e8bd5f2937522d8d804f58f02bafc, Release)",
-  "sha256": "18956472ed37ca96beef36d33645cd3c8430a665f12046a611e3943f5f852e13",
+  "sha256": "d8828de18e109665348b333b29d7795e0fd286c676d3cbd06e9790913c8ed2a2",
   "files": {
     "affine": {
       "source.py": "ec349ed09b185f8f67bde1554a0def6d803f2249cb34365de0e64e33964af19e",
@@ -16,18 +16,21 @@
     "pairs": {
       "source.py": "35c93786dce59dac78fc03b729169327e49baf0c25dbfb08daa5eed2c651de60",
       "Model.lean": "4c4b5f464320d17125259c90dc287e4bb9c13e9648bdc958f070f780e0cf947d",
-      "Rule.lean": "405424cd9dc843ed432b907cae5f0438727b67ad6087175c90a151fa32ea6ccb"
+      "Rule.lean": "405424cd9dc843ed432b907cae5f0438727b67ad6087175c90a151fa32ea6ccb",
+      "Share.lean": "8ac25888d5d862234b0fdc83542bea3b7ab2928b6dc77e0bcebfcdab6e4f67a8"
     },
     "ranks": {
       "source.py": "25e951efc82f7ba6800cf8d303f97eb66e6cdf651364eca50a5e13c20d41e972",
       "Model.lean": "be09035f724746a934df16d013110d65df2d6469f97fd0462f9267694debd156",
-      "Rule.lean": "92eb277baa397ad06658e62834c8869df99cca445cf049bd763ad96b83e23696"
+      "Rule.lean": "92eb277baa397ad06658e62834c8869df99cca445cf049bd763ad96b83e23696",
+      "Share.lean": "6b3424961617d14f64028479600ba4dc1c5025fa8906095adb718efc2efaf2ad"
     },
     "rank_limit": {
       "source.py": "dfe85731a75854f216e20301574f9cc9f033e688be9051841fe05ec7eeccf5d5",
       "Model.lean": "c937e90b7956507b0ab27dcf3714df2328832f43863242c412e2b98e40f70219",
-      "Rule.lean": "5c7650607ed064cbda138df5663942deea6cff8dc37d090d20c539806089cb0d",
-      "Check.lean": "9d95aa0931045bec5730bb3fbb9e176bf10e907cffdd57613d6653d01075a86f"
+      "Rule.lean": "515133741c34a26e507dfa4c04f46ca725f167900630d48cf29749c92a07a7f2",
+      "Check.lean": "baf2f54eee84715feab77d7a71df709c1e9e3aa68d7c3e76d857ee067e0af2a8",
+      "Share.lean": "ba851f84c443ac88be9b77c74705f4e0603c3319c2f1d2882c0211795cfe10e8"
     }
   },
   "plugins": [
@@ -53,13 +56,27 @@
     "-o",
     "worker"
   ],
+  "sharing": {
+    "pairs": [
+      "pairs"
+    ],
+    "rank_table": [
+      "ranks",
+      "rank_limit"
+    ]
+  },
+  "family_order": [
+    "pairs",
+    "rank_table"
+  ],
   "statements": [
     "dispatch0",
     "dispatch1",
     "dispatch2",
     "dispatch3",
     "dispatch4",
-    "proposal4"
+    "proposal4",
+    "shared_answers"
   ],
   "target": "Linux-6.18.64-x86_64-with-glibc2.41",
   "proofs": [
@@ -79,8 +96,9 @@
     "'dispatch2' depends on axioms: [propext, Quot.sound]",
     "'dispatch3' depends on axioms: [propext, Classical.choice, Quot.sound]",
     "'dispatch4' depends on axioms: [propext, Classical.choice, Quot.sound]",
-    "'proposal4' depends on axioms: [propext, Classical.choice, Quot.sound]"
+    "'proposal4' depends on axioms: [propext, Classical.choice, Quot.sound]",
+    "'shared_answers' depends on axioms: [propext, Classical.choice, Quot.sound]"
   ],
   "cache_hit": false,
-  "binary": "2294529f82a047f39297d56602618f98af92b91f8962aac9b45049e1527b4f6a"
+  "binary": "9466e0a15b6fb776b0f6350098d92a3dc8035874ab440a27ae8853063931bbca"
 }

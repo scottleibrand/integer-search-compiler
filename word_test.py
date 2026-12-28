@@ -137,3 +137,27 @@ with patch.object(word, '_prefix', wraps=word._prefix) as calls:
         assert count_box_le(8,10**9,k,native=True)==count_box_le(8,10**9,k)
     assert calls.call_count==1
 print("Short prefix selected below 7560, periodic path preserved at and above it")
+
+# Shared rank probabilities. Include the first score needing a double shift.
+from finite import rank_batch
+report = {}
+cases = [(m,n,k) for m in range(3,13) for n in range(13,22)
+         for k in (n, n+1, 2*n, 2*n+2, 2*n+3, 2*n+4, m*n//2, m*n-1)]
+cases += [(n,m,k) for m,n,k in cases]
+cases += [(0,0,0), (2,2,-1), (1,6,4), (8,10**9,5000), (8,10**9,3000),
+          (20,400,803), (20,400,804), (21,10**9,399), (21,10**9,400)]
+rng.shuffle(cases)
+assert rank_batch(iter(cases),native=True,report=report)==[count_box_le(*c) for c in cases]
+assert report['corrections'] and report['independent'] and report['builds'] > 1
+varied=[(8,17000+i,33095+i) for i in range(8)]
+assert rank_batch(varied, native=True, report=report)==[count_box_le(*c) for c in varied]
+assert report==dict(builds=1,users=8,corrections=8,independent=0)
+mixed = cases[:180]+[(m,n,k+1,v) for m,n,k in cases[:180] for v in
+                      (0, count_box_le(m,n,k)-1, count_box_le(m,n,k), 2**200)]
+assert rank_batch(mixed,native=True)==rank_batch(mixed)
+assert rank_batch([(3,3,0,0),(3,3,10,-1),(3,3,-1)],native=True)==[0,0,0]
+reject(ValueError,lambda:rank_batch([(3,4,-1,1)]))
+assert rank_batch([])==[]
+reject(ValueError,lambda:rank_batch([(3,-1,30)]*2,native=True))
+reject(BudgetError,lambda:rank_batch([(8,17000,33095)]*2,native=True,budget=30))
+print("Shared CPU prefixes, corrected tails, word widths and declines passed")

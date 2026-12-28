@@ -30,3 +30,46 @@ theorem read_ok (r : Request) (len w i : Nat) (hw : len ≤ w) (hi : i < len) :
     Option.getD_some, count_correct, enumerated]
   rw [← clipBoth _ _ i, axis_eq _ _ _ _ hw hi, axis_eq _ _ _ _ hw hi, clipBoth]
   exact eq
+
+-- When the answers depend on the larger axis but only single shifts are
+-- possible, an unrestricted table is still common to all these requests.
+def corrected (r : Request) (len : Nat) : Prop :=
+  let n := max (arg r 0).toNat (arg r 1).toNat
+  n < len-1 ∧ len-1 ≤ 2*n+2
+
+instance (r : Request) (len : Nat) : Decidable (corrected r len) := by
+  unfold corrected
+  infer_instance
+
+def sharedShape (r : Request) (len : Nat) : (Axis × Axis) × Nat :=
+  if corrected r len then
+    ((some (min (arg r 0).toNat (arg r 1).toNat), none), len)
+  else shape r len
+
+def readShared (r : Request) (len : Nat) (data : Array Nat) (i : Nat) : Nat :=
+  if corrected r len then
+    let m := (arg r 0).toNat
+    let n := (arg r 1).toNat
+    adjusted data (min m n) (max m n) i
+  else data[i]?.getD 0
+
+theorem shared_ok (r : Request) (len w i : Nat) (hw : (sharedShape r len).2 ≤ w)
+    (hi : i < len) :
+    readShared r len (prepare (sharedShape r len).1 w) i =
+      raw (arg r 0).toNat (arg r 1).toNat i := by
+  unfold sharedShape at hw ⊢
+  unfold readShared
+  by_cases h : corrected r len
+  · simp only [h, ↓reduceIte, prepare, Option.getD_some, Option.getD_none, enumerated] at hw ⊢
+    unfold corrected at h
+    dsimp only at h
+    cases w with
+    | zero => omega
+    | succ v =>
+      rw [Nat.add_sub_cancel, adjust_ok _ _ _ _ (by omega) (by omega)]
+      by_cases lt : (arg r 0).toNat ≤ (arg r 1).toNat
+      · rw [Nat.min_eq_left lt, Nat.max_eq_right lt]
+      · have ge := Nat.le_of_not_ge lt
+        rw [Nat.min_eq_right ge, Nat.max_eq_left ge, swap]
+  · simp only [h, ↓reduceIte] at hw ⊢
+    exact read_ok r len w i hw hi
