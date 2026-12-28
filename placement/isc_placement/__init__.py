@@ -50,7 +50,9 @@ def fields(obj, required, optional=()):
 class Model:
     def __init__(self, snapshot):
         fields(snapshot, ["hosts", "vms"], ["service_caps", "apart", "offline", "retire",
-                                           "existing_violations", "forbidden_assignments", "max_moves"])
+                                           "existing_violations", "forbidden_assignments", "max_moves",
+                                           "objective", "pools"])
+        self.snapshot = snapshot
         hosts, vms = snapshot["hosts"], snapshot["vms"]
         require(type(hosts) is dict and hosts and all(map(name, hosts)), "invalid hosts")
         require(type(vms) is dict and all(map(name, vms)), "invalid VMs")
@@ -70,8 +72,9 @@ class Model:
         require(type(self.retire) is int and 0 <= self.retire <= len(self.hosts), "invalid retire")
         self.vms = sorted(vms)
         self.demand, self.current, self.service, self.allowed, self.cost = {}, {}, {}, {}, {}
+        self.optional = {}     # VM -> priority
         for v, row in vms.items():
-            fields(row, ["demand", "service"], ["current", "eligible", "move_cost"])
+            fields(row, ["demand", "service"], ["current", "eligible", "move_cost", "optional", "priority"])
             self.demand[v] = vector(row["demand"])
             self.service[v] = row["service"]
             require(name(self.service[v]), "invalid service")
@@ -80,6 +83,12 @@ class Model:
             self.current[v] = src
             self.cost[v] = row.get("move_cost", 1)
             require(type(self.cost[v]) is int and self.cost[v] >= 0, "invalid move cost")
+            optional, priority = row.get("optional", False), row.get("priority", 0)
+            require(type(optional) is bool and type(priority) is int, "invalid optional or priority")
+            require(optional or "priority" not in row, "priority needs optional")
+            if optional:
+                require(src is None, "only a new VM can be optional")
+                self.optional[v] = priority
             eligible = row.get("eligible", list(hosts))
             require(names(eligible, hosts), "invalid eligible list")
             self.allowed[v] = sorted(set(eligible) & set(self.hosts))
@@ -96,10 +105,37 @@ class Model:
         require(type(self.forbidden) is list and all(
                 type(row) is dict and row and all(v in vms and name(h) and h in hosts
                 for v, h in row.items()) for row in self.forbidden), "invalid forbidden assignments")
+        goal = snapshot.get("objective", {})
+        fields(goal, [], ["peak_resources", "peak_over"])
+        self.peak_resources = goal.get("peak_resources", self.resources)
+        require(names(self.peak_resources, self.resources) and self.peak_resources, "invalid peak_resources")
+        over = goal.get("peak_over", "all_hosts")
+        require(over in ("all_hosts", "changed_hosts"), "invalid peak_over")
+        self.changed_only = over == "changed_hosts"
         policy = snapshot.get("existing_violations", "forbid")
         require(policy in ("forbid", "no_worse"), "invalid existing_violations")
         self.no_worse = policy == "no_worse"
+        self.share(snapshot.get("pools", {}))
         self.excuse()
+
+    def share(self, pools):
+        """Give each member of a shrinking pool the demand it has once the others leave."""
+        require(type(pools) is dict and all(map(name, pools)), "invalid pools")
+        self.before = dict(self.demand)
+        self.pools = {}     # service -> (number to remove, placed members)
+        for service, row in pools.items():
+            fields(row, ["remove"], ["redistribute"])
+            k = row["remove"]
+            require(row.get("redistribute", "equal") == "equal", "only equal redistribution is supported")
+            members = [v for v in self.vms if self.service[v] == service]
+            placed = [v for v in members if self.current[v] is not None]
+            require(type(k) is int and 0 < k <= len(placed) and k < len(members), "invalid pool removal")
+            require(not any(v in self.optional for v in members), "a pool member cannot be optional")
+            self.pools[service] = (k, placed)
+            total = {r: sum(self.demand[v][r] for v in members) for r in self.resources}
+            for v in members:
+                self.demand[v] = {r: x/(len(members)-k) for r, x in total.items()}
+        self.removable = {v for _, placed in self.pools.values() for v in placed}
 
     def excuse(self):
         """Starting loads, and the limits a final state must meet under the violation policy."""
@@ -109,7 +145,7 @@ class Model:
             if h in self.start:
                 k = (h, self.service[v])
                 self.count[k] = self.count.get(k, 0) + 1
-                for r, x in self.demand[v].items():
+                for r, x in self.before[v].items():
                     self.start[h][r] += x
         self.limit = {h: dict(self.capacity[h]) for h in self.hosts}
         self.over, self.over_service, self.together = set(), set(), set()
@@ -137,16 +173,27 @@ class Model:
         return (a, b, h) not in self.together
 
 
+def changed(m, assign):
+    """Hosts that gain or lose a VM, or hold a pool member whose demand changes."""
+    result = {h for v, h in assign.items() if h != m.current[v] or m.demand[v] != m.before[v]}
+    result |= {h for v, h in m.current.items() if h != assign.get(v)}
+    return sorted(result & set(m.hosts))
+
+
 def check(snapshot, plan):
     m = Model(snapshot)
-    fields(plan, ["assign", "retired"], ["steps"])
+    fields(plan, ["assign", "retired"], ["steps"] + ["removed"]*bool(m.pools))
     a, retired = plan["assign"], plan["retired"]
+    removed = plan.get("removed", [])
+    require(names(removed, m.removable) and all(
+            sum(v in placed for v in removed) == k for k, placed in m.pools.values()), "wrong removed VMs")
     require(names(retired, m.hosts) and len(retired) == m.retire, "wrong retired hosts")
-    fields(a, m.vms)
+    fields(a, [v for v in m.vms if v not in m.optional and v not in removed],
+           [v for v in m.optional])
     loads = {h: dict.fromkeys(m.resources, Fraction(0)) for h in m.hosts}
     counts = {}
     moves = cost = 0
-    for v in m.vms:
+    for v in sorted(a):
         h = a[v]
         require(h in m.allowed[v] and h not in retired, f"{v}: forbidden destination")
         if m.current[v] not in (None, h):
@@ -160,24 +207,32 @@ def check(snapshot, plan):
             loads[h][r] += x
             require(loads[h][r] <= m.limit[h][r], f"{h}: {r} capacity")
     for v, u in m.apart:
-        require(a[v] != a[u] or not m.conflict(v, u, a[v]), f"{v} and {u} must be apart")
+        require(v not in a or u not in a or a[v] != a[u] or not m.conflict(v, u, a[v]), f"{v} and {u} must be apart")
     for row in m.forbidden:
-        require(any(a[v] != h for v, h in row.items()), "forbidden assignment")
+        require(any(a.get(v) != h for v, h in row.items()), "forbidden assignment")
     require(m.max_moves is None or moves <= m.max_moves, "too many moves")
-    peak = max((x / m.capacity[h][r] for h in loads for r, x in loads[h].items()
-                if m.capacity[h][r]), default=Fraction(0))
+    def highest(hosts, resources):
+        return max((loads[h][r] / m.capacity[h][r] for h in hosts for r in resources
+                    if m.capacity[h][r]), default=Fraction(0))
+    peak = highest(changed(m, a) if m.changed_only else loads, m.peak_resources)
     result = dict(schema=1, status="feasible", snapshot_sha256=digest(snapshot),
                 plan_sha256=digest(plan), moves=moves, peak=str(peak),
                 loads={h: {r: str(x) for r, x in row.items()} for h, row in loads.items()})
     if any("move_cost" in row for row in snapshot["vms"].values()):
         result["cost"] = cost
+    if "objective" in snapshot:
+        result["overall_peak"] = str(highest(loads, m.resources))
+    if m.optional:
+        result["unplaced"] = [v for v in sorted(m.optional, key=lambda v: (-m.optional[v], v)) if v not in a]
+    if m.pools:
+        result["removed"] = sorted(removed)
     if m.no_worse:
         result["existing_violations"] = (
             [dict(host=h, resource=r, limit=str(m.capacity[h][r]), start=str(m.start[h][r]),
                   end=str(loads[h][r])) for h, r in sorted(m.over)] +
             [dict(host=h, service=s, limit=m.caps[s], start=m.count[h, s], end=counts.get((h, s), 0))
              for h, s in sorted(m.over_service)] +
-            [dict(host=h, apart=[v, u], end=a[v] == a[u] == h) for v, u, h in sorted(m.together)])
+            [dict(host=h, apart=[v, u], end=a.get(v) == a.get(u) == h) for v, u, h in sorted(m.together)])
     if "steps" in plan:
         end = run_steps(m, plan["steps"], retired)
         require(end == a, "steps do not reach the assignment")
@@ -231,6 +286,7 @@ class State:
 def run_steps(m, steps, retired=()):
     """Apply steps in order, testing every limit at each arrival. Return the final assignment."""
     require(type(steps) is list, "invalid steps")
+    require(not m.pools, "steps do not support pools")
     state, moves = State(m, retired), 0
     for n, step in enumerate(steps, 1):
         require(type(step) is dict, f"step {n}: invalid")
@@ -271,12 +327,13 @@ def order(snapshot, plan, budget=20_000):
     Return steps, or None when no such order exists. Swaps and detours through
     a third host are not tried. Raises TimeoutError past the search budget.
     """
-    check(snapshot, {k: plan[k] for k in ("assign", "retired")})
+    check(snapshot, {k: v for k, v in plan.items() if k != "steps"})
     m, a = Model(snapshot), plan["assign"]
+    require(not m.pools, "steps do not support pools")
     state = State(m, plan["retired"])
     # Placements and departures from offline hosts free nothing, so they can
     # always go last: by then each host holds a subset of its checked final load.
-    last = [v for v in m.vms if m.current[v] not in state.on]
+    last = [v for v in m.vms if v in a and m.current[v] not in state.on]
     pending = {v for v in m.vms if m.current[v] in state.on and m.current[v] != a[v]}
     last = [v for v in last if m.current[v] != a[v]]
     steps, dead = [], set()
@@ -329,3 +386,15 @@ def order(snapshot, plan, budget=20_000):
     result = [dict(vm=v, to=a[v]) for v in steps+last]
     require(run_steps(m, result, plan["retired"]) == a, "internal order error")
     return result
+
+
+def blocked(snapshot, plan):
+    """For each unplaced VM, why each eligible host cannot take it once the plan is done."""
+    m = Model(snapshot)
+    state = State(m, plan["retired"])
+    state.at, state.on = {}, {h: set() for h in m.hosts}
+    state.load = {h: dict.fromkeys(m.resources, Fraction(0)) for h in m.hosts}
+    for v, h in plan["assign"].items():
+        state.put(v, h)
+    return {v: {h: state.problem(v, h) or "excluded by another rule" for h in m.allowed[v]}
+            for v in m.optional if v not in plan["assign"]}

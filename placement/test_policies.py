@@ -1,9 +1,14 @@
 """Violation policy, order, exclusions, costs and scale. Cases follow the reviewed feedback."""
 import importlib.util
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 from isc_placement import check, check_sequence, order
-from isc_placement.solve import propose, propose_many, shortage
+from isc_placement.proof import replay
+from isc_placement.solve import explain, propose, propose_many, shortage
 
 
 def vm(ram, current=None, eligible=None, service="s", **more):
@@ -115,6 +120,61 @@ class Solve(unittest.TestCase):
         r = propose(s)
         self.assertEqual((r["plan"]["assign"]["small"], r["receipt"]["cost"]), ("b", 10))
         self.assertEqual(propose(s | dict(max_moves=0))["status"], "infeasible_unverified")
+
+    def test_balance(self):
+        s = dict(hosts=hosts(a=10, b=10, c=10), vms=dict(x=vm(10, "a", ["a"]), y=vm(6, "b", ["b"]), new=vm(3)))
+        r = propose(s | dict(objective=dict(peak_over="changed_hosts")))
+        self.assertEqual((r["plan"]["assign"]["new"], r["receipt"]["peak"], r["receipt"]["overall_peak"]),
+                         ("c", "3/10", "1"))
+        for h, cpu in zip("abc", (9, 2, 5)):
+            s["hosts"][h]["cpu"] = cpu
+        for row in s["vms"].values():
+            row["demand"]["cpu"] = 1
+        r = propose(s | dict(objective=dict(peak_resources=["cpu"])))
+        self.assertEqual((r["plan"]["assign"]["new"], r["receipt"]["peak"]), ("c", "1/2"))
+
+    def test_partial(self):
+        s = dict(hosts=hosts(a=10), vms=dict(m=vm(6, optional=True), n=vm(6, optional=True, priority=1)))
+        r = propose(s)
+        self.assertEqual((r["plan"]["assign"], r["receipt"]["unplaced"]), ({"n": "a"}, ["m"]))
+        self.assertEqual(r["blocked"], {"m": {"a": "ram capacity"}})
+        for v in "xyz":     # Priority beats number.
+            s["vms"][v] = vm(3, optional=True)
+        self.assertIn("n", propose(s)["plan"]["assign"])
+
+    def test_pool(self):
+        s = dict(hosts=hosts(**{f"h{i}": 20 for i in range(6)}), pools={"web": dict(remove=2, redistribute="equal")},
+                 vms={f"w{i}": vm(10, f"h{i}", service="web") for i in range(6)})
+        s["vms"] |= dict(x=vm(4, "h1", ["h1"]), y=vm(5, "h4", ["h4"]))
+        r = propose(s)
+        self.assertEqual((r["plan"]["removed"], r["receipt"]["moves"], r["receipt"]["peak"]), (["w1", "w4"], 0, "3/4"))
+        with self.assertRaisesRegex(ValueError, "equal"):
+            propose(s | dict(pools={"web": dict(remove=2, redistribute="proportional")}))
+        with self.assertRaisesRegex(ValueError, "pools"):
+            propose(s, executable=True)
+
+    def test_explain(self):
+        s = dict(hosts=hosts(a=10, b=11), vms={k: vm(6) for k in "xyz"})
+        r = explain(s)
+        self.assertEqual((r["raise_limits"], r["fewest"]),
+                         ([dict(limit="capacity", host="b", resource="ram", increase="1")], True))
+        s["hosts"]["b"]["ram"] = 12
+        self.assertEqual(propose(s)["status"], "feasible")
+        self.assertEqual(explain(s)["raise_limits"], [])
+        self.assertEqual(explain(CROSS | dict(max_moves=1))["raise_limits"], [dict(limit="max_moves", increase=1)])
+        self.assertEqual(explain(CROSS | dict(forbidden_assignments=[dict(p="b")]))["status"], "infeasible_unverified")
+
+    @unittest.skipUnless(shutil.which("lean"), "requires Lean")
+    def test_replay(self):
+        pool = dict(hosts=hosts(a=30, b=30, c=30), pools={"w": dict(remove=1)}, objective=dict(peak_over="changed_hosts"),
+                    vms={h: vm(10, h, service="w") for h in "abc"} | dict(z=vm(99, optional=True)))
+        for s in (pool, dict(pool, vms={"n": vm(3), "m": vm(20, "a", ["a"])}, pools={})):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp)/"Case.lean"
+                path.write_text(replay(s, propose(s)["plan"]), encoding="utf-8")
+                r = subprocess.run(["lean", path], capture_output=True, text=True, timeout=60)
+                self.assertEqual(r.returncode, 0, r.stdout)
+                self.assertNotIn("sorryAx", r.stdout)
 
     def test_scale(self):
         H, V = 60, 1200

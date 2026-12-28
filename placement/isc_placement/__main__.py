@@ -11,8 +11,11 @@ def main():
     p.add_argument("--workers", type=int, default=1)
     p.add_argument("--peak-scale", type=int, help="round utilization up to 1/N (default: exact if it fits)")
     p.add_argument("--executable", action="store_true", help="require an order in which each move fits")
+    p.add_argument("--explain", action="store_true", help="find the fewest limits to raise")
     p.add_argument("--lean", help="write a new Lean replay file")
     args = p.parse_args()
+    if args.explain and (args.plan or args.lean or args.executable or args.peak_scale):
+        p.error("--explain takes only --seconds and --workers")
     try:
         snapshot = read(args.snapshot)
         if args.plan:
@@ -22,8 +25,8 @@ def main():
             import importlib.util
             if importlib.util.find_spec("ortools") is None:
                 p.error("install isc-placement[solve] to search")
-            from .solve import propose
-            result = propose(snapshot, args.seconds, workers=args.workers,
+            from .solve import explain, propose
+            result = explain(snapshot, args.seconds, workers=args.workers) if args.explain else propose(snapshot, args.seconds, workers=args.workers,
                              peak_scale=args.peak_scale, executable=args.executable)
             plan = result.get("plan")
         if args.lean:

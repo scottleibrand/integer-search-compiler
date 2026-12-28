@@ -2,7 +2,7 @@
 from fractions import Fraction
 from math import lcm
 from pathlib import Path
-from . import Model, check, digest, require
+from . import Model, changed, check, digest, require
 from .solve import shortage
 
 
@@ -25,7 +25,7 @@ def replay(snapshot, plan=None):
         else:
             caps = (sorted((m.slots(h, c["service"]) for h in c["hosts"]), reverse=True)[:count]
                     if c["kind"] == "service" else [])
-            need = len(c["vms"])
+            need = c["need"]
         unit = lcm(need.denominator, *(x.denominator for x in caps))
         cs = array(int(x*unit) for x in caps)
         n = int(need*unit)
@@ -41,22 +41,24 @@ def replay(snapshot, plan=None):
             "Lean replay does not support plans that keep an existing violation")
     pre += "-- plan " + digest(plan) + "\n"
     hid = {h:i+1 for i,h in enumerate(sorted(m.capacity))}
-    vid = {v:i for i,v in enumerate(m.vms)}
+    placed = sorted(plan["assign"])
+    vid = {v:i for i,v in enumerate(placed)}
+    measured = set(changed(m, plan["assign"]) if m.changed_only else m.hosts)
     services = sorted(m.caps)
     unit = {r:lcm(*(row[r].denominator for row in [*m.capacity.values(), *m.demand.values()]))
             for r in m.resources}
     jobs, limits = [], []
-    for v in m.vms:
+    for v in placed:
         values = [int(m.demand[v][r]*unit[r]) for r in m.resources]
         values.extend(int(m.service[v] == k) for k in services)
         src, dst = hid.get(m.current[v], 0), hid[plan["assign"][v]]
         jobs.append(f"⟨{src},{dst},{array(map(hid.get,m.allowed[v]))},{array(values)}⟩")
     for h in m.hosts:
         for i,r in enumerate(m.resources):
-            limits.append(f"⟨{hid[h]},{i},{int(m.capacity[h][r]*unit[r])},true⟩")
+            limits.append(f"⟨{hid[h]},{i},{int(m.capacity[h][r]*unit[r])},{str(h in measured and r in m.peak_resources).lower()}⟩")
         for i,k in enumerate(services, len(m.resources)):
             limits.append(f"⟨{hid[h]},{i},{m.caps[k]},false⟩")
-    apart = array(f"({vid[a]},{vid[b]})" for a,b in m.apart)
+    apart = array(f"({vid[a]},{vid[b]})" for a,b in m.apart if a in vid and b in vid)
     peak = Fraction(receipt["peak"])
     score = f'{receipt["moves"]} {peak.numerator} {peak.denominator}'
     return pre + f"""def sample : Case :=

@@ -34,6 +34,18 @@ It says nothing about other possible plans. Use `read(path)` to reject duplicate
   VM is on its listed host. Each row is one forbidden combination.
 * `"move_cost"` on a VM is a nonnegative integer, default 1. `"max_moves"` on the
   snapshot limits the number of moved VMs. Placing a new VM is not a move.
+* `"objective": {"peak_resources": ["cpu"], "peak_over": "changed_hosts"}` limits
+  which utilizations the peak covers. The default is every resource on
+  `"all_hosts"`. A changed host gains or loses a VM, or holds a pool member whose
+  demand changes. The receipt then adds `overall_peak`.
+* A new VM may be `"optional": true` with an integer `"priority"` (default 0).
+  Placing one VM beats placing any number with lower priority, and placing VMs
+  comes before saving moves. Set `max_moves` to 0 to leave existing VMs alone.
+  The receipt lists `unplaced`. `propose` adds `blocked`, the reason per host.
+* `"pools": {"web": {"remove": 2, "redistribute": "equal"}}` removes that many placed
+  VMs of service `web`. The pool's total demand, new members included, is split equally among
+  the members that stay. The plan lists `removed`. Removal is not a move.
+  Other splits are not supported, nor are `steps` with pools.
 * The receipt contains exact rational strings and SHA-256 identifiers for sorted
   compact Python JSON. Recompute it for comparison. It is unsigned. Keep inputs
   and outputs private, including host IDs in errors and receipts.
@@ -88,10 +100,15 @@ with the planner owner before drawing conclusions from a replay.
 `propose_many(snapshot, limit=20)` yields plans best first, each with a different
 assignment. `seconds` applies to each one.
 
-The backend jointly chooses removals and destinations. It minimizes total move
-cost first (the number of moves by default), then the maximum utilization over
-**all** modeled resources, in two passes. For a CPU-only objective with other
-hard limits the model will need an extension.
+`explain(snapshot)` (CLI `--explain`) finds the fewest capacities, service caps and
+move limits to raise so that a plan exists, then the least total relative increase.
+Its plan is checked against the raised limits. That no fewer would do is the solver's
+claim, marked by `fewest`. It never relaxes eligibility, apart pairs, retirement,
+forbidden assignments or a host already excused by `no_worse`.
+
+The backend jointly chooses removals and destinations. It places the most optional VMs,
+then minimizes total move cost (the number of moves by default), then the peak,
+in separate passes.
 
 Limits are always exact. Utilization uses an exact common denominator if one fits
 CP-SAT, else steps of 1/1,000,000. `peak_exact` says which. When it is false,
@@ -120,7 +137,7 @@ hosts with two resources and 40 capped services:
 
 | Status | Meaning |
 | --- | --- |
-| feasible | A witness passed the independent Python check. Solver status and bounds are advisory. OPTIMAL covers both goals, up to rounding if `peak_exact` is false. |
+| feasible | A witness passed the independent Python check. Solver status and bounds are advisory. OPTIMAL covers every goal, up to rounding if `peak_exact` is false. |
 | infeasible | A direct shortage was found. For VMs restricted to a pool, even keeping the largest possible capacities or maximum service slots is insufficient. |
 | infeasible_unverified | CP-SAT proved that no plan exists, but no direct shortage explains it and nothing independent checked the claim. `reason` is "no executable order" if plans exist and none has a direct order. |
 | unknown | Time ran out before an answer. Try longer. |
@@ -146,7 +163,9 @@ The [Lean checker](isc_placement/Placement.lean) proves the Boolean decision
 agrees with eligibility, retirement, separation and limit predicates, and
 checks the exact move count and peak via cross multiplication and a tight
 witness. It also proves the integer objective respects lexicographic order.
-It does not check `max_moves`, `move_cost`, `forbidden_assignments` or `steps`, and
+It covers the VMs that end up placed, with Python trusted to share out pool demand and
+select the measured hosts. It does not check `max_moves`, `move_cost`,
+`forbidden_assignments`, `steps`, or which VMs were left out, and
 replay refuses a plan that keeps an existing violation.
 Plan replay uses kernel reduction over numeric data and one destination per
 VM. Shortage replay proves that the supplied total cannot fit the supplied

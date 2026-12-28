@@ -2,7 +2,7 @@
 from fractions import Fraction
 from math import gcd, isfinite, lcm
 from time import monotonic
-from . import Model, check, digest, order, require
+from . import Model, blocked, check, digest, order, require
 
 BIG = 2**61
 ROUNDED = 1_000_000
@@ -12,7 +12,11 @@ def shortage(snapshot):
     """Necessary aggregate inequalities, also for groups forced into a host pool."""
     m = Model(snapshot)
     for pool in sorted({tuple(m.hosts)} | {tuple(a) for a in m.allowed.values()}):
-        forced = [v for v in m.vms if set(m.allowed[v]).issubset(pool)]
+        forced = [v for v in m.vms if v not in m.optional and set(m.allowed[v]).issubset(pool)]
+        # Members of a shrinking pool are alike, so leave out as many as may be removed.
+        for k, placed in m.pools.values():
+            gone = [v for v in forced if v in placed][:k]
+            forced = [v for v in forced if v not in gone]
         slots = min(len(pool), len(m.hosts) - m.retire)
         for service in sorted(m.caps):
             vs = [v for v in forced if m.service[v] == service]
@@ -27,7 +31,8 @@ def shortage(snapshot):
                 return dict(kind="capacity", resource=r, hosts=list(pool), vms=forced,
                             need=str(need), available=str(available))
         if forced and not slots:
-            return dict(kind="no_destination", hosts=list(pool), vms=forced)
+            return dict(kind="no_destination", hosts=list(pool), vms=forced,
+                        need=len(forced), available=0)
     return None
 
 
@@ -41,6 +46,7 @@ class Search:
         self.m = m
         unit = {r: lcm(*(x[r].denominator for x in [*m.capacity.values(), *m.demand.values()]))
                 for r in m.resources}
+        self.unit = unit
         self.demand = {v: [int(m.demand[v][r]*unit[r]) for r in m.resources] for v in m.vms}
         self.capacity = {h: [int(m.capacity[h][r]*unit[r]) for r in m.resources] for h in m.hosts}
         self.limit = {h: [int(m.limit[h][r]*unit[r]) for r in m.resources] for h in m.hosts}
@@ -48,6 +54,16 @@ class Search:
         self.fits = {v: [h for h in m.allowed[v]
                          if all(d <= c for d, c in zip(self.demand[v], self.limit[h]))
                          and (m.service[v] not in m.caps or m.slots(h, m.service[v]))] for v in m.vms}
+        # None stands for unplaced or removed.
+        self.options = {v: self.fits[v]+[None]*(v in m.optional or v in m.removable) for v in m.vms}
+        self.goals = [i for i, r in enumerate(m.resources) if r in m.peak_resources]
+        # One VM outweighs every VM of lower priority together.
+        self.weight, step = {}, 1
+        for level in sorted(set(m.optional.values())):
+            vs = [v for v in m.optional if m.optional[v] == level]
+            self.weight.update(dict.fromkeys(vs, step))
+            step *= len(vs)+1
+            require(step < BIG, "too many optional VMs at different priorities")
         self.scale = peak_scale or self.exact_scale()
         self.exact = self.scale is not None and peak_scale is None
         self.scale = self.scale or ROUNDED
@@ -55,9 +71,9 @@ class Search:
     def exact_scale(self):
         """Common denominator of every possible utilization, or None if too large for CP-SAT."""
         m, scale, sizes = self.m, 1, {}
-        for i in range(len(m.resources)):
+        for i in self.goals:
             sizes[i] = {d[i] for d in self.demand.values() if d[i]}
-        for i, cap in {(i, c) for row in self.capacity.values() for i, c in enumerate(row) if c}:
+        for i, cap in {(i, c) for row in self.capacity.values() for i, c in enumerate(row) if c and i in sizes}:
             for d in sizes[i]:
                 scale = lcm(scale, cap // gcd(d, cap))
             if scale * (len(m.vms)+2) >= BIG:
@@ -68,8 +84,11 @@ class Search:
         """A placed VM that may stay where it is and has a cost to move."""
         return self.m.cost[v] and self.m.current[v] in self.fits[v]
 
-    def build(self, options, cuts):
-        """A model over the given destinations. VMs with one option become constants."""
+    def build(self, options, cuts, relax=False):
+        """A model over the given destinations. VMs with one option become constants.
+
+        relax adds a slack variable to each capacity, service cap and the move limit.
+        """
         from ortools.sat.python import cp_model
         m, model = self.m, cp_model.CpModel()
         total = cp_model.LinearExpr.weighted_sum
@@ -84,11 +103,16 @@ class Search:
             else:
                 for h in options[v]:
                     x[v, h] = model.new_bool_var("")
-                    where[h].append(v)
+                    if h is not None:
+                        where[h].append(v)
                 model.add_exactly_one(x[v, h] for h in options[v])
         held = {h: [] for h in m.hosts}
         for v, h in fixed.items():
-            held[h].append(v)
+            if h is not None:
+                held[h].append(v)
+        for k, placed in m.pools.values():
+            model.add(sum(int(fixed[v] is None) if v in fixed else x.get((v, None), 0) for v in placed) == k)
+        slack = {}
         off = {}
         if m.retire:
             off = {h: model.new_bool_var("") for h in m.hosts}
@@ -99,8 +123,19 @@ class Search:
                 for v in where[h]:
                     model.add_implication(x[v, h], off[h].negated())
 
-        def at_most(pairs, bound):
+        def at_most(pairs, bound, key=None):
             pairs = [(c, var) for c, var in pairs if c]
+            if relax and key:
+                most = max(0, sum(c for c, _ in pairs)-bound)
+                if most:
+                    require(most < BIG, "one host's total demand is too large for CP-SAT")
+                    if key[0] == "service_cap":     # Shared by all hosts.
+                        most = len(m.vms)
+                    if key not in slack:
+                        slack[key] = model.new_int_var(0, most, ""), most
+                    var = slack[key][0]
+                    model.add(total([v for _, v in pairs], [c for c, _ in pairs])-var <= bound)
+                return
             if bound < 0:
                 return impossible()
             size = sum(c for c, _ in pairs)
@@ -110,20 +145,28 @@ class Search:
                 model.add(total([var for _, var in pairs], [c // g for c, _ in pairs]) <= bound // g)
 
         rows, floor, top = [], 0, 0
+        lost = dict.fromkeys(m.hosts, False)     # Certain to lose a VM.
+        for v, h in m.current.items():
+            if h in lost and h not in options[v]:
+                lost[h] = True
         for h in m.hosts:
             for i in range(len(m.resources)):
                 base = sum(self.demand[v][i] for v in held[h])
                 pairs = [(self.demand[v][i], x[v, h]) for v in where[h] if self.demand[v][i]]
-                at_most(pairs, self.limit[h][i]-base)
+                r = m.resources[i]
+                at_most(pairs, self.limit[h][i]-base, None if (h, r) in m.over else ("capacity", h, r))
                 cap = self.capacity[h][i]
-                if cap:
+                if cap and i in self.goals and not relax:
                     start = ceil_div(base*self.scale, cap)
                     pairs = [(ceil_div(d*self.scale, cap), var) for d, var in pairs]
                     high = start+sum(c for c, _ in pairs)
                     require(high < BIG, "peak_scale is too large")
-                    floor, top = max(floor, start), max(top, high)
-                    if pairs:
-                        rows.append((high, start, pairs))
+                    sure = not m.changed_only or any(self.changes(v, h) for v in held[h]) or lost[h]
+                    top = max(top, high)
+                    if sure:
+                        floor = max(floor, start)
+                    if pairs or not sure:
+                        rows.append((high, start, pairs, None if sure else h))
             groups = {}
             for v in where[h]:
                 if m.service[v] in m.caps:
@@ -133,7 +176,8 @@ class Search:
                 if m.service[v] in m.caps:
                     used[m.service[v]] = used.get(m.service[v], 0)+1
             for s in groups.keys() | used.keys():
-                at_most(groups.get(s, []), m.slots(h, s)-used.get(s, 0))
+                at_most(groups.get(s, []), m.slots(h, s)-used.get(s, 0),
+                        None if (h, s) in m.over_service else ("service_cap", s))
 
         def exclude(row):
             """Not every VM of row on its given host."""
@@ -148,18 +192,18 @@ class Search:
                     lits.append(x[v, h].negated())
             model.add_bool_or(lits)
         for a, b in m.apart:
-            for h in set(options[a]) & set(options[b]):
+            for h in (set(options[a]) & set(options[b])) - {None}:
                 if m.conflict(a, b, h):
                     exclude({a: h, b: h})
         for row in [*m.forbidden, *cuts]:
             exclude(row)
 
-        moved = [v for v, h in fixed.items() if m.current[v] not in (None, h)]
-        going = [(v, var) for (v, h), var in x.items() if m.current[v] not in (None, h)]
+        moved = [v for v, h in fixed.items() if h is not None and m.current[v] not in (None, h)]
+        going = [(v, var) for (v, h), var in x.items() if h is not None and m.current[v] not in (None, h)]
         cost = sum(m.cost[v] for v in moved) + total([var for _, var in going], [m.cost[v] for v, _ in going])
         require(sum(m.cost.values()) < BIG, "move costs are too large")
         if m.max_moves is not None:
-            at_most([(1, var) for _, var in going], m.max_moves-len(moved))
+            at_most([(1, var) for _, var in going], m.max_moves-len(moved), ("max_moves",))
         if m.retire:     # Each newly retired host loses every current resident.
             leave, gone = dict.fromkeys(m.hosts, 0), 0
             for v, h in m.current.items():
@@ -167,12 +211,42 @@ class Search:
                     leave[h] += m.cost[v]
                 elif h is not None:
                     gone += m.cost[v]
-            model.add(cost >= gone+sum(sorted(leave.values())[:m.retire]))
+            model.add(cost >= gone+sum(sorted(leave.values())[:m.retire])-self.spared())
         peak = model.new_int_var(floor, max(floor, top), "peak")
-        for high, start, pairs in rows:
+        touched = {}
+        for high, start, pairs, h in rows:
             if high > floor:
-                model.add(total([var for _, var in pairs], [c for c, _ in pairs]) + start <= peak)
-        return model, x, fixed, off, cost, peak
+                row = model.add(total([var for _, var in pairs], [c for c, _ in pairs]) + start <= peak)
+                if h is not None:
+                    if h not in touched:
+                        touched[h] = model.new_bool_var("")
+                        for v in where[h]:
+                            if self.changes(v, h):
+                                model.add_implication(x[v, h], touched[h])
+                            if m.current[v] == h:
+                                model.add_bool_or([x[v, h], touched[h]])
+                    row.only_enforce_if(touched[h])
+        missed = sum(w for v, w in self.weight.items() if v in fixed and fixed[v] is None) + total(
+            [x[v, None] for v in self.weight if (v, None) in x],
+            [w for v, w in self.weight.items() if (v, None) in x])
+        self.slack = slack
+        return model, x, fixed, off, missed, cost, peak
+
+    def changes(self, v, h):
+        """Whether v on h makes h a changed host."""
+        return self.m.current[v] != h or self.m.demand[v] != self.m.before[v]
+
+    def spared(self):
+        """Most move cost that pool removals can avoid."""
+        return sum(sum(sorted((self.m.cost[v] for v in placed), reverse=True)[:k])
+                   for k, placed in self.m.pools.values())
+
+    def rank(self, plan):
+        """Unplaced weight, then move cost, then peak."""
+        a, m = plan["assign"], self.m
+        return (sum(w for v, w in self.weight.items() if v not in a),
+                sum(m.cost[v] for v, h in a.items() if m.current[v] not in (None, h)),
+                Fraction(check(m.snapshot, plan)["peak"]))
 
     def run(self, cuts, deadline, workers):
         """Return (CP-SAT status name, plan or None, bounds)."""
@@ -192,69 +266,79 @@ class Search:
         def plan(solver, x, fixed, off):
             assign = dict(fixed)
             assign.update({v: h for (v, h), var in x.items() if solver.value(var)})
-            return dict(assign=assign, retired=[h for h in off if solver.value(off[h])])
+            result = dict(assign={v: h for v, h in assign.items() if h is not None},
+                          retired=[h for h in off if solver.value(off[h])])
+            if m.pools:
+                result["removed"] = sorted(v for v in m.removable if assign[v] is None)
+            return result
 
         found = ("OPTIMAL", "FEASIBLE")
         m = self.m
-        # First keep every VM that can stay. Any answer then has the least
-        # possible move cost, and only new or displaced VMs are variables.
-        stay = {v: [m.current[v]] if self.voluntary(v) else self.fits[v] for v in m.vms}
-        if any(len(self.fits[v]) > 1 and len(stay[v]) == 1 for v in m.vms):
-            model, x, fixed, off, cost, peak = self.build(stay, cuts)
-            model.minimize(peak)
-            now = monotonic()
-            solver, status = solve(model, now+(deadline-now)/2)
-            if status in found:
-                return status, plan(solver, x, fixed, off), dict(
-                    cost=solver.value(cost), peak=round(solver.best_objective_bound))
-            if monotonic() >= deadline:
-                return "UNKNOWN", None, {}
 
-        def two_pass(options, until, hint, known=None):
-            """Least cost, then least peak at that cost. known is a proved lower bound on cost."""
-            model, x, fixed, off, cost, peak = self.build(options, cuts)
-            def suggest(assign, retired=None):
+        def passes(options, until, hint, known=0):
+            """Most placed, then least cost, then least peak. known is a proved lower bound on cost."""
+            model, x, fixed, off, missed, cost, peak = self.build(options, cuts)
+            goals = [("unplaced", missed)]*bool(self.weight) + [("cost", cost), ("peak", peak)]
+            model.add(cost >= known)
+            best, bounds, proved = None, {}, True
+            for goal, value in goals:
                 model.clear_hints()
                 for (v, h), var in x.items():
-                    if assign.get(v) in options[v]:
-                        model.add_hint(var, h == assign[v])
-                for h, var in off.items() if retired is not None else ():
-                    model.add_hint(var, h in retired)
-            suggest(hint)
-            if known is not None:
-                model.add(cost >= known)
-            model.minimize(cost)
-            solver, status = solve(model, until)
-            if status not in found:
-                return status, None, {}
-            best, least = plan(solver, x, fixed, off), solver.value(cost)
-            bounds = dict(cost=round(solver.best_objective_bound))
-            suggest(best["assign"], best["retired"])
-            model.add(cost <= least)
-            model.minimize(peak)
-            second, state = solve(model, until)
-            if state in found:
-                best = plan(second, x, fixed, off)
-                if status == "OPTIMAL":
-                    bounds["peak"] = round(second.best_objective_bound)
-            return ("OPTIMAL" if status == state == "OPTIMAL" else "FEASIBLE"), best, bounds
+                    if hint["assign"].get(v) in options[v]:
+                        model.add_hint(var, h == hint["assign"].get(v))
+                for h, var in off.items() if "retired" in hint else ():
+                    model.add_hint(var, h in hint["retired"])
+                model.minimize(value)
+                solver, status = solve(model, until)
+                if status not in found:
+                    if best is None:
+                        return status, None, {}
+                    return "FEASIBLE", best, bounds
+                best = hint = plan(solver, x, fixed, off)
+                if proved:
+                    bounds[goal] = round(solver.best_objective_bound)
+                proved = proved and status == "OPTIMAL"
+                model.add(value <= solver.value(value))
+            return ("OPTIMAL" if proved else "FEASIBLE"), best, bounds
 
+        # First keep every VM that can stay. If that also places every optional
+        # VM, it has the least possible move cost, and only new or displaced VMs
+        # and members of shrinking pools are variables.
+        hurt, known = self.repairs()
+        start = dict(assign=m.current)
+        local = None
+
+        def attempt(free, until):
+            nonlocal local
+            options = {v: self.options[v] if free(v) else [m.current[v]]+[None]*(v in m.removable)
+                       for v in m.vms}
+            if all(len(options[v]) == len(self.options[v]) for v in m.vms):
+                return None     # This is the full problem.
+            status, best, bounds = passes(options, until, local or start, known)
+            if best and (local is None or self.rank(best) <= self.rank(local)):
+                local = best
+            return status, best, bounds
+
+        def half():
+            now = monotonic()
+            return now+(deadline-now)/2
+        answer = attempt(lambda v: not self.voluntary(v), half())
+        if answer and answer[1] and not self.rank(answer[1])[0] and self.rank(answer[1])[1] == self.settled():
+            return answer
         # Next move only VMs on hosts that start over a limit, or on the hosts
         # with the most room, where one departure helps most.
-        hurt, known = self.repairs()
-        local = None
         hurt = hurt | set(self.roomy()[:8+2*m.retire])
-        if hurt:
-            options = {v: [m.current[v]] if self.voluntary(v) and m.current[v] not in hurt
-                       else self.fits[v] for v in m.vms}
-            if any(len(options[v]) < len(self.fits[v]) for v in m.vms):
-                now = monotonic()
-                _, local, bounds = two_pass(options, now+(deadline-now)/2, m.current, known)
-        status, best, wide = two_pass(self.fits, deadline, local["assign"] if local else m.current, known)
-        if best or not local:
-            return status, best, wide
-        # The restricted search proves nothing about other plans, except through known.
-        return "FEASIBLE", local, dict(cost=known)
+        attempt(lambda v: not self.voluntary(v) or m.current[v] in hurt, half())
+        status, best, bounds = passes(self.options, deadline, local or start, known)
+        if local and (not best or self.rank(best) > self.rank(local)):
+            # A restricted search proves nothing about other plans, except through known.
+            return "FEASIBLE", local, bounds or dict(cost=known)
+        return status, best, bounds
+
+    def settled(self):
+        """Move cost that no plan can avoid, whatever else it does."""
+        forced = [v for v in self.m.vms if self.m.current[v] is not None and self.m.current[v] not in self.fits[v]]
+        return sum(self.m.cost[v] for v in forced) if not any(v in self.m.removable for v in forced) else 0
 
     def roomy(self):
         """Hosts by how full their fullest resource is at the start, emptiest first."""
@@ -295,6 +379,7 @@ class Search:
                         extra += 1
                     least = max(least, sum(sorted(m.cost[v] for v in vs)[:extra]))
             bound += least
+        bound = max(0, bound-self.spared())
         for a, b in m.apart:
             h = m.current[a]
             if h in homes and h == m.current[b] and m.conflict(a, b, h):
@@ -309,6 +394,7 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
     require(peak_scale is None or (type(peak_scale) is int and peak_scale > 0), "bad peak_scale")
     deadline = monotonic() + seconds
     m = Model(snapshot)
+    require(not (executable and m.pools), "executable does not support pools")
     result = dict(status="unknown", snapshot_sha256=digest(snapshot))
     cert = shortage(snapshot)
     if cert:
@@ -328,7 +414,7 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
             if steps is None:
                 # New VMs can always be placed last, so only placed VMs decide the order.
                 rejected += 1
-                cuts.append({v: h for v, h in plan["assign"].items() if m.current[v] is not None})
+                cuts.append({v: plan["assign"].get(v) for v in m.vms if m.current[v] is not None})
                 continue
             plan["steps"] = steps
         break
@@ -340,6 +426,8 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
         result["rejected_without_order"] = rejected
     if plan:
         result.update(status="feasible", plan=plan, receipt=check(snapshot, plan), solver_bounds=bounds)
+        if result["receipt"].get("unplaced"):
+            result["blocked"] = blocked(snapshot, plan)
     elif status == "INFEASIBLE":
         result["status"] = "infeasible_unverified"
         if rejected:
@@ -356,4 +444,100 @@ def propose_many(snapshot, limit=20, seconds=5, **options):
         if result["status"] != "feasible":
             return
         yield result
-        cuts.append(result["plan"]["assign"])
+        assign = result["plan"]["assign"]
+        cuts.append({v: assign.get(v) for v in snapshot["vms"]})
+
+
+def explain(snapshot, seconds=5, *, workers=1):
+    """Fewest limits to raise so that a plan exists, then the least total relative increase.
+
+    The returned plan passes check() on the snapshot with those limits raised.
+    That this is the fewest is the solver's claim. Eligibility, apart pairs,
+    retirement and forbidden assignments are never relaxed.
+    """
+    from copy import deepcopy
+    from ortools.sat.python import cp_model
+    require(type(seconds) in (int, float) and isfinite(seconds) and seconds >= 0, "bad seconds")
+    require(type(workers) is int and workers > 0, "bad workers")
+    deadline = monotonic()+seconds
+    m = Model(snapshot)
+    search = Search(m, 1)
+    options = {v: m.allowed[v]+[None]*(v in m.optional or v in m.removable) for v in m.vms}
+    model, x, fixed, off, *_ = search.build(options, [], relax=True)
+    slack = search.slack
+    used, size = {}, []
+    for key, (var, most) in slack.items():
+        used[key] = model.new_bool_var("")
+        model.add(var <= most*used[key])
+        # Compare increases as fractions of the old limit, in millionths rounded up.
+        if key[0] == "capacity":
+            old = search.capacity[key[1]][m.resources.index(key[2])]
+        else:
+            old = m.caps[key[1]] if key[0] == "service_cap" else m.max_moves
+        old = max(1, old)
+        part = model.new_int_var(0, ceil_div(most*ROUNDED, old), "")
+        g = gcd(ROUNDED, old)
+        require(most*(ROUNDED//g) < BIG, "limits are too large to compare")
+        model.add(part*(old//g) >= var*(ROUNDED//g))
+        size.append(part)
+    result, best, proved = dict(status="unknown", snapshot_sha256=digest(snapshot)), None, True
+    for goal in (sum(used.values()), sum(size)):
+        model.minimize(goal)
+        err = model.validate()
+        require(not err, err)
+        solver = cp_model.CpSolver()
+        solver.parameters.num_workers = workers
+        solver.parameters.max_time_in_seconds = max(0, deadline-monotonic())
+        status = solver.solve(model)
+        if status == cp_model.INFEASIBLE:
+            return dict(result, status="infeasible_unverified",
+                        reason="conflict without any capacity, service cap or move limit")
+        if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            proved = False
+            break
+        best = solver
+        proved = proved and status == cp_model.OPTIMAL
+        model.add(goal <= solver.value(goal))
+    if best is None:
+        return result
+    changes, relaxed = [], deepcopy(snapshot)
+    for key, (var, _) in slack.items():
+        more = best.value(var)
+        if not more:
+            continue
+        if key[0] == "capacity":
+            _, h, r = key
+            more = Fraction(more, search.unit[r])
+            relaxed["hosts"][h][r] = decimal(m.capacity[h][r]+more)
+            changes.append(dict(limit="capacity", host=h, resource=r, increase=decimal(more)))
+        elif key[0] == "service_cap":
+            relaxed["service_caps"][key[1]] += more
+            changes.append(dict(limit="service_cap", service=key[1], increase=more))
+        else:
+            relaxed["max_moves"] += more
+            changes.append(dict(limit="max_moves", increase=more))
+    assign = dict(fixed)
+    assign.update({v: h for (v, h), var in x.items() if best.value(var)})
+    plan = dict(assign={v: h for v, h in assign.items() if h is not None},
+                retired=[h for h in off if best.value(off[h])])
+    if m.pools:
+        plan["removed"] = sorted(v for v in m.removable if assign[v] is None)
+    check(relaxed, plan)
+    return dict(result, status="relaxed" if changes else "feasible", raise_limits=changes,
+                fewest=proved or not changes, plan=plan)
+
+
+def decimal(x):
+    """An exact decimal string, rounded up in the ninth place if x has no short one."""
+    d = x.denominator
+    for p in (2, 5):
+        while d % p == 0:
+            d //= p
+    places = 9
+    if d == 1:
+        places = 0
+        while x.denominator and 10**places % x.denominator:
+            places += 1
+    n = ceil_div(x.numerator*10**places, x.denominator)
+    whole, part = divmod(n, 10**places)
+    return f"{whole}.{part:0{places}d}" if places and part else str(whole)
