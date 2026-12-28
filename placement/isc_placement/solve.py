@@ -114,7 +114,7 @@ class Search:
                 held[h].append(v)
         for k, placed in m.pools.values():
             model.add(sum(int(fixed[v] is None) if v in fixed else x.get((v, None), 0) for v in placed) == k)
-        slack = {}
+        slack, excess = {}, {}
         off = {}
         if m.retire:
             off = {h: model.new_bool_var("") for h in m.hosts}
@@ -135,15 +135,16 @@ class Search:
                         most = len(m.vms)
                     if key not in slack:
                         slack[key] = model.new_int_var(0, most, ""), most
-                    var = slack[key][0]
-                    model.add(total([v for _, v in pairs], [c for c, _ in pairs])-var <= bound)
+                        excess[key] = [0]
+                    excess[key].append(total([v for _, v in pairs], [c for c, _ in pairs])-bound)
                 return
             if bound < sum(c for c, _ in pairs if c < 0):
                 return impossible()
             size = sum(c for c, _ in pairs if c > 0)
             if size > bound:
                 g = gcd(*(c for c, _ in pairs))
-                require(size // g < BIG, "one host's total demand is too large for CP-SAT")
+                require(sum(abs(c) for c, _ in pairs) // g < BIG,
+                        "one host's total demand is too large for CP-SAT")
                 model.add(total([var for _, var in pairs], [c // g for c, _ in pairs]) <= bound // g)
 
         rows, floor, top = [], 0, 0
@@ -252,6 +253,10 @@ class Search:
         model.add(missed == sum(w for v, w in self.weight.items() if v in fixed and fixed[v] is None) + total(
             [x[v, None] for v in self.weight if (v, None) in x],
             [w for v, w in self.weight.items() if (v, None) in x]))
+        # Tight even if only the first optimization pass completes. A shared
+        # service cap needs the largest excess across hosts, never their sum.
+        for key, terms in excess.items():
+            model.add_max_equality(slack[key][0], terms)
         self.slack = slack
         return model, x, fixed, off, missed, cost, peak
 
@@ -515,14 +520,40 @@ def propose_many(snapshot, limit=20, seconds=5, **options):
         cuts.append({v: assign.get(v) for v in snapshot["vms"]})
 
 
+def _relative(model, terms):
+    """Compare increases exactly if possible. Never lose the minimum-count search."""
+    scale = 1
+    for _, _, old in terms:
+        scale = lcm(scale, old)
+        if scale >= BIG:
+            break
+    if scale < BIG and sum(most*(scale//old) for _, most, old in terms) < BIG:
+        return sum(var*(scale//old) for var, _, old in terms), "exact"
+    sizes = []
+    for var, most, old in terms:
+        g = gcd(ROUNDED, old)
+        den, num = old//g, ROUNDED//g
+        high = ceil_div(most*num, den)
+        if high*den >= BIG:
+            return None, "skipped"
+        sizes.append((var, num, den, high))
+    if sum(t[3] for t in sizes) >= BIG:
+        return None, "skipped"
+    parts = []
+    for var, num, den, high in sizes:
+        part = model.new_int_var(0, high, "")
+        model.add(part*den >= var*num)
+        parts.append(part)
+    return sum(parts), "millionths"
+
+
 def explain(snapshot, seconds=5, *, workers=1):
-    """Fewest limits to raise so that a plan exists, then the least total relative increase.
+    """Fewest limits to raise for required placements, then a relative-increase tie break.
 
     The returned plan passes check() on the snapshot with those limits raised.
     That this is the fewest is the solver's claim. Eligibility, apart pairs,
     retirement and forbidden assignments are never relaxed.
     """
-    from copy import deepcopy
     from ortools.sat.python import cp_model
     require(type(seconds) in (int, float) and isfinite(seconds) and seconds >= 0, "bad seconds")
     require(type(workers) is int and workers > 0, "bad workers")
@@ -532,51 +563,69 @@ def explain(snapshot, seconds=5, *, workers=1):
     options = {v: m.allowed[v]+[None]*(v in m.optional or v in m.removable) for v in m.vms}
     model, x, fixed, off, *_ = search.build(options, [], relax=True)
     slack = search.slack
-    used, size = {}, []
+    used, terms = {}, []
     for key, (var, most) in slack.items():
         used[key] = model.new_bool_var("")
         model.add(var <= most*used[key])
-        # Compare increases as fractions of the old limit, in millionths rounded up.
+        model.add(var >= used[key])
         if key[0] == "capacity":
             old = search.capacity[key[1]][m.resources.index(key[2])]
         else:
             old = m.caps[key[1]] if key[0] == "service_cap" else m.max_moves
-        old = max(1, old)
-        part = model.new_int_var(0, ceil_div(most*ROUNDED, old), "")
-        g = gcd(ROUNDED, old)
-        require(most*(ROUNDED//g) < BIG, "limits are too large to compare")
-        model.add(part*(old//g) >= var*(ROUNDED//g))
-        size.append(part)
-    result, best, proved = dict(status="unknown", snapshot_sha256=digest(snapshot)), None, True
-    for goal in (sum(used.values()), sum(size)):
+        terms.append((var, most, max(1, old)))
+    result = dict(status="unknown", snapshot_sha256=digest(snapshot))
+    best, fewest, refined, mode = None, False, False, "skipped"
+    for phase in range(2):
+        if phase == 0:
+            goal = sum(used.values())
+        else:
+            goal, mode = _relative(model, terms)
+            if goal is None:
+                break
         model.minimize(goal)
         err = model.validate()
+        if err and phase:
+            mode = "skipped"
+            break
         require(not err, err)
         solver = cp_model.CpSolver()
         solver.parameters.num_workers = workers
         solver.parameters.max_time_in_seconds = max(0, deadline-monotonic())
         status = solver.solve(model)
-        if status == cp_model.INFEASIBLE:
+        if status == cp_model.INFEASIBLE and phase == 0:
             return dict(result, status="infeasible_unverified",
-                        reason="conflict without any capacity, service cap or move limit")
+                        reason="no plan even after relaxing the supported limits")
         if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-            proved = False
             break
         best = solver
-        proved = proved and status == cp_model.OPTIMAL
-        model.add(goal <= solver.value(goal))
+        if phase == 0:
+            fewest = status == cp_model.OPTIMAL
+            count = solver.value(goal)
+            if not count:
+                mode, refined = "exact", True
+                break
+            if not fewest:
+                break
+            model.add(goal == count)
+        else:
+            refined = status == cp_model.OPTIMAL
     if best is None:
         return result
-    changes, relaxed = [], deepcopy(snapshot)
+    # A caller may reuse a capacity dict for multiple hosts. Copy each row
+    # independently so changing one host cannot alter another host's limits.
+    changes = []
+    relaxed = dict(snapshot, hosts={h: dict(row) for h, row in snapshot["hosts"].items()})
+    if "service_caps" in snapshot:
+        relaxed["service_caps"] = dict(snapshot["service_caps"])
     for key, (var, _) in slack.items():
         more = best.value(var)
         if not more:
             continue
         if key[0] == "capacity":
             _, h, r = key
-            more = Fraction(more, search.unit[r])
-            relaxed["hosts"][h][r] = decimal(m.capacity[h][r]+more)
-            changes.append(dict(limit="capacity", host=h, resource=r, increase=decimal(more)))
+            increase = decimal(Fraction(more, search.unit[r]))
+            relaxed["hosts"][h][r] = decimal(m.capacity[h][r]+Fraction(increase))
+            changes.append(dict(limit="capacity", host=h, resource=r, increase=increase))
         elif key[0] == "service_cap":
             relaxed["service_caps"][key[1]] += more
             changes.append(dict(limit="service_cap", service=key[1], increase=more))
@@ -589,9 +638,13 @@ def explain(snapshot, seconds=5, *, workers=1):
                 retired=[h for h in off if best.value(off[h])])
     if m.pools:
         plan["removed"] = sorted(v for v in m.removable if assign[v] is None)
-    check(relaxed, plan)
-    return dict(result, status="relaxed" if changes else "feasible", raise_limits=changes,
-                fewest=proved or not changes, plan=plan)
+    receipt = check(relaxed, plan)
+    result.update(status="relaxed" if changes else "feasible", raise_limits=changes,
+                  fewest=fewest or not changes, relative_mode=mode, relative_optimal=refined,
+                  plan=plan, receipt=receipt)
+    if receipt.get("unplaced"):
+        result["blocked"] = blocked(relaxed, plan)
+    return result
 
 
 def decimal(x):

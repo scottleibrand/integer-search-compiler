@@ -93,4 +93,62 @@ theorem lex (scale a b x y : Nat) (hx : x ≤ scale) (hy : y ≤ scale) :
 #print axioms accept_iff
 #print axioms shortage
 #print axioms lex
+
+/-- Among existing VMs only migrations are charged. Set free to true for
+stays and pool removals. A unit cost gives the analogous migration count. -/
+theorem cost_complement {α : Type} (xs : List α) (free : α → Bool) (cost : α → Nat) :
+    ((xs.filter fun x => !(free x)).map cost).sum + ((xs.filter free).map cost).sum =
+      (xs.map cost).sum := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => cases h : free x <;> simp [h] <;> omega
+
+/-- Utilization in ticks for one host and resource, rounded up per VM. -/
+def ticks (xs : List Nat) (s c : Nat) :=
+  (xs.map fun x => (x*s + (c-1)) / c).sum
+
+theorem ticks_exact (xs : List Nat) (s c : Nat) (hc : 0 < c)
+    (h : ∀ x ∈ xs, c ∣ x*s) : ticks xs s c * c = xs.sum*s := by
+  induction xs with
+  | nil => simp [ticks]
+  | cons x xs ih =>
+    obtain ⟨k, hk⟩ := h x (by simp)
+    specialize ih (fun y hy => h y (by simp [hy]))
+    simp only [ticks, List.map_cons, List.sum_cons, Nat.add_mul] at ih ⊢
+    rw [ih, hk, Nat.mul_add_div hc, Nat.div_eq_of_lt (show c-1 < c by omega),
+        Nat.add_zero, Nat.mul_comm k]
+
+theorem ticks_bounds (xs : List Nat) (s c : Nat) (hc : 0 < c) :
+    xs.sum*s ≤ ticks xs s c * c ∧
+      ticks xs s c * c ≤ xs.sum*s + xs.length*(c-1) := by
+  induction xs with
+  | nil => simp [ticks]
+  | cons x xs ih =>
+    have q := Nat.div_add_mod (x*s + (c-1)) c
+    rw [Nat.mul_comm c] at q
+    have := Nat.mod_lt (x*s + (c-1)) hc
+    simp only [ticks, List.map_cons, List.sum_cons, List.length_cons, Nat.add_mul, Nat.one_mul] at ih ⊢
+    omega
+
+/-- Compare any row of a rounded optimum with a row attaining the maximum
+rounded score of a competitor at the same primary objectives. For positive
+scale s, the chosen utilization is at most the competitor's true peak plus n/s.
+Here n bounds the number of VMs on the competitor's row. -/
+theorem peak_error (xs ys : List Nat) (s c d n : Nat) (hc : 0 < c) (hd : 0 < d)
+    (hn : ys.length ≤ n) (h : ticks xs s c ≤ ticks ys s d) :
+    xs.sum*s*d ≤ ys.sum*s*c + n*c*d := by
+  have lo := (ticks_bounds xs s c hc).1
+  have hi := Nat.le_trans (ticks_bounds ys s d hd).2
+    (Nat.add_le_add_left (Nat.mul_le_mul hn (Nat.sub_le d 1)) _)
+  calc
+    xs.sum*s*d ≤ ticks ys s d * c * d :=
+      Nat.mul_le_mul_right d (Nat.le_trans lo (Nat.mul_le_mul_right c h))
+    _ = ticks ys s d * d * c := Nat.mul_right_comm _ _ _
+    _ ≤ (ys.sum*s + n*d)*c := Nat.mul_le_mul_right c hi
+    _ = ys.sum*s*c + n*c*d := by rw [Nat.add_mul, Nat.mul_right_comm n]
+
+#print axioms cost_complement
+#print axioms ticks_exact
+#print axioms ticks_bounds
+#print axioms peak_error
 end Placement

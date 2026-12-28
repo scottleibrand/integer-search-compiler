@@ -1,6 +1,7 @@
 """Every placement option against enumeration that restates the rules without the checker."""
 from fractions import Fraction as F
 from itertools import combinations, permutations, product
+from math import ceil, lcm
 from random import Random
 import importlib.util
 import unittest
@@ -76,7 +77,12 @@ def judge(s, a, retired):
                 if (not cap and after) or after > before or any(size[v][r] for v in now-was):
                     return None
             elif after > cap and h not in s["offline"]:
-                over["capacity", h, r] = (after-cap)/(cap or F(1, 2))
+                if not cap:
+                    unit = lcm(*(F(row[r]).denominator for row in [*hosts.values(), *old.values(), *size.values()]))
+                    cap_unit = F(1, unit)
+                else:
+                    cap_unit = cap
+                over["capacity", h, r] = (after-cap)/cap_unit
         for service, cap in s["service_caps"].items():
             n = {v for v in now if vms[v]["service"] == service}
             b = {v for v in was if vms[v]["service"] == service}
@@ -179,6 +185,14 @@ def run(rng, cases, many=20):
             fewest = min(n for n, _ in near)
             assert "raise_limits" in x, (s, x, near)
             assert len(x["raise_limits"]) == fewest and x["fewest"], (s, x, near)
+            if x["relative_optimal"]:
+                def measure(values):
+                    if x["relative_mode"] == "millionths":
+                        return sum(ceil(f*1_000_000) for f in values.values())
+                    return sum(values.values())
+                a = {v: x["plan"]["assign"].get(v) for v in vms}
+                actual = judge(s, a, x["plan"]["retired"])[1]
+                assert measure(actual) == min(measure(v) for n, v in near if n == fewest), (s, x, near)
             if fewest:
                 note("relaxed")
         else:

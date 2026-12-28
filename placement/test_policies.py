@@ -213,6 +213,41 @@ class Solve(unittest.TestCase):
         self.assertEqual(explain(CROSS | dict(max_moves=1))["raise_limits"], [dict(limit="max_moves", increase=1)])
         self.assertEqual(explain(CROSS | dict(forbidden_assignments=[dict(p="b")]))["status"], "infeasible_unverified")
 
+    def test_explain_precise_and_independent_limits(self):
+        # Both options cost one rounded millionth, but host a needs half as much.
+        s = dict(hosts=hosts(a=10_000_001, b=10_000_000), vms=dict(x=vm(10_000_002)))
+        r = explain(s)
+        self.assertTrue(r["relative_optimal"])
+        self.assertEqual(r["relative_mode"], "exact")
+        self.assertEqual(r["raise_limits"], [dict(limit="capacity", host="a", resource="ram", increase="1")])
+        # API clients may reuse the very same dict to initialize identical hosts.
+        s = dict(hosts=dict.fromkeys("ab", {"ram": 1}),
+                 vms=dict(x=vm(3, eligible=["a"]), y=vm(2, eligible=["b"])))
+        r = explain(s)
+        self.assertEqual([row["increase"] for row in r["raise_limits"]], ["2", "1"])
+        self.assertEqual(s["hosts"], hosts(a=1, b=1))
+        self.assertEqual(r["receipt"], check(s | dict(hosts=hosts(a="3", b="2")), r["plan"]))
+
+    def test_explain_large_and_optional(self):
+        # Constructing all millionth-scale bounds up front used to overflow.
+        s = dict(hosts=hosts(a=0, b=32*2**40), vms=dict(x=vm(16*2**40)))
+        self.assertEqual(explain(s)["raise_limits"], [])
+        s = dict(hosts=hosts(a=1), vms=dict(x=vm(2, optional=True)))
+        r = explain(s)
+        self.assertEqual(r["receipt"]["unplaced"], ["x"])
+        self.assertEqual(r["blocked"], {"x": {"a": "ram capacity"}})
+
+    def test_explain_scaling_fallback(self):
+        caps = [1009, 1013, 1019, 1021, 1031, 1033, 1039]
+        s = dict(hosts=hosts(**{str(i): c for i, c in enumerate(caps)}), vms=dict(x=vm(1040)))
+        r = explain(s)
+        self.assertEqual((r["fewest"], r["relative_mode"], r["relative_optimal"]), (True, "millionths", True))
+        s["hosts"]["empty"] = {"ram": 0}
+        s["vms"]["x"] = vm(16*2**40)
+        r = explain(s)
+        self.assertEqual((r["fewest"], r["relative_mode"], r["relative_optimal"]), (True, "skipped", False))
+        self.assertEqual(len(r["raise_limits"]), 1)
+
     @unittest.skipUnless(shutil.which("lean"), "requires Lean")
     def test_replay(self):
         pool = dict(hosts=hosts(a=30, b=30, c=30), pools={"w": dict(remove=1)}, objective=dict(peak_over="changed_hosts"),
