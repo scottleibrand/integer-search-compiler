@@ -21,6 +21,7 @@ ROWS = [
     ('words', 'finite.word.compile_union', 'word bounds, direct native connected histograms', 'finite/PAIRS.md'),
     ('scan', 'loops.lowering.parse', 'divisibility, periods, residue tables, vector scans and variable windows', 'loops/README.md'),
     ('map', 'kernels.compiler.emit_source', 'bounded integer maps, segmented recurrences and Metal kernels', 'kernels/README.md'),
+    ('bounds', 'kernels.bounds.certify', 'prove recurrence families fit machine words and determine dependencies', 'kernels/FAMILIES.md'),
     ('grid', 'kernels.compiler.Grid', 'shape for the recurrence compiler', 'kernels/FAMILIES.md'),
     ('frontier', 'kernels.path_frontier.emit_frontier', 'DAG resource/reward frontiers', 'kernels/FRONTIER.md'),
     ('verify', 'check_lean.verify', 'replay plan certificates under their documented assumptions', 'VERIFICATION.md'),
@@ -41,3 +42,11 @@ def technique(name):
     for field in entry.split('.')[len(parts):]:
         module = getattr(module,field)
     return module
+
+COMMANDS = [
+    ('emit.py', 'emit C++ or Metal, validate bounded plans and period certificates', 'VERIFICATION.md'),
+    ('loops/batch.py', 'batch CPU, OpenCL and experimental CUDA/HIP divisibility scans', 'loops/BATCH.md'),
+    ('loops/bench.py', 'vector progression schedules and complete route audit', 'loops/CPU.md'),
+    ('kernels/run.py', 'map and recurrence workloads, CPU threads and optional Metal', 'kernels/README.md'),
+    ('kernels/stream.py', 'adaptive stream execution, reuse unchanged rows after edits', 'kernels/STREAMS.md'),
+]

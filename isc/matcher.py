@@ -1,5 +1,6 @@
 """Static template matching and live-function checks. Never import a scan target."""
 import ast
+import copy
 import inspect
 from itertools import combinations
 import textwrap
@@ -19,8 +20,8 @@ def shape(node):
         return None
     names = {p.arg: i for i, p in enumerate(a.args)}
     body = node.body
-    if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant
-                                                           ) and type(body[0].value.value) is str:
+    if (body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
+            and type(body[0].value.value) is str):
         body = body[1:]
 
     # No capture of an outer/global name by a new local is allowed.
@@ -28,7 +29,6 @@ def shape(node):
     for x in ast.walk(node):
         if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store):
             local.add(x.id)
-    import copy
 
     class Rename(ast.NodeTransformer):
         def visit_Name(self, x):

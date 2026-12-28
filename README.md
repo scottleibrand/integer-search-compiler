@@ -1,5 +1,7 @@
 # Integer Search Compiler
 
+[Agent SDK](SDK.md) · [Measured tradeoffs](examples/guarded/README.md) · [Add a Lean plugin](SDK.md#add-a-plugin)
+
 Compile a finite integer search from Python, find which inputs behave identically, and count or optimize without listing every assignment. Generate native CPU and GPU code for supported scan and recurrence loops.
 
 Suppose you have 26 bus timetables and one trip price changes. Which schedules do you have to optimize again? For a restricted Python recurrence, the compiler can work out which input words each answer might depend on. In a [192-edit experiment](kernels/STREAMS.md) it recomputed one timetable per edit after the first frame. Median elapsed time on an Apple M1 Pro fell from 135 to 38 ms, including process startup and I/O. Building the executable took another 2.1 seconds.

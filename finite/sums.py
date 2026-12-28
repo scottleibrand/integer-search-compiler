@@ -286,21 +286,31 @@ def count_box_le(m, n, k, *, budget=2_000_000, native=False):
         if k <= 16 and min(m,k)*(k+1) <= budget:
             return _box_prefix(m,n,k)
         # Keep the existing short periodic path for long, low-period tails.
-        if m <= 8:
+        if m <= 10:
             period_cells = (m+1)*lcm(*range(1,m+1))
-            if k > 10*period_cells:
+            if m <= 8 and k > 10*period_cells:
+                native = False
+            elif (n > k >= max(129, period_cells) and m*period_cells <= budget
+                  and comb(m+n,m) >= 2**128):
+                # Clipping can newly admit a linear prefix even when the
+                # previous planner chose a smaller, reusable period table.
                 native = False
 
-    if native and m <= 128 and m*(k+1) <= budget and k < 100_000:
+    # RankTail.clipBoth: dimensions beyond the cutoff can have no effect
+    # on this prefix. Keep the original dimensions for reflection above
+    # and for any fallback. Select word width using the clipped mass.
+    rows, cols = min(m,k), min(n,k)
+    if (native and rows <= 128 and rows*(k+1) <= budget and k < 100_000
+            and 2*k <= rows*cols):
         from .word import _prefix
-        total = comb(m+n,m)
-        point = total//(n+1)
+        total = comb(rows+cols,rows)
+        point = total//(cols+1)
         if point >= 2**64 and native is True:
-            # Only this prefix will be observed. Remove m! permutations of
+            # Only this prefix will be observed. Remove rows! permutations of
             # the strictly increasing positions, then ignore the upper cap.
-            point = min(point,comb(k+m*(m-1)//2+m-1,m-1)//factorial(m))
+            point = min(point,comb(k+rows*(rows-1)//2+rows-1,rows-1)//factorial(rows))
         try:
-            return _prefix(span,total,point,tuple((i,n+i) for i in range(1,m+1)),
+            return _prefix(rows*cols,total,point,tuple((i,cols+i) for i in range(1,rows+1)),
                           budget,wide=native=="wide",query=k)[0]
         except (BudgetError,OverflowError):
             pass

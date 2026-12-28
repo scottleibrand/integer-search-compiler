@@ -1,0 +1,185 @@
+# Guarded optimization SDK for agents
+
+[Agent instructions](skills/guarded-integer-optimization/SKILL.md) · [Tests](sdk_test.py) · [Example proof receipt](examples/guarded/receipt.json)
+
+Start with a measured hot function. Keep the original callable. If it matches
+a supported template, the SDK builds a worker from the same Lean definitions
+that passed the proof. An unsupported shape, a failed build or a request
+outside the proved guard leaves the original path available.
+
+For broader searches, the [catalog](isc/catalog.py) exposes the other compiler
+backends and command-line tools. These require explicit modeling. A catalog
+entry alone gives no assurance of equivalence to your source.
+
+## Five-minute trial
+
+Use a trusted checkout on Linux, CPython 3.12, Lean 4.35.0 on PATH and a C
+compiler. Linux was tested on x86-64. The worker uses Lean's shared library
+where available and otherwise tries leanc. The older native backends require
+C++20. Some of the older proofs need Mathlib. The new rules use Std.
+
+Run from the checkout root. To use the library from another project, put
+this checkout on PYTHONPATH in an isolated environment. There is no registry
+or installation step. Because older backends use top-level names such as
+`views` and `native`, avoid mixing checkouts in the same interpreter.
+
+~~~sh
+python -m isc catalog
+python -m isc scan examples/guarded/hot.py
+python -m isc check --export proof-run
+lean -DwarningAsError=true proof-run/Guarded.lean
+python sdk_test.py
+~~~
+
+The export directory must be new. The receipt records the Lean version,
+template hashes, generated Lean hash and axiom reports. It covers the suite,
+not a particular application file. Save the application revision and benchmark
+inputs alongside it. Check output never turns into an executable cache entry.
+
+~~~python
+import isc
+from examples.guarded.hot import crossing
+
+with isc.Suite(only=['threshold'], strict=True) as suite:
+    first = suite.wrap(crossing)
+    assert first(100, 3, -8, 184) == 64
+    assert first(10, -1, 7, 6) == 0       # runs crossing
+    assert first.stats == {'optimized': 1, 'fallback': 1}
+    print(isc.assess(first, (2_000_000, 31, -15, 59_000_000), calls=500))
+~~~
+
+Build once per application session. Use `strict=True` in CI so a missing tool
+or rejected proof fails visibly. The default records `suite.error` on setup
+failure and keeps the source callable. A busy worker serializes calls. A
+timeout, protocol error or worker exit disables it. The default request
+timeout is ten seconds. The fallback has no deadline. Close the suite using
+a context manager. For a search whose enumeration would be infeasible, use
+`first.try_fast(...)` and handle **None** explicitly. Zero is a valid answer.
+A failed optimization is never permission to start a multi-year search.
+
+## How to choose work
+
+1. Profile a representative, trusted workload using
+   `python -m cProfile -o app.prof app.py`. Run
+   `python -m isc scan app.py --profile app.prof`. The scan parses files
+   without importing the application. It ranks top-level functions by
+   cumulative seconds and includes unmatched profiled functions. Profile
+   files themselves must be trusted. Times include child calls and can overlap.
+2. Read the exact template before wrapping a function. A static hit is a
+   lead. The live check also compares code with the parsed file and rechecks
+   the function and relevant global bindings on every call. Refuse changes
+   in numeric semantics, input order, duplicates, tie rules, exception
+   behavior or observable side effects. Retain a slow oracle.
+3. Use `isc.assess(wrapped, args, control=tuned_function, calls=expected)`
+   on **tractable, repeatable** inputs. It runs the original and optional
+   control, checks the answers, rejects fallback timings and reports raw
+   samples, medians and break-even calls. Net savings use the faster
+   baseline and charge the entire suite build to one port. Recheck the
+   application end to end, including preparation and I/O. Keep an existing
+   faster path. Do not enable a change based on an enumeration ratio alone.
+4. For production-scale cases, use independent counts, certificates or
+   archived answers. Test the guard's edges, the original fallback, the
+   zero-result case and deliberately wrong proposals. Repeat after changes
+   to source, templates, compiler or toolchain.
+
+[Examples and measurements](examples/guarded/README.md) include a case where
+optimizing the existing native implementation was the better choice.
+
+## Supported source shapes
+
+The matcher uses a structural Python AST comparison, allowing local and
+parameter renaming and an optional docstring. It accepts plain synchronous
+functions without defaults, decorators, closures, variadic or keyword-only
+parameters. Templates describe the positional argument order. Globals such
+as range, sum and itertools.combinations must have the expected identities.
+Use plain built-in integers and stable lists or tuples of them. No bools,
+floats, NumPy scalars, custom iterators or mutable inputs being edited
+concurrently. No resource-exhaustion equivalence is claimed.
+
+| Rule and Python templates | Verified computation | Guard beyond the type check |
+|---|---|---|
+| [affine](isc/rules/affine/source.py) | sum of a linear expression via a closed form | all integers, empty ranges included |
+| [threshold](isc/rules/threshold/source.py) | first affine value at least the target, preserving the no-hit sentinel | positive slope |
+| [pairs](isc/rules/pairs/source.py) | two sorted lists and one sweep, counting all qualifying pairs | all integer lists, duplicates included |
+| [ranks](isc/rules/ranks/source.py) | exact rank-sum lower tail using row arrays | nonnegative dimensions and cutoff, bounded work |
+| [rank_limit](isc/rules/rank_limit/source.py) | first cumulative count strictly above a budget using a single table | nonnegative dimensions and stop, bounded work |
+
+The rank rules count subsets of a labelled range. The Mann–Whitney
+interpretation assumes no ties. The work guards bound the table calculation
+at two million cells. Request and result transport uses decimal integers,
+so interpreter digit limits can also force fallback.
+
+## Other techniques
+
+`python -m isc catalog` lists the Python entry points with guides and five
+drivers. For instance, `isc.technique("rank")(8, 10**9, 3000, native=True)`
+uses the optimized native rank backend. `isc.technique("finite")` returns
+compile_search. The range and native entries are methods whose first
+argument is a search plan. Use the existing plan APIs for witnesses, batches,
+incremental edits and hardware selection.
+
+The library includes scalar projections, product cutoffs, parametric paths,
+budget decisions, finite elimination, sparse tails, Boolean counting, exact
+sums, connected coverage, word recovery, scans and recurrence families.
+See [the verification guide](VERIFICATION.md) and each backend's guide.
+The [Boolean prototype](finite/CNF.md) has a separate interface because
+it certifies an individual answer and predicate over a small domain.
+
+## Add a plugin
+
+Copy [the sum-of-squares example](examples/guarded/squares) to a trusted
+directory. No registry edit is needed.
+
+~~~sh
+python -m isc check --plugin examples/guarded/squares --only squares
+python -m isc scan --plugin examples/guarded/squares examples/guarded/squares/source.py
+~~~
+
+Pass `extra=['examples/guarded/squares']` to Suite. There are two cases.
+
+* **New algorithm for a known problem.** Write
+  `{"name":"new_sum","replaces":"affine"}` in plugin.json and provide only
+  Rule.lean. The SDK keeps its existing Python templates and reference
+  semantics. Replacing a rule is explicit and scoped to this suite. Start
+  by copying the existing Rule.lean, then change the implementation and
+  proof. This is the preferred interface for agent proposals.
+* **New problem.** Supply plugin.json with a unique lowercase name, source.py
+  containing one or more exact templates, Model.lean defining
+  `reference : Request → Int`, and Rule.lean. Annotate each template
+  parameter as int or list. All templates in this directory must denote
+  the same function of the same ordered arguments. New templates and
+  models expand the trusted boundary. Review the translation independently
+  and add differential tests. An arbitrary helper call or new global
+  requires extending the live binding checks before adoption.
+
+A request is an array of integer lists. `arg r i` reads a scalar and
+`vec r i` a list. Indices are zero-based. Rule.lean must provide
+
+~~~lean
+def guard (r : Request) : Bool := ...
+def fast (r : Request) : Int := ...
+theorem correct (r : Request) (h : guard r = true) :
+    fast r = reference r := ...
+~~~
+
+The SDK generates and checks that the attempted result with the reference as
+default equals the reference on every request. The worker runs only guard
+and fast. A declined request goes back to Python. Give the rule a source
+citation and state all preconditions. A literature theorem must be expressed
+in Lean and connected to this exact model. The current loader includes
+Lean Std, local helper lemmas and the shared rank development where needed.
+It accepts Lean fragments inside a generated namespace, without imports.
+Other libraries, new input types or multiple outputs require extending
+the builder or protocol. A theorem by itself does not supply an algorithm.
+
+## Trust and failure modes
+
+Plugins can run Lean elaboration code and native code. Load only reviewed
+local files. This is not a sandbox. The builder treats warnings as errors
+and checks the final theorem's printed axioms against propext,
+Classical.choice and Quot.sound. These checks catch ordinary proof mistakes.
+They do not establish the safety of malicious build code. The templates,
+AST matcher, mapping of Python operations to Lean, live bindings, wire
+protocol, Lean kernel, compiler and runtime remain trusted. CPU and GPU
+implementations in the expert catalog have their own assumptions. A proof
+about an algebraic rule does not cover arbitrary Python, C++ or hardware.

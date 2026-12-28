@@ -1,0 +1,33 @@
+---
+name: guarded-integer-optimization
+description: Profile integer workloads, find matching Lean-verified SDK plugins, measure net benefit, and retain exact fallback.
+---
+
+# Optimize a measured integer hotspot
+
+Use the checkout containing this file. Read SDK.md and run `python -m isc catalog`.
+The SDK needs CPython, Lean 4.35 and a C compiler. Use an isolated environment
+with the checkout root on PYTHONPATH to import isc into another project.
+
+1. Use an existing trusted profile or capture a representative run. Pass
+   source paths and `--profile app.prof` to `python -m isc scan`. Identify
+   the largest avoidable wall time, including costs from callers and I/O.
+2. Preserve the original function. Compare its exact semantics with the
+   proposed source.py and Model.lean, especially signed inputs, endpoint
+   inclusivity, duplicates, error handling, overflow and mutability. Never
+   silently replace floating-point operations with exact arithmetic.
+3. Use Suite(only=[name], strict=True) in a context manager. Wrap the live
+   callable and test try_fast against exhaustive small and random cases,
+   including a declined input. Assert that the fallback executed. Export
+   the proof and receipt via `python -m isc check --only NAME --export DIR`.
+4. Benchmark matched calls with isc.assess against the strongest available
+   practical control. Include the worker build, conversion, call volume,
+   guard hit rate and end-to-end runtime. Use try_fast with an independent
+   oracle for large queries. Avoid unbounded fallback on infeasible sizes.
+5. If no built-in rule matches, inspect the explicit backend catalog. For a
+   new algorithm with an existing model use a replaces plugin. Review new
+   models separately. Never widen the matcher to force a hit. Load trusted
+   plugins only. Add an incorrect rewrite test and run python sdk_test.py.
+6. Recommend adoption only when the measured benefit or verification value
+   justifies it. Report what Lean proved, remaining trusted code, fallback
+   behavior, speed against the best control, and any regression.

@@ -49,6 +49,9 @@ def main():
         if args.metal and 'mask audit 8 passed' not in result.stdout:
             raise RuntimeError('missing Metal route audit')
         if args.lean:
+            env['PATH'] = str(args.lean.resolve().parent) + os.pathsep + env['PATH']
+            for path in ('guarded_test.py', 'sdk_test.py'):
+                subprocess.run([sys.executable, '-E', '-s', '-B', path], cwd=d, check=True, env=env)
             proof_cmd = [sys.executable,'-E','-s','-B','check_lean.py','--lean',str(args.lean.resolve())]
             if args.mathlib:
                 proof_cmd.extend(['--mathlib',str(args.mathlib.resolve())])

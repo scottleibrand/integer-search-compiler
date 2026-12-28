@@ -7,7 +7,10 @@ from dataclasses import dataclass, replace
 import ast
 import textwrap
 
-from compiler import Lower, emit_source
+if __package__:
+    from .compiler import Lower, emit_source
+else:
+    from compiler import Lower, emit_source
 
 MAX = 2**32 - 1
 

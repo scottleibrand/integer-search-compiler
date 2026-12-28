@@ -115,6 +115,12 @@ theorem swap (m n : Nat) (k : Int) : words m n k = words n m k := by
     | succ n jh =>
       rw [words.eq_3 k m n, last n m k, ih, jh]
 
+-- The complete sample space can exceed the word budget even when the
+-- queried prefix agrees with that of a much smaller rectangle.
+theorem clipBoth (m n k : Nat) :
+    words (min m k) (min n k) k = words m n k := by
+  rw [← count_correct, truncated, swap, ← count_correct, truncated, swap]
+
 -- Independent specification: enumerate the scores of all label words,
 -- keeping one entry per word including duplicate scores.
 def scores : Nat → Nat → List Nat

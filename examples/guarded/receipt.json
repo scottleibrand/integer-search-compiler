@@ -1,0 +1,32 @@
+{
+  "lean": "Lean (version 4.35.0, x86_64-unknown-linux-gnu, commit eb6cafb7290e8bd5f2937522d8d804f58f02bafc, Release)",
+  "template_sha256": {
+    "affine": "ec349ed09b185f8f67bde1554a0def6d803f2249cb34365de0e64e33964af19e",
+    "threshold": "2581e712c87d02176447d76e3337bc9a5a50f4e97a4ae638fb4d1a1845c6a468",
+    "pairs": "35c93786dce59dac78fc03b729169327e49baf0c25dbfb08daa5eed2c651de60",
+    "ranks": "25e951efc82f7ba6800cf8d303f97eb66e6cdf651364eca50a5e13c20d41e972",
+    "rank_limit": "dfe85731a75854f216e20301574f9cc9f033e688be9051841fe05ec7eeccf5d5"
+  },
+  "sha256": "daabe11b72fa0e60b2d117af8b94db40888c635a6d82b0726fa9a055c8b954b1",
+  "plugins": [
+    "affine",
+    "threshold",
+    "pairs",
+    "ranks",
+    "rank_limit"
+  ],
+  "proofs": [
+    "'RankTail.certified' depends on axioms: [propext, Classical.choice, Quot.sound]",
+    "'RankTail.upper' depends on axioms: [propext, Classical.choice, Quot.sound]",
+    "'Opt0.checked' depends on axioms: [propext, Classical.choice, Quot.sound]",
+    "'Opt1.checked' depends on axioms: [propext, Classical.choice, Quot.sound]",
+    "'Opt2.checked' depends on axioms: [propext, Quot.sound]",
+    "'Opt3.checked' depends on axioms: [propext, Classical.choice, Quot.sound]",
+    "'Opt4.checked' depends on axioms: [propext, Classical.choice, Quot.sound]",
+    "'dispatch0' depends on axioms: [propext, Classical.choice, Quot.sound]",
+    "'dispatch1' depends on axioms: [propext, Classical.choice, Quot.sound]",
+    "'dispatch2' depends on axioms: [propext, Quot.sound]",
+    "'dispatch3' depends on axioms: [propext, Classical.choice, Quot.sound]",
+    "'dispatch4' depends on axioms: [propext, Classical.choice, Quot.sound]"
+  ]
+}

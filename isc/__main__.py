@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from . import Suite, scan, build
-from .catalog import ROWS
+from .catalog import ROWS, COMMANDS
 
 
 def main():
@@ -23,7 +23,8 @@ def main():
     if args.command == 'catalog':
         result = dict(guarded=[dict(name=r.name, templates=str(r.model/'source.py'))
                                for r in build.plugins(args.plugin)],
-                      explicit=[dict(name=k, entry=f, use=u, guide=d) for k,f,u,d in ROWS])
+                      explicit=[dict(name=k, entry=f, use=u, guide=d) for k,f,u,d in ROWS],
+                      tools=[dict(command='python '+c+' --help', use=u, guide=d) for c,u,d in COMMANDS])
     elif args.command == 'scan':
         result = scan(args.paths, profile=args.profile, extra=args.plugin)
     else:

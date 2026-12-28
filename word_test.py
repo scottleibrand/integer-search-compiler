@@ -118,3 +118,22 @@ def coverage():
 small()
 widths()
 coverage()
+
+# Both dimensions may be much larger than the observed lower tail.
+from unittest.mock import patch
+import finite.word as word
+with patch.object(word, '_prefix', wraps=word._prefix) as calls:
+    assert count_box_le(8,10**9,3000,native=True) == 4239021258179515899
+    assert calls.call_args.args[:2] == (8*3000,comb(3008,8))
+for m,n,k in [(3,10**20,80),(101,2**90,17),(10**12,10**18,18),(18,19,17),(8,10**9,3000)]:
+    expected=count_box_le(m,n,k)
+    for mode in (True,'wide'):
+        assert count_box_le(n,m,k,native=mode)==expected
+        if m<=1000:
+            assert count_box_le(m,n,m*n-1-k,native=mode)==comb(m+n,m)-expected
+print("Clipped dimensions, native entry, swaps and upper-tail mass passed")
+with patch.object(word, '_prefix', wraps=word._prefix) as calls:
+    for k in (7559,7560,12000):
+        assert count_box_le(8,10**9,k,native=True)==count_box_le(8,10**9,k)
+    assert calls.call_count==1
+print("Short prefix selected below 7560, periodic path preserved at and above it")
