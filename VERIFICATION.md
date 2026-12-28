@@ -14,6 +14,15 @@ Python loop model. It includes a changed comparison that invalidates the
 proof and a repair. The translator remains trusted. A separate proposed
 CLI patch checks whether a named function still has a specification.
 
+## Emitted Python
+
+[Emit.lean](isc/Emit.lean) models the loops accepted by `isc emit` and proves
+the crossing, series and pair-count identities. For each function the
+[emitter](isc/emit.py) generates a theorem equating the loop with the
+expression it prints, for all integers. [Tests](emit_test.py) require Lean to
+reject damaged rewrites. The Python reader, type checks, miss value, `sorted`
+and `bisect` remain trusted. [Usage](SDK.md#emit-plain-python).
+
 ## Exact two-sample rank queries
 
 [RankExact](isc/RankExact.lean) exposes the executable Lean functions and

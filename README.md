@@ -69,6 +69,17 @@ with isc.Suite(only=["threshold"], strict=True) as suite:
 
 Keep the suite open across calls to amortize setup. **If the original search would take too long**, use `first.try_fast(...)` and handle `None` explicitly. A returned zero is a valid answer.
 
+## Get plain Python instead of a worker
+
+If a loop can be replaced by a formula or a sort, print the replacement and paste it in. The result needs neither this package nor Lean at run time.
+
+~~~sh
+python3 -m isc emit examples/guarded/hot.py --explain
+python3 -m isc emit examples/guarded/hot.py --diff --prove > fast.patch
+~~~
+
+`--explain` says why each other loop was left alone. `--prove` prints nothing unless Lean 4.35.0 proves every rewrite. [Supported loops, timings and limits](SDK.md#emit-plain-python).
+
 ## Which approach fits?
 
 | Workload | Where to start |
