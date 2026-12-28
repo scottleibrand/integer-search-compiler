@@ -1,5 +1,7 @@
 # Offline placement replay
 
+[Public packing benchmarks and Lean replay](BENCHMARKS.md) cover 70 minimum-host problems, including nine stronger lower bounds.
+
 Start with the [synthetic snapshot](examples/snapshot.json) and [candidate plan](examples/plan.json).
 From this directory, Python 3.10+ works without dependencies.
 
