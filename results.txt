@@ -1,0 +1,18 @@
+integer checks 9282 plus factored inputs and rejection tests passed
+factored input demands [('x', 'vp', 2, 32), ('y', 'vp', 2, 32), ('x', 'value')] {'x': 119}
+def run(a0,a1,a2):
+    t0 = min(32,a0*5)
+    t1 = min(32,t0+a1)
+    t2 = (a2)%119
+    t3 = (t2+1)%119
+    t4 = t3//7
+    return (t1,t4,)
+retry clues direct median seconds 0.00648
+retry clues compiled median seconds 0.007605
+large powers direct median seconds 1.165313
+large powers compiled median seconds 0.003755
+CacheInfo(hits=59999, misses=1, maxsize=512, currsize=1)
+power choice projected {'direct': 45929541, 'projected': 139334, 'cached': 150208}
+compiled 0.007296458003111184
+hand modular 0.005578208016231656
+small choice direct {'direct': 281375, 'projected': 676584, 'cached': 388584}

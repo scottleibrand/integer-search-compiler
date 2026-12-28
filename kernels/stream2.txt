@@ -1,0 +1,213 @@
+codes cases=16384 inputWords=1121 stages=1 width=1 depth=1 source_ms=296.014
+triangle0 cases=316368 inputWords=10405 stages=1 width=1 depth=1 source_ms=432.096
+triangle1 cases=864000 inputWords=10405 stages=1 width=1 depth=1 source_ms=1114.568
+shifts_code cases=390625 inputWords=2951 stages=1 width=1 depth=1 source_ms=556.721
+shifts_table cases=390625 inputWords=1311 stages=1 width=1 depth=1 source_ms=269.750
+charge cases=26 inputWords=45397 stages=350 width=1261 depth=50 source_ms=1202.301
+family codes sparse depth 1 variable 1120 analysis_s 0.0316 build_s 1.781
+train cpu 0.73775
+train metal 0.941188
+selected cpu setup_and_training_ms 154.499 metal_setup_ms 106.299
+test 0 cpu=0.909583 metal=1.30271 check=3.67629 dirty=0
+test 1 cpu=0.796958 metal=0.9295 check=3.72704 dirty=0
+test 2 cpu=0.780209 metal=0.92275 check=3.66608 dirty=0
+test 3 cpu=0.793 metal=0.871042 check=3.65271 dirty=0
+test 4 cpu=0.781916 metal=0.877208 check=3.95317 dirty=0
+test 5 cpu=0.758166 metal=0.888959 check=3.64679 dirty=0
+test 6 cpu=0.847334 metal=0.982291 check=3.68596 dirty=0
+test 7 cpu=0.882667 metal=1.09171 check=3.65933 dirty=0
+test 8 cpu=0.78625 metal=0.902166 check=3.65246 dirty=0
+test 9 cpu=0.91925 metal=1.02258 check=3.644 dirty=0
+test 10 cpu=1.06079 metal=0.894875 check=3.60829 dirty=0
+test 11 cpu=0.968542 metal=0.890291 check=3.93788 dirty=0
+test 12 cpu=0.741166 metal=0.963083 check=2.75417 dirty=0
+test 13 cpu=0.619875 metal=0.920833 check=2.72937 dirty=0
+test 14 cpu=0.761 metal=0.901208 check=2.7325 dirty=0
+test 15 cpu=1.08458 metal=0.907792 check=3.0355 dirty=0
+test 16 cpu=0.7285 metal=0.897917 check=2.69596 dirty=0
+test 17 cpu=0.678125 metal=0.882667 check=2.7075 dirty=0
+test 18 cpu=0.626417 metal=1.25704 check=2.78967 dirty=0
+test 19 cpu=0.637292 metal=0.958208 check=2.71583 dirty=0
+test 20 cpu=0.604916 metal=0.923166 check=2.32804 dirty=0
+test 21 cpu=0.538917 metal=0.846 check=2.40767 dirty=0
+test 22 cpu=0.574708 metal=0.825875 check=2.34571 dirty=0
+test 23 cpu=0.665417 metal=0.836833 check=2.32425 dirty=0
+summary 24 16384 selected=cpu cpu=0.770605 metal=0.904979 check=3.3219
+family triangle0 sparse depth 1 variable 10405 analysis_s 0.0063 build_s 1.858
+train cpu 0.615521
+train metal 0.553958
+selected metal setup_and_training_ms 126.606 metal_setup_ms 87.6803
+test 0 cpu=0.448167 metal=0.799083 check=4.10204 dirty=0
+test 1 cpu=0.601625 metal=0.445958 check=4.02525 dirty=0
+test 2 cpu=0.472791 metal=0.43175 check=4.15383 dirty=0
+test 3 cpu=0.531541 metal=0.4445 check=4.12108 dirty=0
+test 4 cpu=0.540083 metal=0.474167 check=4.04067 dirty=0
+test 5 cpu=0.430792 metal=0.45225 check=3.95604 dirty=0
+test 6 cpu=0.984166 metal=0.841375 check=4.04867 dirty=0
+test 7 cpu=1.65879 metal=0.541583 check=4.06142 dirty=0
+test 8 cpu=1.64033 metal=0.548917 check=4.11121 dirty=0
+test 9 cpu=2.37308 metal=1.16317 check=3.99879 dirty=0
+test 10 cpu=1.47675 metal=2.63925 check=4.12613 dirty=0
+test 11 cpu=3.14421 metal=1.54054 check=3.97446 dirty=0
+test 12 cpu=1.12567 metal=1.35412 check=3.99879 dirty=0
+test 13 cpu=1.25358 metal=1.44208 check=3.98417 dirty=0
+test 14 cpu=0.961 metal=1.17154 check=4.00033 dirty=0
+test 15 cpu=1.29563 metal=1.27879 check=3.98217 dirty=0
+test 16 cpu=1.56221 metal=0.558 check=4.005 dirty=0
+test 17 cpu=1.03129 metal=0.466458 check=4.06829 dirty=0
+test 18 cpu=0.476292 metal=0.566333 check=4.136 dirty=0
+test 19 cpu=0.534167 metal=0.569208 check=4.07467 dirty=0
+test 20 cpu=0.6385 metal=0.464833 check=4.00275 dirty=0
+test 21 cpu=0.585333 metal=0.4455 check=4.01179 dirty=0
+test 22 cpu=0.613292 metal=0.548167 check=3.97483 dirty=0
+test 23 cpu=0.568542 metal=0.495375 check=3.99192 dirty=0
+summary 24 316368 selected=metal cpu=0.79975 metal=0.553459 check=4.01852
+family triangle1 sparse depth 1 variable 10405 analysis_s 0.006 build_s 1.739
+train cpu 1.45267
+train metal 0.842708
+selected metal setup_and_training_ms 166.733 metal_setup_ms 84.8032
+test 0 cpu=1.44142 metal=1.14888 check=11.1983 dirty=0
+test 1 cpu=1.81925 metal=0.885875 check=11.0624 dirty=0
+test 2 cpu=1.40062 metal=0.8695 check=11.1 dirty=0
+test 3 cpu=1.36046 metal=0.874334 check=10.9339 dirty=0
+test 4 cpu=1.46633 metal=0.847791 check=11.1932 dirty=0
+test 5 cpu=1.28712 metal=0.905292 check=11.182 dirty=0
+test 6 cpu=1.26075 metal=1.12288 check=11.2174 dirty=0
+test 7 cpu=1.70392 metal=0.921458 check=11.2648 dirty=0
+test 8 cpu=1.30479 metal=0.879 check=10.9585 dirty=0
+test 9 cpu=1.48233 metal=0.823875 check=11.2373 dirty=0
+test 10 cpu=1.30075 metal=0.824416 check=11.0443 dirty=0
+test 11 cpu=1.60429 metal=0.887166 check=11.0332 dirty=0
+test 12 cpu=1.29212 metal=0.865584 check=11.1384 dirty=0
+test 13 cpu=1.48275 metal=0.854625 check=11.0641 dirty=0
+test 14 cpu=1.17308 metal=0.82875 check=11.2825 dirty=0
+test 15 cpu=1.48071 metal=0.8225 check=11.6123 dirty=0
+test 16 cpu=1.26117 metal=0.825458 check=11.1498 dirty=0
+test 17 cpu=1.32208 metal=0.830917 check=11.3161 dirty=0
+test 18 cpu=1.438 metal=1.13358 check=11.0154 dirty=0
+test 19 cpu=1.44246 metal=0.902125 check=10.9403 dirty=0
+test 20 cpu=1.91417 metal=0.927708 check=11.0314 dirty=0
+test 21 cpu=1.60521 metal=0.920042 check=11.0681 dirty=0
+test 22 cpu=1.68238 metal=0.845417 check=10.9966 dirty=0
+test 23 cpu=1.25192 metal=0.792958 check=11.1014 dirty=0
+summary 24 864000 selected=metal cpu=1.43971 metal=0.871917 check=11.1007
+family shifts_code sparse depth 1 variable 2950 analysis_s 0.0082 build_s 1.892
+train cpu 0.949146
+train metal 0.50775
+selected metal setup_and_training_ms 131.836 metal_setup_ms 88.8923
+test 0 cpu=0.809292 metal=0.801625 check=3.74596 dirty=0
+test 1 cpu=0.800875 metal=0.525417 check=3.76771 dirty=0
+test 2 cpu=0.990833 metal=0.4825 check=3.71425 dirty=0
+test 3 cpu=0.983917 metal=0.464583 check=3.677 dirty=0
+test 4 cpu=0.886208 metal=0.481375 check=3.61437 dirty=0
+test 5 cpu=0.777916 metal=0.51025 check=3.597 dirty=0
+test 6 cpu=1.12796 metal=0.919416 check=3.89271 dirty=0
+test 7 cpu=1.04108 metal=0.488542 check=3.57304 dirty=0
+test 8 cpu=0.876416 metal=0.541083 check=3.75025 dirty=0
+test 9 cpu=0.83425 metal=0.476125 check=3.70383 dirty=0
+test 10 cpu=0.795667 metal=0.508333 check=3.74633 dirty=0
+test 11 cpu=0.833833 metal=0.516416 check=3.78729 dirty=0
+test 12 cpu=1.15683 metal=0.811459 check=3.65271 dirty=0
+test 13 cpu=1.07892 metal=0.507167 check=3.6265 dirty=0
+test 14 cpu=1.06704 metal=0.538708 check=3.64246 dirty=0
+test 15 cpu=0.867833 metal=0.506708 check=3.55983 dirty=0
+test 16 cpu=0.804125 metal=0.482542 check=3.57692 dirty=0
+test 17 cpu=0.865333 metal=0.52975 check=3.70738 dirty=0
+test 18 cpu=0.857958 metal=0.866167 check=3.70129 dirty=0
+test 19 cpu=0.830625 metal=0.885625 check=3.67263 dirty=0
+test 20 cpu=0.856625 metal=0.727166 check=3.63858 dirty=0
+test 21 cpu=0.978125 metal=0.498458 check=3.64004 dirty=0
+test 22 cpu=0.800917 metal=0.543083 check=3.64046 dirty=0
+test 23 cpu=1.05288 metal=0.532 check=3.72483 dirty=0
+summary 24 390625 selected=metal cpu=0.866583 metal=0.520917 check=3.67481
+family shifts_table sparse depth 1 variable 1310 analysis_s 0.0043 build_s 1.779
+train cpu 0.680187
+train metal 0.450396
+selected metal setup_and_training_ms 119.417 metal_setup_ms 83.3429
+test 0 cpu=0.765291 metal=0.499833 check=2.64733 dirty=0
+test 1 cpu=0.718875 metal=0.427042 check=2.60875 dirty=0
+test 2 cpu=0.755166 metal=0.40725 check=2.76533 dirty=0
+test 3 cpu=0.523625 metal=0.411084 check=2.64533 dirty=0
+test 4 cpu=0.868875 metal=0.430083 check=2.62146 dirty=0
+test 5 cpu=0.728 metal=0.384042 check=2.79513 dirty=0
+test 6 cpu=0.829833 metal=0.523125 check=2.71467 dirty=0
+test 7 cpu=0.667583 metal=0.426209 check=2.70683 dirty=0
+test 8 cpu=0.697667 metal=0.38125 check=2.69962 dirty=0
+test 9 cpu=0.539167 metal=0.387625 check=2.75783 dirty=0
+test 10 cpu=0.574125 metal=0.387041 check=2.68979 dirty=0
+test 11 cpu=0.573709 metal=0.387792 check=2.66154 dirty=0
+test 12 cpu=0.633208 metal=0.531667 check=2.75858 dirty=0
+test 13 cpu=0.647167 metal=0.465167 check=2.80408 dirty=0
+test 14 cpu=0.604375 metal=0.424125 check=2.61642 dirty=0
+test 15 cpu=0.728666 metal=0.422916 check=2.72746 dirty=0
+test 16 cpu=0.493375 metal=0.41275 check=2.67296 dirty=0
+test 17 cpu=0.453208 metal=0.415834 check=2.57725 dirty=0
+test 18 cpu=0.579875 metal=0.777666 check=2.62642 dirty=0
+test 19 cpu=0.481958 metal=0.43325 check=2.61646 dirty=0
+test 20 cpu=0.488542 metal=0.379625 check=2.61562 dirty=0
+test 21 cpu=0.482458 metal=0.403708 check=2.65083 dirty=0
+test 22 cpu=0.590375 metal=0.398708 check=2.6395 dirty=0
+test 23 cpu=0.483125 metal=0.359083 check=2.66475 dirty=0
+summary 24 390625 selected=metal cpu=0.597375 metal=0.414292 check=2.66315
+family charge sparse depth 50 variable 36176 analysis_s 0.4375 build_s 1.874
+train cpu 4.56067
+train split 0.46923
+train reuse 0.0906455
+train metal 2.74983
+selected reuse setup_and_training_ms 364.688 metal_setup_ms 79.0312
+test 0 cpu=6.03871 split=0.416459 reuse=0.832833 metal=4.20738 check=77.1142 dirty=26
+test 1 cpu=5.402 split=0.467083 reuse=0.105375 metal=4.17433 check=75.3838 dirty=1
+test 2 cpu=4.86442 split=0.482958 reuse=0.09125 metal=4.21808 check=74.5868 dirty=1
+test 3 cpu=4.39812 split=0.434583 reuse=0.089584 metal=4.22662 check=74.5575 dirty=1
+test 4 cpu=4.52117 split=0.493916 reuse=0.09125 metal=4.2865 check=74.0539 dirty=1
+test 5 cpu=4.88275 split=0.449958 reuse=0.089791 metal=2.38321 check=74.291 dirty=1
+test 6 cpu=4.54275 split=0.492542 reuse=0.14775 metal=4.21667 check=74.2602 dirty=1
+test 7 cpu=3.77542 split=0.494958 reuse=0.16825 metal=4.21175 check=74.6142 dirty=1
+test 8 cpu=4.34313 split=0.442291 reuse=0.0885 metal=4.2135 check=74.2302 dirty=1
+test 9 cpu=4.01021 split=0.429 reuse=0.088917 metal=4.19588 check=75.8545 dirty=1
+test 10 cpu=4.87079 split=0.4145 reuse=0.087667 metal=4.25483 check=75.0818 dirty=1
+test 11 cpu=4.00258 split=0.65925 reuse=0.089709 metal=2.81571 check=74.914 dirty=1
+test 12 cpu=4.24742 split=0.426167 reuse=0.094833 metal=4.50067 check=75.2367 dirty=1
+test 13 cpu=3.86938 split=0.519708 reuse=0.090667 metal=4.19104 check=74.659 dirty=1
+test 14 cpu=4.38208 split=0.403417 reuse=0.09 metal=4.29138 check=75.5612 dirty=1
+test 15 cpu=3.76567 split=0.403458 reuse=0.0905 metal=3.95071 check=74.191 dirty=1
+test 16 cpu=3.8985 split=0.439375 reuse=0.089959 metal=2.32721 check=74.197 dirty=1
+test 17 cpu=4.01942 split=0.408708 reuse=0.087833 metal=2.35442 check=75.2645 dirty=1
+test 18 cpu=4.58396 split=0.408625 reuse=0.091209 metal=4.30325 check=76.5713 dirty=1
+test 19 cpu=4.22308 split=0.418666 reuse=0.090083 metal=4.26275 check=74.7234 dirty=1
+test 20 cpu=4.00458 split=0.508667 reuse=0.088583 metal=4.15021 check=74.4945 dirty=1
+test 21 cpu=3.98742 split=0.41775 reuse=0.088208 metal=4.18612 check=74.739 dirty=1
+test 22 cpu=4.29446 split=0.416459 reuse=0.0875 metal=4.19454 check=74.8894 dirty=1
+test 23 cpu=4.70412 split=0.491542 reuse=0.086 metal=4.15896 check=75.123 dirty=1
+summary 24 26 selected=reuse cpu=4.31879 split=0.436979 reuse=0.0899795 metal=4.20163 check=74.7312
+family charge dense depth 50 variable 36176 analysis_s 0.4375 build_s 1.874
+train cpu 5.04667
+train split 0.568625
+train reuse 0.685896
+train metal 4.0574
+selected split setup_and_training_ms 443.689 metal_setup_ms 103.191
+test 0 cpu=3.79304 split=0.454583 reuse=0.466958 metal=4.44567 check=74.9937 dirty=26
+test 1 cpu=3.74471 split=0.365542 reuse=0.446375 metal=4.16692 check=74.4744 dirty=26
+test 2 cpu=3.93258 split=0.439041 reuse=0.523125 metal=4.17208 check=75.1142 dirty=26
+test 3 cpu=4.21 split=0.405166 reuse=0.466625 metal=3.647 check=76.1048 dirty=26
+test 4 cpu=3.76725 split=0.417417 reuse=0.385084 metal=2.30496 check=74.8611 dirty=26
+test 5 cpu=4.81363 split=0.396708 reuse=0.420584 metal=2.31104 check=75.4593 dirty=26
+test 6 cpu=6.98388 split=0.5945 reuse=0.696709 metal=4.49333 check=76.0995 dirty=26
+test 7 cpu=6.0935 split=0.552875 reuse=0.607292 metal=4.19462 check=74.3822 dirty=26
+test 8 cpu=4.39646 split=0.524459 reuse=0.630333 metal=4.19317 check=75.3826 dirty=26
+test 9 cpu=4.89129 split=0.730166 reuse=0.614834 metal=2.7415 check=74.8451 dirty=26
+test 10 cpu=4.73029 split=0.593916 reuse=0.46125 metal=2.43312 check=74.4345 dirty=26
+test 11 cpu=4.61854 split=0.487625 reuse=0.590375 metal=3.58737 check=75.4778 dirty=26
+test 12 cpu=4.44321 split=0.414375 reuse=0.442083 metal=4.26075 check=77.1731 dirty=26
+test 13 cpu=4.35842 split=0.450334 reuse=0.424208 metal=4.17425 check=74.9877 dirty=26
+test 14 cpu=4.98538 split=0.463709 reuse=0.460916 metal=4.17554 check=75.5605 dirty=26
+test 15 cpu=4.63871 split=0.415 reuse=0.413958 metal=4.16292 check=73.5053 dirty=26
+test 16 cpu=4.45588 split=0.389542 reuse=0.480083 metal=3.4545 check=74.3704 dirty=26
+test 17 cpu=4.54088 split=0.499 reuse=0.468542 metal=2.37733 check=73.6836 dirty=26
+test 18 cpu=4.12179 split=0.404 reuse=0.440458 metal=4.53733 check=73.9485 dirty=26
+test 19 cpu=3.80542 split=0.60575 reuse=0.398083 metal=4.15796 check=74.026 dirty=26
+test 20 cpu=4.49488 split=0.456125 reuse=0.42375 metal=4.24067 check=74.0838 dirty=26
+test 21 cpu=4.15925 split=0.377042 reuse=0.406125 metal=4.27525 check=75.999 dirty=26
+test 22 cpu=3.76004 split=0.426291 reuse=0.367209 metal=4.27496 check=73.7446 dirty=26
+test 23 cpu=4.06254 split=0.44575 reuse=0.424667 metal=4.22308 check=74.1387 dirty=26
+summary 24 26 selected=split cpu=4.41983 split=0.448042 reuse=0.453645 metal=4.17317 check=74.8531

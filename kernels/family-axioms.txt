@@ -1,0 +1,4 @@
+'Family.reuse' does not depend on any axioms
+'Family.distinct' depends on axioms: [propext, Quot.sound]
+'Family.retained' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Family.charge_word' depends on axioms: [propext, Classical.choice, Quot.sound]

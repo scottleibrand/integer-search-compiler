@@ -1,0 +1,16 @@
+compile plan 249 moduli, 52 tables, 995764 slots, emit ms 14.584
+combined clang seconds 2.859
+generated setup ms 1.10088
+Apple M1 Pro workers 10 cut 48 hash 0 512 setup ms 1.14258 metal init ms 82.2263
+counts 306627 73590480 31791644 11724521019 6404244408299935474 165179413 1122299581 5574998 512619 0
+time 0 0 20950.4
+time 0 3 20944.3
+time 0 1 12641.5
+time 0 4 15294.8
+time 0 2 15123.4
+time 0 5 13371.9
+mask audit 3 passed
+mask audit 4 passed
+mask audit 5 passed
+production reference matches
+all counters, outputs and audited masks match

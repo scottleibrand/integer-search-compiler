@@ -1,0 +1,370 @@
+codes cases=16384 inputWords=1121 stages=1 width=1 depth=1 source_ms=296.129
+triangle0 cases=316368 inputWords=10405 stages=1 width=1 depth=1 source_ms=439.240
+triangle1 cases=864000 inputWords=10405 stages=1 width=1 depth=1 source_ms=1150.236
+shifts_code cases=390625 inputWords=2951 stages=1 width=1 depth=1 source_ms=578.905
+shifts_table cases=390625 inputWords=1311 stages=1 width=1 depth=1 source_ms=270.582
+charge cases=26 inputWords=45397 stages=350 width=1261 depth=50 source_ms=1212.663
+build codes emit_ms 2.4041
+host_compile_s 2.240
+required_rows 1
+preflight_ms 5.66496 cells 1
+device Apple M1 Pro workers 10 gpu_setup_ms 244.881
+time 0 1 0.909291
+time 0 2 1.02217
+time 0 0 0.823459
+time 1 2 0.994208
+time 1 0 0.777333
+time 1 1 0.70825
+time 2 0 0.870833
+time 2 1 0.881333
+time 2 2 1.18417
+time 3 1 1.93079
+time 3 2 1.18162
+time 3 0 0.839833
+time 4 2 1.01492
+time 4 0 0.86275
+time 4 1 0.904584
+time 5 0 1.11804
+time 5 1 0.935375
+time 5 2 0.985666
+time 6 1 0.829917
+time 6 2 0.939458
+time 6 0 0.797875
+time 7 2 0.957458
+time 7 0 1.18783
+time 7 1 1.1345
+time 8 0 1.05558
+time 8 1 0.90025
+time 8 2 1.17967
+time 9 1 0.8815
+time 9 2 0.994667
+time 9 0 0.808875
+time 10 2 0.926584
+time 10 0 0.888959
+time 10 1 1.19354
+time 11 0 0.888083
+time 11 1 0.8915
+time 11 2 1.2315
+time 12 1 0.880875
+time 12 2 0.922834
+time 12 0 0.812542
+time 13 2 0.958709
+time 13 0 0.8475
+time 13 1 0.900083
+time 14 0 0.620708
+time 14 1 0.662708
+time 14 2 1.17463
+matched 16384 answers; staged comparisons 0
+median_ms codes 0.847500 0.900083 0.994667  ratios 0.942 0.852
+build triangle0 emit_ms 1.8788
+host_compile_s 1.994
+required_rows 1
+preflight_ms 5.72012 cells 1
+device Apple M1 Pro workers 10 gpu_setup_ms 291.94
+time 0 1 0.848416
+time 0 2 0.572167
+time 0 0 0.751334
+time 1 2 0.698792
+time 1 0 0.96575
+time 1 1 0.624208
+time 2 0 0.782584
+time 2 1 0.656833
+time 2 2 1.56246
+time 3 1 0.730125
+time 3 2 0.824583
+time 3 0 1.26037
+time 4 2 0.629375
+time 4 0 0.770958
+time 4 1 0.633916
+time 5 0 0.711917
+time 5 1 0.8115
+time 5 2 0.912666
+time 6 1 1.70483
+time 6 2 0.868834
+time 6 0 0.95225
+time 7 2 0.666041
+time 7 0 0.623875
+time 7 1 0.66375
+time 8 0 0.610583
+time 8 1 0.755708
+time 8 2 1.24275
+time 9 1 1.06179
+time 9 2 0.566375
+time 9 0 0.840958
+time 10 2 0.557542
+time 10 0 0.645292
+time 10 1 0.814208
+time 11 0 0.565417
+time 11 1 0.873083
+time 11 2 0.798292
+time 12 1 0.533542
+time 12 2 1.19083
+time 12 0 0.903666
+time 13 2 0.615959
+time 13 0 0.555167
+time 13 1 0.784166
+time 14 0 0.74725
+time 14 1 0.617833
+time 14 2 0.849583
+matched 316368 answers; staged comparisons 0
+median_ms triangle0 0.751334 0.755708 0.798292  ratios 0.994 0.941
+build triangle1 emit_ms 2.1850
+host_compile_s 1.760
+required_rows 1
+preflight_ms 14.9039 cells 1
+device Apple M1 Pro workers 10 gpu_setup_ms 194.017
+time 0 1 1.44567
+time 0 2 1.12954
+time 0 0 1.05083
+time 1 2 1.31288
+time 1 0 1.35533
+time 1 1 1.42033
+time 2 0 1.38533
+time 2 1 1.18387
+time 2 2 1.14296
+time 3 1 1.24271
+time 3 2 0.829792
+time 3 0 1.03629
+time 4 2 0.900167
+time 4 0 1.32708
+time 4 1 1.11196
+time 5 0 1.31888
+time 5 1 1.20425
+time 5 2 1.02571
+time 6 1 1.63196
+time 6 2 1.11883
+time 6 0 1.13563
+time 7 2 0.895708
+time 7 0 1.03417
+time 7 1 1.34079
+time 8 0 1.10433
+time 8 1 1.44879
+time 8 2 1.131
+time 9 1 1.14733
+time 9 2 0.8545
+time 9 0 1.29375
+time 10 2 0.86775
+time 10 0 1.23137
+time 10 1 1.52517
+time 11 0 1.27604
+time 11 1 1.28358
+time 11 2 0.881458
+time 12 1 1.08754
+time 12 2 0.873334
+time 12 0 1.02308
+time 13 2 0.929625
+time 13 0 1.04521
+time 13 1 1.08687
+time 14 0 1.0135
+time 14 1 1.15604
+time 14 2 1.13383
+matched 864000 answers; staged comparisons 0
+median_ms triangle1 1.135630 1.242710 0.929625  ratios 0.914 1.222
+build shifts_code emit_ms 2.0341
+host_compile_s 1.640
+required_rows 1
+preflight_ms 6.41404 cells 1
+device Apple M1 Pro workers 10 gpu_setup_ms 191.786
+time 0 1 0.974292
+time 0 2 0.768417
+time 0 0 1.2725
+time 1 2 0.63075
+time 1 0 0.953667
+time 1 1 1.08521
+time 2 0 0.998041
+time 2 1 1.00775
+time 2 2 0.6
+time 3 1 0.89925
+time 3 2 0.544083
+time 3 0 1.1495
+time 4 2 0.694959
+time 4 0 0.92025
+time 4 1 1.01112
+time 5 0 1.32517
+time 5 1 0.988
+time 5 2 0.695333
+time 6 1 0.848666
+time 6 2 0.566791
+time 6 0 0.866167
+time 7 2 0.547625
+time 7 0 0.863459
+time 7 1 0.995292
+time 8 0 1.14067
+time 8 1 0.933042
+time 8 2 0.532708
+time 9 1 1.05092
+time 9 2 0.515583
+time 9 0 1.03046
+time 10 2 0.545083
+time 10 0 0.986084
+time 10 1 0.815042
+time 11 0 0.754166
+time 11 1 1.01108
+time 11 2 0.6105
+time 12 1 1.27075
+time 12 2 0.641791
+time 12 0 1.01229
+time 13 2 0.688541
+time 13 0 0.93125
+time 13 1 1.19508
+time 14 0 1.15575
+time 14 1 0.85625
+time 14 2 1.17179
+matched 390625 answers; staged comparisons 0
+median_ms shifts_code 0.998041 0.995292 0.610500  ratios 1.003 1.635
+build shifts_table emit_ms 1.8325
+host_compile_s 1.917
+required_rows 1
+preflight_ms 4.71846 cells 1
+device Apple M1 Pro workers 10 gpu_setup_ms 164.568
+time 0 1 0.618458
+time 0 2 0.528667
+time 0 0 0.718875
+time 1 2 0.48225
+time 1 0 0.675791
+time 1 1 0.802
+time 2 0 0.618583
+time 2 1 0.529417
+time 2 2 0.682
+time 3 1 0.687292
+time 3 2 0.448167
+time 3 0 0.617833
+time 4 2 0.467666
+time 4 0 0.837916
+time 4 1 0.600042
+time 5 0 0.613292
+time 5 1 0.658583
+time 5 2 0.690584
+time 6 1 0.549833
+time 6 2 0.719292
+time 6 0 0.715792
+time 7 2 0.4405
+time 7 0 0.575625
+time 7 1 0.517125
+time 8 0 0.497917
+time 8 1 0.556916
+time 8 2 0.711083
+time 9 1 0.668917
+time 9 2 0.452709
+time 9 0 0.561541
+time 10 2 0.461
+time 10 0 0.679209
+time 10 1 0.735667
+time 11 0 0.62275
+time 11 1 0.56475
+time 11 2 0.471708
+time 12 1 0.698709
+time 12 2 0.408667
+time 12 0 0.69375
+time 13 2 0.408459
+time 13 0 0.692583
+time 13 1 0.610958
+time 14 0 0.554125
+time 14 1 0.581334
+time 14 2 0.674958
+matched 390625 answers; staged comparisons 0
+median_ms shifts_table 0.622750 0.610958 0.471708  ratios 1.019 1.320
+build charge_full emit_ms 1.5253
+host_compile_s 1.836
+required_rows 50
+preflight_ms 93.4795 cells 11475100
+device Apple M1 Pro workers 10 gpu_setup_ms 213.243
+time 0 1 4.14467
+time 0 2 4.38833
+time 0 0 2.42746
+time 1 2 4.59642
+time 1 0 2.22771
+time 1 1 3.89221
+time 2 0 2.40587
+time 2 1 4.40408
+time 2 2 4.65467
+time 3 1 3.93117
+time 3 2 4.67967
+time 3 0 3.32642
+time 4 2 4.77038
+time 4 0 2.15058
+time 4 1 4.32642
+time 5 0 2.10137
+time 5 1 4.47946
+time 5 2 4.43721
+time 6 1 3.92817
+time 6 2 4.35133
+time 6 0 2.27679
+time 7 2 4.64638
+time 7 0 1.86913
+time 7 1 3.87988
+time 8 0 2.44829
+time 8 1 4.25088
+time 8 2 4.56529
+time 9 1 3.85483
+time 9 2 4.54246
+time 9 0 1.83096
+time 10 2 4.62592
+time 10 0 2.95475
+time 10 1 5.01929
+time 11 0 2.34138
+time 11 1 4.71725
+time 11 2 5.02154
+time 12 1 7.06337
+time 12 2 4.66763
+time 12 0 2.62025
+time 13 2 4.64704
+time 13 0 3.96771
+time 13 1 6.49663
+time 14 0 3.20017
+time 14 1 4.66242
+time 14 2 4.65471
+matched 26 answers; staged comparisons 11475100
+median_ms charge_full 2.405870 4.326420 4.646380  ratios 0.556 0.518
+build charge emit_ms 1.6401
+host_compile_s 1.704
+required_rows 50
+preflight_ms 84.288 cells 1639300
+device Apple M1 Pro workers 10 gpu_setup_ms 198.643
+time 0 1 6.07921
+time 0 2 5.459
+time 0 0 3.35554
+time 1 2 4.90467
+time 1 0 3.82021
+time 1 1 6.15467
+time 2 0 4.49958
+time 2 1 6.34962
+time 2 2 4.805
+time 3 1 4.82862
+time 3 2 4.44862
+time 3 0 2.55642
+time 4 2 4.75533
+time 4 0 3.19254
+time 4 1 6.27879
+time 5 0 2.81696
+time 5 1 4.88358
+time 5 2 4.19237
+time 6 1 6.1415
+time 6 2 4.57846
+time 6 0 2.26354
+time 7 2 4.25233
+time 7 0 2.95763
+time 7 1 6.18417
+time 8 0 3.15913
+time 8 1 5.46283
+time 8 2 4.58887
+time 9 1 6.49883
+time 9 2 4.22575
+time 9 0 3.10737
+time 10 2 4.273
+time 10 0 2.80383
+time 10 1 5.74887
+time 11 0 2.58546
+time 11 1 5.03804
+time 11 2 4.44712
+time 12 1 4.47983
+time 12 2 4.44575
+time 12 0 2.59087
+time 13 2 4.48346
+time 13 0 3.17508
+time 13 1 4.21942
+time 14 0 2.61767
+time 14 1 5.14192
+time 14 2 4.49429
+matched 26 answers; staged comparisons 1639300
+median_ms charge 2.957630 5.748870 4.483460  ratios 0.514 0.660

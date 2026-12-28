@@ -1,0 +1,29 @@
+codes cases=16384 inputWords=1121 stages=1 width=1 depth=1 source_ms=285.785
+triangle0 cases=316368 inputWords=10405 stages=1 width=1 depth=1 source_ms=405.326
+triangle1 cases=864000 inputWords=10405 stages=1 width=1 depth=1 source_ms=1079.502
+shifts_code cases=390625 inputWords=2951 stages=1 width=1 depth=1 source_ms=549.232
+shifts_table cases=390625 inputWords=1311 stages=1 width=1 depth=1 source_ms=254.965
+charge cases=26 inputWords=45397 stages=350 width=1261 depth=50 source_ms=1143.336
+analysis_and_build_s 1.7586
+frames 192 changed_optima 164 checked_answers 4992
+process_ms 0 run 998.891 selected reuse setup_and_training_ms 0.538458 metal_setup_ms 0
+process_ms 0 full 854.0446 selected split setup_and_training_ms 0.593583 metal_setup_ms 0
+process_ms 1 full 841.958 selected split setup_and_training_ms 0.580875 metal_setup_ms 0
+process_ms 1 run 778.8031 selected reuse setup_and_training_ms 0.931417 metal_setup_ms 0
+process_ms 2 run 768.3771 selected reuse setup_and_training_ms 0.695917 metal_setup_ms 0
+process_ms 2 full 902.6285 selected split setup_and_training_ms 0.706292 metal_setup_ms 0
+process_ms 3 full 865.098 selected split setup_and_training_ms 0.586917 metal_setup_ms 0
+process_ms 3 run 766.3299 selected reuse setup_and_training_ms 0.603167 metal_setup_ms 0
+process_ms 4 run 753.6043 selected reuse setup_and_training_ms 0.544875 metal_setup_ms 0
+process_ms 4 full 907.0837 selected split setup_and_training_ms 0.61725 metal_setup_ms 0
+process_ms 5 full 909.9526 selected split setup_and_training_ms 0.717542 metal_setup_ms 0
+process_ms 5 run 769.323 selected reuse setup_and_training_ms 0.648834 metal_setup_ms 0
+process_ms 6 run 800.6038 selected reuse setup_and_training_ms 0.731417 metal_setup_ms 0
+process_ms 6 full 936.2612 selected split setup_and_training_ms 0.601583 metal_setup_ms 0
+process_ms 7 full 897.0388 selected split setup_and_training_ms 0.581959 metal_setup_ms 0
+process_ms 7 run 775.5668 selected reuse setup_and_training_ms 0.652666 metal_setup_ms 0
+process_ms 8 run 773.6674 selected reuse setup_and_training_ms 0.822 metal_setup_ms 0
+process_ms 8 full 888.5815 selected split setup_and_training_ms 0.607958 metal_setup_ms 0
+process_ms 9 full 904.7599 selected split setup_and_training_ms 0.558208 metal_setup_ms 0
+process_ms 9 run 775.9797 selected reuse setup_and_training_ms 0.602583 metal_setup_ms 0
+median_ms reuse 774.6171 full 899.8337 ratio 1.162

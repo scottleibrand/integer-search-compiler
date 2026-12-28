@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*.olean
+*.ilean
+.lake/
+*.bin
+*.o
+*.air
+*.metallib
+*.dSYM/
+.DS_Store
+out/
+kernels/out/
+kernels/limits.json

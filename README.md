@@ -1,0 +1,69 @@
+# Integer Search Compiler
+
+Compile integer searches to C++ and Metal, infer safe bounds, and reuse results when only part of the input changes.
+
+Suppose you have 26 bus timetables and one trip price changes. Which schedules do you have to optimize again? For a restricted Python recurrence, the compiler can work out which input words each answer might depend on. In a [192-edit experiment](kernels/STREAMS.md) it recomputed one timetable per edit after the first frame. Median elapsed time on an Apple M1 Pro fell from 135 to 38 ms, including process startup and I/O. Building the executable took another 2.1 seconds.
+
+## Quick start
+
+Use Python 3.10+ and a C++20 compiler with unsigned 128-bit integer support. The core tests require no third-party Python packages or research data.
+
+~~~sh
+git clone https://github.com/scottleibrand/integer-search-compiler.git
+cd integer-search-compiler
+python3 -B standalone.py
+~~~
+
+[Compile a small example](kernels/FAMILIES.md) to select the five best rewards from each list of ten. The example runs on a CPU. On a Mac with the Metal toolchain, add `--metal` to the test command to exercise both GPU scan schedules. Add `--lean /path/to/lean` for the standard-library proofs in [Family.lean](kernels/Family.lean). [Projection.lean](Projection.lean) separately requires Mathlib.
+
+## What you can compile
+
+| Input | What the compiler does | Examples |
+|---|---|---|
+| Integer expressions with requested outputs | Tracks needed residues and capped prime exponents, then generates Python | [Scalar evaluator](views.py) |
+| Prime-power divisibility loops | Builds residue tables and emits CPU and Metal filters | [Search loop](loops/README.md) · [Comparison](loops/RESULTS.md) |
+| Independent cases or a table of successive decisions | Emits CPU and Metal code, bounds previous-row storage and checks which cases can reuse an answer | [Four workloads](kernels/README.md) · [Benchmarks](kernels/RESULTS.md) |
+
+[emit.py](emit.py) selects a loop or recurrence from a Python file. The [stream runtime](kernels/FAMILIES.md) can time candidate strategies on training inputs or start immediately on the CPU. Use trusted source and explicit input layouts. The compiler accepts a subset of Python. If it cannot establish the bounds for a family of inputs, it rejects that family.
+
+The [Lean proofs](kernels/Family.lean) cover the mathematical rules under stated hypotheses. The Python analysis, code generation and native runtime rely on [executable tests](standalone.py).
+
+## Scalar projections
+
+The caller declares what must be returned. The compiler starts at those outputs and walks backward through a pure expression tree. It generates Python straight-line code, shares repeated subexpressions and optionally caches results by the information demanded from each input. Run `python3 -B test.py` with Python 3.10 or later. No packages are required.
+
+~~~python
+from views import Program, Factored
+f = Program([("vp", "x**5*y", 2, 32), ("mod", "(x+1)//7", 17)], cache=128)
+print(f.inputs, f.needs, f.source)
+print(f(Factored({2: 10**9, 3: 5}), 5))
+~~~
+
+The first output counts the factors of 2 up to a cap of 32, using that cap also for zero. It needs two capped exponents. The second needs x modulo 119. No integer with a billion bits is built. Factored inputs supply their prime identities as ordinary integers. This does not discover a factorization.
+
+## Rules
+
+* Sum, difference, product and nonnegative constant powers modulo m need only residues modulo m. Multiplication adds capped prime exponents. Raising to a power multiplies them with saturation. For addition, a capped exponent at p can instead be read from the residue modulo p^cap, since all divisibility tests up to the cap survive.
+* For positive constant d, writing x=qdm+r, 0≤r<dm, shows floor(x/d) mod m = floor(r/d), including negative inputs. A bit mask with b significant bits needs only the low b bits. An absolute value can require the sign and requests an exact operand here.
+* Combine multiple demands for one input by taking the least common multiple. A request for the full input takes precedence. Capped exponents can occupy independent fields of the cache key. An entry is reusable only for the compiled function that owns it.
+* `specialize(queries,direct,samples)` tries direct, projected, and bounded-cache execution. It clears the cache before each timed pass, verifies the answers on the sample and returns the fastest candidate. Pass a trusted, pure reference function matching the specification. A sample cannot establish its equivalence. If the frontend rejects a construct, the wrapper keeps that function. It does not automatically extract code from arbitrary programs.
+
+Supported expressions use x and y, integer literals, unary negation, +, -, *, nonnegative literal **, positive literal // and %, nonnegative literal &, and abs. Outputs are tuples of exact integers, residues or capped valuations. Powers and exact values can cost arbitrarily much. Restrict to trusted workloads. Prime validation is limited to primes up to 10^7, requested caps up to 1024. The scalar evaluator handles pure expressions with constant divisors. The loop and recurrence compilers handle the native targets separately.
+
+## What the tests show
+
+[One local run](results.txt) compared 9,282 integer results with direct evaluation, plus factored inputs, unhandled expressions and a billion-bit example. In a synthetic polynomial workload on 2,500 inputs of 2,048 bits, the projected calculation skipped the large intermediate. On a separate set of 5,000 inputs the handwritten modular calculation was faster than generated Python. The small retry workload used an entire congruence class with identical clues. Even with that much reuse, key construction was more expensive than direct evaluation. Training picked uncached projection for the powers and direct arithmetic for the small case. Compilation and training costs are excluded. No universal speedup is implied.
+
+A next frontend could propagate these same demands across pure loop bodies to a fixed point and specialize fixed-size batches. Mutation would require versioned keys or invalidation. Resource thresholds would prevent disproportionate moduli or expensive expansion. Mathematical correctness of the emitted code is tested here. The Lean developments about decision trees and modular summaries do not constitute a verified compiler.
+
+## Verified arithmetic core
+
+[Projection.lean](Projection.lean) proves by structural induction that the projected evaluator for variables, constants, sums, differences, products, powers and positive-constant floor division and remainder agrees with exact integer evaluation followed by reduction. This includes negative dividends. It also proves preservation of capped prime exponents by reduction modulo p^k, their saturated addition on products, and scaling on powers, with a separate zero convention. Tested with Lean and mathlib v4.35.0 using `lean -DwarningAsError=true Projection.lean` with the matching mathlib in LEAN_PATH. [All four theorems](axioms.txt) use only standard Lean axioms. The proof covers the mathematical rules. Python parsing, the bit-mask and absolute-value cases, code generation, merging keys, cache state and the profiler still rely on ordinary software validation.
+
+An SDK could retain normal integer semantics as the default. Analyze the operations from each observable result backward, specialize only pure regions whose costs justify it, and emit an ordinary exact operation elsewhere. Branch tests also count as observations. Unknown inputs, changing divisors, unbounded products of demanded moduli, mutation, callbacks or a need to inspect every digit can eliminate the benefit. The optimal representation can depend on future inputs. An exhaustive strategy search or a proof of equivalence for arbitrary code is unnecessary to use the local rules. Measure at the boundary of the whole computation.
+
+Closest precedents include [arithmetic congruence analysis](https://www.tandfonline.com/doi/abs/10.1080/00207168908803778), [LLVM bit tracking](https://www.llvm.org/docs/doxygen/ValueTracking_8cpp.html) and [PARI/GP's optional factorization input](https://pari.math.u-bordeaux.fr/dochtml/html/Arithmetic_functions.html).
+
+## License and attribution
+
+[MIT](LICENSE). Developed with OpenAI Codex. External research data and programs used for optional benchmark replays retain their own licenses.

@@ -1,0 +1,5 @@
+divisibility loop 249 moduli
+charge Grid(cases=26, words=45397, steps=350, width=1261, depth=50) segmented CPU rows
+Python and checked, plain, segmented C++ agree on 61440 cells at depth 15
+Python and checked, plain, segmented C++ agree on 32768 cells at depth 8
+Safety guards, fallback, frontend rejections and both emission paths passed

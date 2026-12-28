@@ -1,0 +1,4 @@
+choose Grid(cases=100, words=1000, steps=11, width=6, depth=2) groups 100 executable bin/adaptive
+209076 small interval checks passed
+19 unproved programs rejected
+Cold and calibrated outputs match sorting, all cache cases and malformed frames checked

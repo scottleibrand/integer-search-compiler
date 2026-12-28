@@ -1,0 +1,6 @@
+12 rejected specifications or domains passed
+routeA 1031 CPU + both Metal schedules masks and decisions passed
+extended 1031 CPU + both Metal schedules masks and decisions passed
+no_lut 1031 CPU + both Metal schedules masks and decisions passed
+offset 1031 CPU + both Metal schedules masks and decisions passed
+collision 1031 CPU + both Metal schedules masks and decisions passed

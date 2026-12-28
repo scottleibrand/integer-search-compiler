@@ -1,0 +1,42 @@
+Checking test.py
+integer checks 9282 plus factored inputs and rejection tests passed
+factored input demands [('x', 'vp', 2, 32), ('y', 'vp', 2, 32), ('x', 'value')] {'x': 119}
+def run(a0,a1,a2):
+    t0 = min(32,a0*5)
+    t1 = min(32,t0+a1)
+    t2 = (a2)%119
+    t3 = (t2+1)%119
+    t4 = t3//7
+    return (t1,t4,)
+retry clues direct median seconds 0.006069
+retry clues compiled median seconds 0.007607
+large powers direct median seconds 1.156442
+large powers compiled median seconds 0.003663
+CacheInfo(hits=59999, misses=1, maxsize=512, currsize=1)
+power choice projected {'direct': 46561542, 'projected': 140500, 'cached': 147125}
+compiled 0.008341167005710304
+hand modular 0.005538583005545661
+small choice direct {'direct': 282958, 'projected': 697084, 'cached': 390875}
+Checking loops/test.py
+12 rejected specifications or domains passed
+routeA 1031 CPU masks and decisions passed
+extended 1031 CPU masks and decisions passed
+no_lut 1031 CPU masks and decisions passed
+offset 1031 CPU masks and decisions passed
+collision 1031 CPU masks and decisions passed
+Checking kernels/test.py
+divisibility loop 249 moduli
+charge Grid(cases=26, words=45397, steps=350, width=1261, depth=50) segmented CPU rows
+Python and checked, plain, segmented C++ agree on 61440 cells at depth 15
+Python and checked, plain, segmented C++ agree on 32768 cells at depth 8
+Safety guards, fallback, frontend rejections and both emission paths passed
+Checking kernels/family_test.py
+choose Grid(cases=100, words=1000, steps=11, width=6, depth=2) groups 100 executable bin/adaptive
+209076 small interval checks passed
+19 unproved programs rejected
+Cold and calibrated outputs match sorting, all cache cases and malformed frames checked
+'Family.reuse' does not depend on any axioms
+'Family.distinct' depends on axioms: [propext, Quot.sound]
+'Family.retained' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Family.charge_word' depends on axioms: [propext, Classical.choice, Quot.sound]
+Standalone checks passed
