@@ -48,6 +48,11 @@ The default two-million-unit budget limits planning work and the intermediate ta
 
 [Implementation](sums.py) · [Tests](../sums_test.py) · [Exact rank tests](../examples/exact_ranks/) · [Dice thresholds](../examples/dice/)
 
+For a verified periodic implementation of exact rank counts and critical
+values see the [Lean rank API](../examples/shift/README.md). That separate
+implementation proves its interpolation and finite-support corrections.
+The Python periodic implementation below is still tested independently.
+
 ## A single ordered-sum query
 
 `count_box_le(m, n, k)` counts partitions of size at most k inside an m by n rectangle. This is also the number of m-element subsets of `range(m+n)` with sum at most k + m(m−1)/2. Write X at each selected position, Y elsewhere. The number of Ys before each X is its zero-based position minus the number of earlier Xs. Summing gives the excess above the minimum. For a nondecreasing tuple of m values from 0 through n, use its sum directly as k.

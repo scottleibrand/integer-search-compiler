@@ -4,6 +4,18 @@ The core compiler can emit Lean source alongside a plan. The checker verifies ma
 
 For example, a [batch](finite/BATCH.md) can turn 78 separate optimization problems into one pass over 864,000 assignments. The checker can validate the rearrangement by examining the local tables and small lists of adjustments. It does not have to enumerate 864,000 assignments or trust a performance heuristic.
 
+## Exact two-sample rank queries
+
+[RankExact](isc/RankExact.lean) exposes the executable Lean functions and
+proofs. The [periodic kernel](examples/shift/Blue.lean) proves interpolation
+on residue classes, finite-support corrections and exact crossing recovery
+for any proposed rank. The [interval model](examples/shift/Interval.lean)
+connects the returned indices to the sorted pairwise differences. See the
+[trial and replay commands](examples/shift/README.md) for the separate
+two-tail bound and assumptions. These proofs apply to the assembled Lean
+implementation. The existing Python and native count backends have their
+own verification boundaries.
+
 ## Runtime discovery
 
 [Runtime.lean](isc/Runtime.lean) proves that choosing among guarded sound

@@ -1,0 +1,10 @@
+Optimize the exact rank cutoff for batches of two-sample Hodges–Lehmann location-shift confidence intervals (continuous, exchangeable under shift, no tie correction). This is the computationally hard part of an application. I provide downstream interval extraction separately.
+
+For groups of size m and n each choice of m zero-based positions among m+n is equally likely. U = sum of those positions minus m(m-1)/2. raw m n k counts choices with U <= k. For each pair (n,b) return the FIRST k in [0,m*n] with raw m n k > b or m*n+1 if none. b is an exact integer tail budget, e.g. floor(binomial(m+n,m)/200). Preserve order. See Spec.lean for the immutable reference.
+
+Deliver Solution.lean, usable by concatenating Spec.lean then Solution.lean. Define at root:
+def solve (m : Nat) (jobs : List (Nat × Nat)) : List Nat := ...
+theorem correct (m : Nat) (jobs : List (Nat × Nat)) : solve m jobs = target m jobs := ...
+Lean 4.35.0, only Std (already imported), no unsafe, axiom, native_decide, sorry or other escapes. Run lean -j2 -DwarningAsError=true on the concatenation. Goal: fastest compiled Lean code with a general proof for the actual function. If short on time, retain your best runnable implementation for a secondary unverified speed comparison and explain any proof gap. Avoid exponential execution on the practical inputs. No hardcoded answers. Include all needed dependencies in Solution.lean. No other languages for the submitted solution.
+
+Primary benchmark: single process, single core, new jobs per call, no retained state, full solve including setup. m from 3 to 8, 32 to 256 distinct n values per batch, n between 200 and 20000. Budgets corresponding to central 99% intervals (divisor 200) and 95% (40). Also test singletons, small and edge cases. Measure aggregate elapsed time over held-out batches, using native Lean compilation and medians. I will verify outputs independently. Stay under 300 MB RAM for the running solver. Compilation separate. No network, no subagents, work only in your own directory (plus the system tools and any permitted reference material). Use date -u to track time. Submit early if ready. No commits or user updates.

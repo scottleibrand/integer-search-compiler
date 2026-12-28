@@ -17,6 +17,7 @@ ROWS = [
     ('sums', 'finite.compile_sum', 'independent, weakly ordered or strict progressions, native word recovery', 'finite/SUMS.md'),
     ('rank', 'finite.count_box_le', 'one rank cutoff, truncated recurrence, native arithmetic', 'finite/SUMS.md'),
     ('rank_batch', 'finite.rank_batch', 'share rank prefixes across sample sizes and scores', 'finite/SUMS.md'),
+    ('certified_ranks', 'isc.rank_exact.source', 'emit checked Lean for periodic counts, cutoff batches and shift intervals', 'examples/shift/README.md'),
     ('weighted', 'finite.weighted_counts', 'exact weighted vector counts at large targets', 'finite/WEIGHTED.md'),
     ('batch', 'finite.compile_batch', 'fuse related goals and shared layouts', 'finite/BATCH.md'),
     ('native', 'finite.Search.native', 'dense or sparse C++, Metal, caching and incremental scores', 'finite/INCREMENTAL.md'),

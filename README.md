@@ -33,6 +33,12 @@ reduced tuned cross-validation from 22.29 s to 1.87 s with identical decisions.
 Including the separate pilot and calibration took 3.34 s. A handwritten
 vectorized implementation took 1.73 s.
 
+[A blind agent comparison](examples/shift/README.md) tested exact two-sample
+shift intervals. Both agents produced Lean-verified implementations.
+The SDK entry took 24.6 ms versus 59.2 ms for 640 critical values. Both took
+about 112 ms for 32 complete intervals. The [Lean API](isc/RankExact.lean)
+also supports exact periodic rank counts.
+
 ## Try the SDK on an existing function
 
 Run from a source checkout. Scanning reads Python syntax without importing the target or building a worker. You can also pass `--profile app.prof` with a trusted cProfile recording to prioritize functions by time spent.

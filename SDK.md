@@ -33,6 +33,12 @@ For supported pair expressions it first replays a source-specific Lean
 certificate. Each path has a [documented trust boundary](VERIFICATION.md#runtime-discovery).
 This is a separate interface from Suite and its compiled Lean worker.
 
+For [exact two-sample ranks](examples/shift/README.md), generate a
+standalone Lean program with `isc.technique('certified_ranks')()`.
+Append Lean code using RankExact.counts, RankExact.cutoffs or
+RankExact.intervals. Run Lean 4.35.0 on the result. These functions
+use exact integer arithmetic and come with proofs about the code called.
+
 ## Five-minute trial
 
 Use a trusted checkout on Linux, CPython 3.12, Lean 4.35.0 on PATH and a C

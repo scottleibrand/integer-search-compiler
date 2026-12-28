@@ -1,0 +1,7 @@
+'ShiftCI.intervals_ok' depends on axioms: [propext, Quot.sound]
+'ShiftCI.indices' depends on axioms: [propext, Quot.sound]
+'ShiftCI.crossing' depends on axioms: [propext, Classical.choice, Quot.sound]
+'RankTail.certified' depends on axioms: [propext, Classical.choice, Quot.sound]
+'RankTail.upper' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ShiftCI.middle' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ShiftCI.tails' depends on axioms: [propext, Classical.choice, Quot.sound]
