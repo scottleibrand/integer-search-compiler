@@ -211,6 +211,54 @@ list. It misses some combinations and does not claim a smallest relaxation.
 The [shortage example](examples/shortage.json) needs two API slots with only
 one available. Relaxing that cap alone may still leave resource shortages.
 
+## Independent bounds and certificates
+
+Run the [checker](isc_placement/certify.py) without installing a solver.
+Keep the snapshot, plan and unsigned JSON certificate together privately.
+
+```sh
+python -m isc_placement.certify examples/snapshot.json examples/plan.json --lean Bounds.lean > evidence.json
+python -m isc_placement.certify examples/snapshot.json examples/plan.json --verify evidence.json
+lean Bounds.lean
+python -m isc_placement.certify examples/shortage.json
+```
+
+Pass any solver's plan to `certify(snapshot, plan)` in `isc_placement.certify`.
+The sample needs one move from an offline host, so its cost is minimal.
+Its peak of 15/16 exceeds the proven floor of 25/32, leaving peak optimality
+open. A false `minimum_cost`, `minimum_moves` or `optimal` means inconclusive.
+`optimal` requires all optional jobs placed and both cost and exact peak
+matching unconditional lower bounds. These apply to the final assignment.
+With no plan, expect a concrete contradiction or `unknown`. The command
+does not change search results. Verification recomputes the evidence.
+
+Four passes eliminate destinations that cannot fit even with only already
+forced residents. Each singleton fixes a destination and prevents its host
+from retiring. Jobs that could be omitted or removed are ignored for these
+bounds. Count each unavoidable migration once, then charge the cheapest
+remaining hosts that must retire. For threshold t and k retirements, the
+retirement cost is at least k × t minus the sum of positive shortfalls
+below t across eligible hosts. Choosing the kth smallest weight attains the
+sum of the k smallest weights. A separate calculation uses unit move costs.
+The peak floor uses forced loads and aggregate capacity across the largest
+remaining hosts. Changed-host-only objectives conservatively use zero.
+
+[Bounds.lean](isc_placement/Bounds.lean) proves the retirement inequality.
+`--lean` replays the numeric lower bounds when available. Python supplies
+the forced sets and weights and checks the other inequalities, including
+destination elimination. An early contradiction can precede the retirement
+calculation, in which case omit `--lean`.
+
+On 1,500 synthetic snapshots, 684 already had shortage witnesses. The
+checker independently explained 164 of 198 further solver-only failures.
+Of 618 feasible plans it established minimum cost for 570 and the full
+objective for 131. Reproduce with OR-Tools 9.15 and assertions enabled.
+The test enumerates every feasible final assignment and checks all bounds.
+
+```sh
+python -c 'from test_options import run, Random; print(run(Random(20261228), 1500))'
+```
+
 ## Optional Lean replay
 
 Use Lean 4.38.0-rc2. Use fresh output paths. Generation and verification

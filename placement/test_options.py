@@ -6,6 +6,7 @@ from random import Random
 import importlib.util
 import unittest
 
+from isc_placement.certify import certify
 from isc_placement import check, check_sequence, order
 from isc_placement.solve import explain, propose, propose_many
 
@@ -158,6 +159,22 @@ def run(rng, cases, many=20):
         note(r["status"])
         assert r["status"].startswith("infeasible") or r["solver_status"] == "OPTIMAL", r
         assert score(s, r) == best, (s, r, best)
+        c = certify(s, r.get("plan"))
+        if good:
+            for (lost, cost, peak), _, targets in good:
+                moves = sum(h is not None and vms[v]["current"] not in (None, h)
+                            for v, h in zip(vms, targets))
+                assert c["moves"]["lower"] <= moves and c["cost"]["lower"] <= cost, (s, c, targets)
+                assert F(c["peak_lower"]) <= peak, (s, c, targets)
+            if c["minimum_cost"]:
+                note("minimum_cost")
+            if c["optimal"]:
+                note("optimal")
+                assert score(s, r) == min(g[0] for g in good)
+        elif c["status"] == "infeasible" and r["status"] == "infeasible_unverified":
+            note("additional_certificate")
+        elif r["status"] == "infeasible":
+            assert c["status"] == "infeasible", (s, c)
         if best and any(best[0]):
             note("unplaced")
             assert set(r["blocked"]) == set(r["receipt"]["unplaced"])
