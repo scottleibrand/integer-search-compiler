@@ -87,7 +87,7 @@ class Suite:
                 out.extend(block)
         return bytes(out[:-1])
 
-    def _ask(self, queries):
+    def _ask(self, queries, *, share=False, report=None):
         if os.getpid() != self._pid or not queries:
             return [None]*len(queries)
         with self._lock:
@@ -96,14 +96,32 @@ class Suite:
             try:
                 self._seq += 1
                 packet = '|'.join(queries).encode('ascii')
-                tag = f"2:{self._seq}:{self.report['sha256']}:{build.digest(packet)}".encode()
+                mode = 3 if share and len(queries) > 1 and self.report['sharing'] else 2
+                tag = f"{mode}:{self._seq}:{self.report['sha256']}:{build.digest(packet)}".encode()
                 reply = self._roundtrip(tag+b'|'+packet+b'\n')
                 echo, *answers, trailer = reply.split(b'|')
-                if echo != tag or trailer != b'end' or len(answers) != len(queries):
+                if echo != tag or trailer != b'end' or len(answers) != len(queries) + (mode == 3):
                     raise ValueError('response for wrong request')
+                stats = {}
+                if mode == 3:
+                    groups = answers.pop(0).split(b';')
+                    total = 0
+                    for key, fields in zip(self.report['family_order'], groups, strict=True):
+                        if not re.fullmatch(rb'[0-9]+,[0-9]+,[0-9]+', fields):
+                            raise ValueError('malformed sharing summary')
+                        builds, users, units = map(int, fields.split(b','))
+                        total += users
+                        if (2*builds > users or builds > 256 or units > 2_000_000
+                                or (not builds and (users or units)) or total > len(queries)):
+                            raise ValueError('invalid sharing totals')
+                        if builds:
+                            stats[key] = dict(builds=builds, users=users, units=units)
                 if not all(re.fullmatch(rb'pass|0|-?[1-9][0-9]*', x) for x in answers):
                     raise ValueError('malformed reply')
-                return [None if x == b'pass' else int(x) for x in answers]
+                results = [None if x == b'pass' else int(x) for x in answers]
+                if report is not None:
+                    report.update(stats)
+                return results
             except (OSError, ValueError) as exc:
                 self.error = str(exc)
                 self._stop()
@@ -111,6 +129,25 @@ class Suite:
 
     def wrap(self, fn):
         return Guarded(self, fn)
+
+    def try_many(self, calls, *, share=True, report=None):
+        """Batch (wrapped function, positional arguments) pairs in input order.
+
+        The worker discovers reusable intermediates among accepted calls. A
+        refused call returns None without evaluating any original function.
+        """
+        if report is not None:
+            if type(report) is not dict:
+                raise TypeError('report must be a plain dict')
+            report.clear()
+        queries = []
+        for fn, args in calls:
+            if not isinstance(fn, Guarded) or fn.suite is not self:
+                raise ValueError('expected functions wrapped by this suite')
+            queries.append(fn._query(tuple(args), {}))
+        valid = [q for q in queries if q is not None]
+        replies = iter(self._ask(valid, share=share, report=report))
+        return [next(replies) if q is not None else None for q in queries]
 
     def _stop(self):
         if self._child:
@@ -168,11 +205,9 @@ class Guarded:
         query = self._query(args, kwargs)
         return None if query is None else self.suite._ask([query])[0]
 
-    def try_many(self, rows):
-        """One packet of positional argument tuples. None per refusal. Never enumerates."""
-        queries = [self._query(tuple(row), {}) for row in rows]
-        replies = iter(self.suite._ask([q for q in queries if q is not None]))
-        return [next(replies) if q is not None else None for q in queries]
+    def try_many(self, rows, *, share=True, report=None):
+        """One positional batch with automatic sharing. None per refusal. Never enumerates."""
+        return self.suite.try_many(((self, row) for row in rows), share=share, report=report)
 
     def check(self, proposal, /, *args, **kwargs):
         """Only return a proposed integer when the independent worker accepts it."""

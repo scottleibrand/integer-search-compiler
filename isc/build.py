@@ -87,20 +87,50 @@ def templates(rules):
     return result
 
 
+def family(plugin):
+    """Every sharing plugin has its own namespace except the common rank table."""
+    if not (plugin.rule/'Share.lean').is_file():
+        return None
+    if plugin.rule in (RULES/'ranks', RULES/'rank_limit'):
+        return 'rank_table'
+    return plugin.name if plugin.name != 'rank_table' else 'plugin:rank_table'
+
+
+def shared_rule(plugin):
+    if not family(plugin):
+        return ''
+    return (plugin.rule/'Share.lean').read_text() + """
+def shared (memo : Sharing.Memo prepare) (r : Request) : Option Int :=
+  if guard r then some (Sharing.read memo (demand r) (consume r) (fun _ => fast r))
+  else none
+
+theorem shared_eq (memo : Sharing.Memo prepare) : shared memo = attempt := by
+  funext r
+  unfold shared attempt
+  split
+  · rename_i h
+    rw [Sharing.read_eq _ _ _ _ (consume_ok r h)]
+  · rfl
+"""
+
+
 def generate(rules):
-    chunks = [(ROOT/'Prelude.lean').read_text()]
+    chunks = [(ROOT/'Prelude.lean').read_text(), (ROOT/'Sharing.lean').read_text()]
     if any(p.model in (RULES/'ranks', RULES/'rank_limit') for p in rules):
         chunks.append((ROOT.parent/'finite/RankTail.lean').read_text().removeprefix('import Std'))
         chunks.extend(['namespace RankSDK', (ROOT/'RankModel.lean').read_text(),
-                       (ROOT/'RankPrefix.lean').read_text(), 'end RankSDK'])
+                       (ROOT/'RankPrefix.lean').read_text(), (ROOT/'RankShare.lean').read_text(),
+                       'end RankSDK'])
     checks = []
     if any((p.rule/'Check.lean').is_file() for p in rules):
         chunks.append((ROOT/'Bridge.lean').read_text().removeprefix('import Std'))
-    cases = []
+    groups = {}
     for i, p in enumerate(rules):
         path = p.rule/'Check.lean'
         if path.is_file():
             checks.append(i)
+        if family(p):
+            groups.setdefault(family(p), []).append(i)
         chunks += [f'namespace Opt{i}', (p.model/'Model.lean').read_text(),
                    (p.rule/'Rule.lean').read_text(), path.read_text() if path.is_file() else '', f"""
 def attempt (r : Request) : Option Int :=
@@ -114,29 +144,56 @@ theorem checked (r : Request) :
   · rfl
 
 #print axioms checked
+{shared_rule(p)}
 end Opt{i}"""]
-        cases.append(f'  | {i} => Opt{i}.attempt r')
-    chunks.extend(['def dispatch (i : Nat) (r : Request) : Option Int :=\n  match i with',
-                   *cases, '  | _ => none'])
-    for i in range(len(rules)):
-        chunks.append(f'''
+    ids = range(len(rules))
+    handlers = ' '.join(f'h{i}' for i in ids)
+    normal = [f'Opt{i}.attempt' for i in ids]
+    chunks.extend([f'def route ({handlers} : Request → Option Int) (i : Nat) : Request → Option Int :=',
+                   '  match i with', *[f'  | {i} => h{i}' for i in ids],
+                   '  | _ => fun _ => none', 'def dispatch := route ' + ' '.join(normal)])
+    for i in ids:
+        chunks.append(f"""
 theorem dispatch{i} (r : Request) :
     (dispatch {i} r).getD (Opt{i}.reference r) = Opt{i}.reference r :=
   Opt{i}.checked r
 
 #print axioms dispatch{i}
-''')
+""")
     chunks.extend(['def verifyProposal (i : Nat) (r : Request) (x : Int) : Option Int :=',
                    '  match i with', *[f'  | {i} => Opt{i}.check r x' for i in checks],
                    '  | _ => none'] if checks else [
                        'def verifyProposal (_ : Nat) (_ : Request) (_ : Int) : Option Int := none'])
     for i in checks:
-        chunks.append(f'''
+        chunks.append(f"""
 theorem proposal{i} (r : Request) (x y : Int) (ok : verifyProposal {i} r x = some y) :
     y = Opt{i}.reference r := Opt{i}.check_sound r x y ok
 #print axioms proposal{i}
-''')
-    chunks.append((ROOT/'Worker.lean').read_text())
+""")
+    chunks.append("""
+def answer (run : Nat → Request → Option Int) (query : Option Call) : Option Int := do
+  let c ← query
+  match c.proposal with
+  | none => run c.id c.args
+  | some v => verifyProposal c.id c.args v
+
+def runBatch (calls : List (Option Call)) : List (Option Int) × List (Nat × Nat × Nat) :=""")
+    summaries, lemmas = [], []
+    for members in groups.values():
+        name = f'm{members[0]}'
+        chunks += [f'  let {name} := Sharing.plan Opt{members[0]}.prepare calls fun c =>',
+                   '    if c.proposal.isSome then none else match c.id with']
+        for i in members:
+            chunks.append(f'    | {i} => if Opt{i}.guard c.args then some (Opt{i}.demand c.args) else none')
+            normal[i] = f'(Opt{i}.shared {name})'
+            lemmas.append(f'Opt{i}.shared_eq')
+        chunks.append('    | _ => none')
+        summaries.append(f'({name}.rows.size, {name}.uses, {name}.units)')
+    chunks.append('  (calls.map (answer (route ' + ' '.join(normal) + ')), [' + ', '.join(summaries) + '])')
+    chunks.extend(['theorem shared_answers (calls : List (Option Call)) :',
+                   '    (runBatch calls).1 = calls.map (answer dispatch) := by',
+                   '  simp only [runBatch, dispatch, ' + ', '.join(lemmas) + ']' if lemmas else '  rfl',
+                   '#print axioms shared_answers', (ROOT/'Worker.lean').read_text()])
     return '\n'.join(chunks)
 
 
@@ -178,16 +235,21 @@ def compile_worker(folder, rules, source, lean, cache=True):
     statements = [f'dispatch{i}' for i in range(len(rules))]
     checks = {}
     files = {}
+    families = {}
     for i,p in enumerate(rules):
         paths = [p.model/'source.py',p.model/'Model.lean',p.rule/'Rule.lean']
         if (p.rule/'Check.lean').is_file():
             paths.append(p.rule/'Check.lean')
             checks[p.name] = f'proposal{i}'
+        if family(p):
+            paths.append(p.rule/'Share.lean')
+            families.setdefault(family(p), []).append(p.name)
         files[p.name] = {f.name:digest(f.read_bytes()) for f in paths}
     meta = dict(api=2, lean=version, sha256=digest(source.encode()), files=files,
                 plugins=[p.name for p in rules], checks=checks,
                 flags=[s.replace(str(prefix), '$LEAN_PREFIX') for s in flags],
-                statements=statements+list(checks.values()), target=platform.platform())
+                sharing=families, family_order=list(families),
+                statements=statements+list(checks.values())+['shared_answers'], target=platform.platform())
     key = digest(json.dumps([meta, flags, _identity(lean), _identity(flags[0]), _identity(shared),
                              digest(Path(__file__).read_bytes()),
                              [os.environ.get(k) for k in ('CPATH','LIBRARY_PATH','LEAN_PATH','ISC_CACHE_TAG')]],
