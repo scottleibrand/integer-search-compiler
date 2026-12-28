@@ -324,6 +324,40 @@ def patches():
     assert [f'{k}*i' in part for k, part in zip((2, 3), emit.functions(new, good).split('\n\n\n'))] == [True, True]
     source = 'def f(n): return sum(i for i in range(n))\n'
     assert 'shares a line' in one(source)[2][0]['reason']
+    # The parameter cancels in the formula but would break the type guard.
+    reserved = 'def h(ａｎｄ):\n    t = ａｎｄ - ａｎｄ\n    return sum(t + i for i in range(3))\n'
+    new, good, bad = one(reserved + LOOP)
+    assert new.startswith(reserved) and [r.function for r in good] == ['f']
+    assert len(bad) == 1 and bad[0]['function'] == 'h' and 'keyword' in bad[0]['reason']
+
+
+def binding():
+    """A stale model or a lossy AST translation must never certify an edit."""
+    cases = [LOOP, 'def f(n):\n    return sum(i for i in range(n))\n',
+             'def f(xs, ys):\n    return sum(x+y <= 0 for x in xs for y in ys)\n']
+    for source in cases:
+        for int_only in (False, True):
+            for field in ('lines', 'setup', 'answer'):
+                loop = one(source, int_only=int_only)[1][0].loop
+                if field == 'answer':
+                    loop.answer += ' + 1'
+                else:
+                    getattr(loop, field)[-1] += ' + 1'
+                try:
+                    emit.certificate([loop])
+                except RuntimeError as why:
+                    assert 'differs' in str(why)
+                else:
+                    raise AssertionError(f'proof ignored changed {field}')
+    for expression in ('n < 5 < 6', 'n > 0 or n < -1', 'max(0, n, n*n - 123456)',
+                       '+n', '0 * (1 // (n - 123456))', '1 // n if n+1 > 0 else 0',
+                       '0 if n > 0 else 1 // n', 'n // 0'):
+        try:
+            emit.lean(expression, {'n': 'p0'})
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError(expression)
 
 
 def wrong():
@@ -338,6 +372,7 @@ def wrong():
         bad = text.replace(old, new)
         setattr(loop, field, bad)
         loop.setup, loop.answer = [x.replace(text, bad) for x in loop.setup], loop.answer.replace(text, bad)
+        loop.lines = [x.replace(text, bad) for x in loop.lines]
         try:
             emit.compare(ast.parse(source.strip()).body[0], loop)
         except AssertionError:
@@ -352,6 +387,7 @@ def main():
     refused()
     fallback()
     patches()
+    binding()
     random_loops = fuzz()
     damaged = list(wrong())
     if not {'--lean', '--prove-all'}.intersection(sys.argv) and not shutil.which('lean'):

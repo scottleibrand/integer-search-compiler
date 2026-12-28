@@ -8,6 +8,7 @@ import ast
 import copy
 import difflib
 from itertools import islice, product
+from keyword import iskeyword
 from math import prod
 from pathlib import Path
 import random
@@ -388,8 +389,7 @@ def plan(fn, loop):
         hit = ast.unparse(substitute(loop.cond, loop.i, ast.Name(first, ast.Load())))
         loop.first, loop.value = first, value
         loop.test = f'{first} < {text(loop.hi[0])} and {hit}'
-        return [f'{first} = {value}'], f'{first} if {loop.test} else {loop.otherwise}', None
-    if loop.kind == 'sum':
+    elif loop.kind == 'sum':
         n = fresh('n', used)
         a, b = slope(loop.term[0], loop.i, fn)
         c = add(b, mul(a, loop.lo[0]))
@@ -401,13 +401,21 @@ def plan(fn, loop):
         if c:
             terms.append(n if const(c) == 1 else f'{paren(text(c))} * {n}')
         loop.n, loop.width, loop.result, loop.a, loop.c = n, width, ' + '.join(terms) or '0', a, c
-        if not a and not c:
-            return [], loop.result, None
-        return [f'{n} = {width}'], loop.result, None
-    order = fresh('ordered', used)
-    # side*y + rest >= 0
-    bound = text(loop.rest if loop.side == -1 else mul({(): -1}, loop.rest))
-    loop.bound = bound
+    else:
+        loop.order = fresh('ordered', used)
+        # side*y + rest >= 0
+        loop.bound = text(loop.rest if loop.side == -1 else mul({(): -1}, loop.rest))
+    return fast_path(loop)
+
+
+def fast_path(loop):
+    """Render the exact expressions that the proof reads."""
+    if loop.kind == 'crossing':
+        return [f'{loop.first} = {loop.value}'], f'{loop.first} if {loop.test} else {loop.otherwise}', None
+    if loop.kind == 'sum':
+        setup = [f'{loop.n} = {loop.width}'] if loop.a or loop.c else []
+        return setup, loop.result, None
+    order, bound = loop.order, loop.bound
     if loop.side == -1:
         value, helper = f'sum(bisect_right({order}, {bound}) for {loop.x} in {loop.xs})', 'bisect_right'
     else:
@@ -485,9 +493,12 @@ def convert(fn, outer=frozenset(), *, int_only=False):
     """Return the recognized loop with the lines of its replacement attached, or raise Decline."""
     loop = read(fn)
     names = {a.arg for a in ast.walk(fn.args) if isinstance(a, ast.arg)} | stored(fn.body)
-    # Python may mangle __n into _Class__n. Comparing this method outside
-    # its class would miss the alias and the resulting parameter overwrite.
     for name in names:
+        # A Unicode spelling can be legal in the source but become a keyword
+        # when the guard uses the AST's normalized name.
+        if iskeyword(name):
+            raise Decline('identifier normalizes to a Python keyword', fn)
+        # A method compiled in isolation can miss an alias with _Class__n.
         if (name.startswith('__') and not name.endswith('__') and
                 any(k != name and k.startswith('_') and k.endswith(name) for k in names)):
             raise Decline('possible private name collision', fn)
@@ -520,23 +531,26 @@ def convert(fn, outer=frozenset(), *, int_only=False):
         clash |= {'sum'} & (local | outer)
     if clash or '*' in outer:
         raise Decline(f"rebinds {', '.join(sorted(clash)) or 'names through import *'}", fn)
-    lines = ([f'from bisect import {helper}'] if helper else []) + setup + [f'return {value}']
-    if int_only:
-        loop.lines = lines
-    else:
-        tests = []
-        if loop.ints:
-            tests.append(' is '.join(f'type({p})' for p in loop.ints) + ' is int')
-        for v in dict.fromkeys(loop.lists):
-            tests.append(f'(type({v}) is list or type({v}) is tuple) and all(type(v) is int for v in {v})')
-        loop.lines = ([f'if ({tests[0]}' if len(tests) > 1 else f'if {tests[0]}:'] +
-                      [f'        and {t}' for t in tests[1:]] if tests else [])
-        if len(tests) > 1:
-            loop.lines[-1] += '):'
-        loop.lines += [('    ' if tests else '')+x for x in lines]
-        loop.lines.insert(0, '# Same result as the loop below for plain integers.')
-    loop.setup, loop.answer = setup, value
+    loop.setup, loop.answer, loop.int_only = setup, value, int_only
+    loop.lines = render(loop, setup, value, helper)
     return loop
+
+
+def render(loop, setup, value, helper):
+    lines = ([f'from bisect import {helper}'] if helper else []) + setup + [f'return {value}']
+    if loop.int_only:
+        return lines
+    tests = []
+    if loop.ints:
+        tests.append(' is '.join(f'type({p})' for p in loop.ints) + ' is int')
+    for v in dict.fromkeys(loop.lists):
+        tests.append(f'(type({v}) is list or type({v}) is tuple) and all(type(v) is int for v in {v})')
+    guard = ([f'if ({tests[0]}' if len(tests) > 1 else f'if {tests[0]}:'] +
+             [f'        and {t}' for t in tests[1:]] if tests else [])
+    if len(tests) > 1:
+        guard[-1] += '):'
+    return (['# Same result as the loop below for plain integers.'] + guard +
+            [('    ' if tests else '')+x for x in lines])
 
 
 def split(source):
@@ -617,34 +631,46 @@ def compare(fn, loop, trials=400, seed=0):
     return trials-skipped
 
 
-def lean(node, names):
-    """Print the Python expression that was emitted, or read, as Lean integers."""
+def lean(node, names, positive=None):
+    """Translate the supported AST exactly. positive names a guarded divisor by AST dump."""
     if isinstance(node, str):
         node = expr(node)
-    go = lambda n: lean(n, names)
-    if isinstance(node, ast.Constant):
+    go = lambda n: lean(n, names, positive)
+    if isinstance(node, ast.Constant) and type(node.value) is int:
         return f'({node.value} : Int)'
-    if isinstance(node, ast.Name):
+    if isinstance(node, ast.Name) and node.id in names:
         return names[node.id]
-    if isinstance(node, ast.UnaryOp):
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
         return f'(- {go(node.operand)})'
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.FloorDiv):
+        # Int.fdiv is total. Python division requires a nonzero denominator.
+        d = node.right
+        literal = isinstance(d, ast.Constant) and type(d.value) is int and d.value > 0
+        if not literal and ast.dump(d) != positive:
+            raise RuntimeError('unguarded divisor in emitted Python')
         return f'(Int.fdiv {go(node.left)} {go(node.right)})'
-    if isinstance(node, ast.BinOp):
+    if isinstance(node, ast.BinOp) and type(node.op) in LEAN_OPS:
         return f'({go(node.left)} {LEAN_OPS[type(node.op)]} {go(node.right)})'
-    if isinstance(node, ast.Compare):
+    if isinstance(node, ast.Compare) and len(node.ops) == 1 and type(node.ops[0]) in MIRROR:
         return f'({go(node.left)} {LEAN_OPS[type(node.ops[0])]} {go(node.comparators[0])})'
-    if isinstance(node, ast.BoolOp):
+    if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.And):
         return '(' + ' ∧ '.join(map(go, node.values)) + ')'
     if isinstance(node, ast.IfExp):
-        return f'(if {go(node.test)} then {go(node.body)} else {go(node.orelse)})'
-    if isinstance(node, ast.Call) and node.func.id == 'max':
+        t = node.test
+        if (isinstance(t, ast.Compare) and len(t.ops) == 1 and isinstance(t.ops[0], ast.Gt)
+                and isinstance(t.comparators[0], ast.Constant) and t.comparators[0].value == 0):
+            return f'(if {go(t)} then {lean(node.body, names, ast.dump(t.left))} else {go(node.orelse)})'
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'max'
+            and len(node.args) == 2 and not node.keywords):
         return f'(max {go(node.args[0])} {go(node.args[1])})'
-    raise AssertionError(ast.dump(node))
+    raise RuntimeError(f'unsupported proof expression: {ast.dump(node)[:120]}')
 
 
 def theorem(loop, tag):
     """The loop as written, the emitted expression, and a proof that they agree."""
+    setup, answer, helper = fast_path(loop)
+    if (loop.setup, loop.answer, loop.lines) != (setup, answer, render(loop, setup, answer, helper)):
+        raise RuntimeError('tested or emitted Python differs from the proof model')
     names = {p: f'p{k}' for k, p in enumerate(loop.ints)}
     sig = f"({' '.join(names.values())} : Int)" if names else ''
     use = ' '.join(names.values())

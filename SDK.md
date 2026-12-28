@@ -115,8 +115,15 @@ Every rewrite is first run against the original on up to 400 small random inputs
 the recognized arithmetic executes. A loop whose constants make even those runs
 too long, such as `range(1000000000)`, is declined. `--prove` also requires a Lean proof, for all
 integers, that the loop model equals the emitted expression. `--export FILE`
-creates a new proof file and refuses to overwrite an existing path. The reading of Python into the model, the type check, the
-value returned on a miss, and Python's `sorted` and `bisect` are trusted.
+creates a new proof file and refuses to overwrite an existing path.
+
+Before checking or exporting a proof, the emitter rebuilds the Python from
+the model and checks that it matches both the code tested and the lines
+prepared for output. Every modeled divisor must be a positive literal or
+guarded by a positivity test on that same expression. Lean proves the
+arithmetic in the model. Reading and rendering Python, type checks, the
+value returned on a miss, and Python's `sorted` and `bisect` remain trusted.
+The proof file alone cannot detect later edits to a patch.
 
 Microseconds per call on one Linux x86-64 cloud guest, CPython 3.12, best of five.
 
