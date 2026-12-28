@@ -43,7 +43,8 @@ It says nothing about other possible plans. Use `read(path)` to reject duplicate
 * `"departure_credit": {"cpu": 0}` keeps a departing VM's load of that resource on
   the host it leaves, and counts arrivals in full. The default is 1. Limits, peak
   and reported loads all use this figure. Retiring a host clears it. In a sequence, a VM that
-  leaves and returns counts twice. It cannot be combined with `pools`.
+  leaves and returns counts twice. Detours also leave load at intermediate
+  hosts, and the receipt counts that load. This option cannot be combined with `pools`.
 * `"objective": {"peak_resources": ["cpu"], "peak_over": "changed_hosts"}` limits
   which utilizations the peak covers. The default is every resource on
   `"all_hosts"`. A changed host gains or loses a VM, or holds a pool member whose
@@ -51,7 +52,8 @@ It says nothing about other possible plans. Use `read(path)` to reject duplicate
 * A new VM may be `"optional": true` with an integer `"priority"` (default 0).
   Placing one VM beats placing any number with lower priority, and placing VMs
   comes before saving moves. Set `max_moves` to 0 to leave existing VMs alone.
-  The receipt lists `unplaced`. `propose` adds `blocked`, the reason per host.
+  The receipt lists `unplaced`. `blocked` checks one extra arrival per declared
+  eligible host. An alternative or time-limited plan can omit a VM that fits.
 * `"pools": {"web": {"remove": 2, "redistribute": "equal"}}` removes that many placed
   VMs of service `web`. The pool's total demand, new members included, is split equally among
   the members that stay. The plan lists `removed`. Removal is not a move.
