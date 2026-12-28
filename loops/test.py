@@ -18,6 +18,9 @@ def cases():
     # Include both vectorized table formats, arithmetic collisions, q|scale,
     # the allowed 2**32 literal and a power-of-two suffix close to a square.
     yield 'mixed',source,[3]+primes,2,1,2,[2**j for j in range(1,17)],6
+    # The first two rows fit the unreduced 24-bit prefix, but 257² overflows.
+    for name,ps in [('packed_edge',[5,7]), ('byte_fallback',[5,7,257])]:
+        yield name,source.replace('2*x + 1','255*x + 1'),ps,255,1,2,[2**j for j in range(1,17)],6
     yield 'constant',(source.replace('2*x + 1','25*x + 2').replace('2**(j+1)','4294967296')),primes[:18],25,2,2,[2**32]*16,6
     yield 'offset',(source.replace('2*x + 1','3*x + 37').replace('2**(j+1)','(3*j + 7)')
         .replace('p**2','p**3').replace('>= 6','>= 3')), [3,5,7,11,13,17,19],3,37,3,[3*j+7 for j in range(16)],3
@@ -29,6 +32,9 @@ def test(folder,metal,cpu_only):
     n=1031
     for name,src,ps,a,b,k,shifts,need in cases():
         plan=parse(src).plan(ps)
+        if name in ('routeA','packed_edge','byte_fallback'):
+            assert plan.pack_low == (name!='byte_fallback')
+            assert ('uint low=' in plan.metal()) == plan.pack_low
         plan.write(folder)
         xs=[0,1,2**63-1,2**63,2**64-1,2**64-2,2196376850869726373//2]
         # Construct exact targets and residues just before a wrap, including
