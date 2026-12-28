@@ -21,7 +21,7 @@ def main():
     with TemporaryDirectory() as td:
         d = Path(td)/'compiler'
         shutil.copytree(root, d, ignore=shutil.ignore_patterns('.git', '.lake', '*.txt', '__pycache__'))
-        for path in ('test.py', 'loops/test.py', 'kernels/test.py', 'kernels/family_test.py'):
+        for path in ('test.py', 'loops/test.py', 'kernels/test.py', 'kernels/path_frontier_test.py', 'kernels/family_test.py'):
             print('Checking', path, flush=True)
             cmd = [sys.executable, '-E', '-s', '-B', path]
             if args.metal and path in ('loops/test.py','kernels/family_test.py'):
