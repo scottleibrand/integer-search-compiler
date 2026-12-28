@@ -12,6 +12,14 @@ keys permit reuse, and that the modeled selector minimizes measured cost.
 The last claim is about a supplied list of costs. Timing accuracy and future
 performance are empirical.
 
+[Classification grids](isc/Sweep.lean) model inclusive cutoffs on a common
+ordered alphabet. The Grid namespace proves counts from per-class partitions
+and a comparison matrix, and verifies an arbitrary bucket guess using its
+two neighbors with exact repair. It proves packed histogram prefixes and
+restoration of requested rows with ties and duplicates. The [integration
+tests](grid_test.py) cover sklearn bindings, labels, metric evaluation and
+fallback. These implementation steps and NumPy execution are outside Lean.
+
 [Pair translation](isc/pair_source.py) emits a typed pair-loop predicate
 and a proposed normalization to the shared integer kernel. The generated
 Lean theorems `translated`, `port`, `sortedPort`, `histogramPort` and

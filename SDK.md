@@ -22,6 +22,12 @@ to compare eligible routes for 100 expected batches. Call `trace.clear()`
 to release observations. Time `plan.batch(requests)` on fresh positional
 argument tuples. The observer itself never replaces a live call.
 
+For [scikit-learn decision threshold tuning](examples/grid/README.md), use
+`plan.wrap(tuner)` before a new fit. The observer recognizes the scoring loop
+inside an unmodified `TunedThresholdClassifierCV`. Calibration compares
+four algorithms against every recorded fold, without refitting a model.
+Clear the trace to release scores and labels.
+
 The selector uses explicit adapters and Python/native backends.
 For supported pair expressions it first replays a source-specific Lean
 certificate. Each path has a [documented trust boundary](VERIFICATION.md#runtime-discovery).
@@ -121,6 +127,9 @@ ascending, tied confusion counts once for any number of objectives.
 worse of recall and specificity, then balanced accuracy, then preferring
 the lowest cutoff. Both return None outside the [input contract](examples/sweep/README.md).
 For the exact scikit-learn loop, `isc.Site` supplies automatic fallback.
+For arbitrary requested cutoffs, `isc.technique('threshold_grid')(y, scores, cuts)`
+returns the same four counts and cutoffs in caller order or None on decline.
+See the [grid contract and available methods](examples/grid/README.md).
 
 ## Related counts with different inputs
 

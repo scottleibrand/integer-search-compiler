@@ -252,3 +252,221 @@ theorem maximin (xs order : List Sample) (a b : Row → Nat) (top : Nat)
 #print axioms bounded
 #print axioms maximin
 end ISC.Sweep
+
+/- Arbitrary requested cutoffs. A score and a threshold inhabit the SAME
+   finite ordered alphabet. Equal values at a cutoff predict positive. -/
+namespace ISC.Sweep.Grid
+
+def Cut (g : List Nat) (s b : Nat) :=
+  ∀ i (hi : i < g.length), b ≤ i ↔ s < g[i]
+
+-- Only the two adjacent thresholds are needed to validate a proposal.
+def Neighbors (g : List Nat) (s b : Nat) :=
+  b ≤ g.length ∧
+  (∀ j (hj : j < g.length), j+1 = b → g[j] ≤ s) ∧
+  (∀ hb : b < g.length, s < g[b])
+
+theorem checked (g : List Nat) (s b : Nat) (sorted : g.Pairwise (· ≤ ·))
+    (ok : Neighbors g s b) : Cut g s b := by
+  obtain ⟨bound, prev, next⟩ := ok
+  have mono := List.pairwise_iff_getElem.mp sorted
+  intro i hi
+  constructor
+  · intro h
+    have bn := next (by omega)
+    rcases Nat.eq_or_lt_of_le h with e | e
+    · subst b; exact bn
+    exact Nat.lt_of_lt_of_le bn (mono b i (by omega) hi e)
+  · intro h
+    by_cases bad : b ≤ i
+    · exact bad
+    have p := prev (b-1) (by omega) (by omega)
+    have less : i ≤ b-1 := by omega
+    rcases Nat.eq_or_lt_of_le less with e | e
+    · subst i; omega
+    have := mono i (b-1) hi (by omega) e
+    omega
+
+def exactSlot (g : List Nat) (s : Nat) := g.countP (fun t => decide (t ≤ s))
+
+theorem search (g : List Nat) (s : Nat) (sorted : g.Pairwise (· ≤ ·)) :
+    Cut g s (exactSlot g s) := by
+  induction g with
+  | nil => simp [Cut]
+  | cons t ts ih =>
+    obtain ⟨head, tail⟩ := List.pairwise_cons.mp sorted
+    intro i hi
+    by_cases before : t ≤ s
+    · cases i with
+      | zero => simp [exactSlot, before, Nat.not_lt.mpr before]
+      | succ i =>
+        have h := ih tail i (by simpa using hi)
+        simpa [exactSlot, before] using h
+    · have gt : ∀ z ∈ t::ts, s < z := by
+        intro z hz
+        rcases List.mem_cons.mp hz with rfl | h
+        · omega
+        exact Nat.lt_of_lt_of_le (by omega) (head z h)
+      have empty : exactSlot (t::ts) s = 0 := List.countP_eq_zero.mpr
+        fun z hz => by simp [Nat.not_le.mpr (gt z hz)]
+      simp [empty, gt _ (List.getElem_mem hi)]
+
+-- No numerical premise on the predictor. It can even be adversarial.
+noncomputable def repair (g : List Nat) (s b : Nat) : Nat := by
+  classical
+  exact if Neighbors g s b then b else exactSlot g s
+
+theorem repaired (g : List Nat) (s b : Nat) (sorted : g.Pairwise (· ≤ ·)) :
+    Cut g s (repair g s b) := by
+  unfold repair
+  split
+  · exact checked _ _ _ sorted ‹_›
+  · exact search _ _ sorted
+
+def bin (label : Bool) (b : Nat) := 2*b + label.toNat
+
+theorem injective (a b : Nat) (y z : Bool) :
+    bin y a = bin z b ↔ a = b ∧ y = z := by
+  cases y <;> cases z <;> simp [bin] <;> omega
+
+def hist (xs : List Sample) (slot : Nat → Nat) (label : Bool) (i : Nat) :=
+  xs.countP (fun x => decide (bin x.pos (slot x.rank) = bin label i))
+
+def cumulative (h : Nat → Nat) : Nat → Nat
+  | 0 => h 0
+  | i+1 => cumulative h i + h (i+1)
+
+theorem prefixCounts (xs : List Sample) (slot : Nat → Nat) (label : Bool) (i : Nat) :
+    cumulative (hist xs slot label) i =
+    xs.countP (fun x => decide (x.pos = label ∧ slot x.rank ≤ i)) := by
+  induction i with
+  | zero =>
+    simp only [cumulative, hist]
+    apply List.countP_congr
+    intro x _
+    simp [injective, and_comm]
+  | succ i ih =>
+    rw [cumulative, ih]
+    clear ih
+    induction xs with
+    | nil => simp [hist]
+    | cons x xs hx =>
+      simp only [hist, List.countP_cons, decide_eq_true_eq, injective] at hx ⊢
+      split <;> split <;> split <;> grind
+
+def hits (xs : List Sample) (label : Bool) :=
+  xs.countP (fun x => decide (x.pos = label))
+
+def gridRow (xs : List Sample) (slot : Nat → Nat) (g : List Nat) (i : Fin g.length) : Row :=
+  let tn := cumulative (hist xs slot false) i
+  let fn := cumulative (hist xs slot true) i
+  ⟨g[i], tn, hits xs false - tn, fn, hits xs true - fn⟩
+
+theorem align (xs : List Sample) (g : List Nat) (slot : Nat → Nat)
+    (cut : ∀ s, Cut g s (slot s)) (i : Fin g.length) (label : Bool) :
+    cumulative (hist xs slot label) i =
+    xs.countP (fun x => decide (x.pos = label ∧ x.rank < g[i])) := by
+  rw [prefixCounts]
+  apply List.countP_congr
+  intro x _
+  simp [cut _ i i.isLt]
+
+theorem totals (xs : List Sample) (t : Nat) (label : Bool) :
+    hits xs label = xs.countP (fun x => decide (x.pos = label ∧ x.rank < t)) +
+                    xs.countP (fun x => decide (x.pos = label ∧ t ≤ x.rank)) := by
+  unfold hits
+  induction xs with
+  | nil => simp
+  | cons x xs ih =>
+    simp only [List.countP_cons, decide_eq_true_eq]
+    split <;> split <;> split <;> grind
+
+theorem row_eq (xs : List Sample) (g : List Nat) (slot : Nat → Nat)
+    (cut : ∀ s, Cut g s (slot s)) (i : Fin g.length) :
+    gridRow xs slot g i = reference xs g[i] := by
+  simp only [gridRow, align xs g slot cut i, totals xs g[i], Nat.add_sub_cancel_left]
+  simp [reference]
+
+-- The restoration map can request any order, with arbitrary repetitions.
+-- An arbitrary downstream deterministic function sees exactly the original rows.
+theorem restored {α : Type} (use : List Row → α) (xs : List Sample) (g : List Nat)
+    (sorted : g.Pairwise (· ≤ ·)) (guess : Nat → Nat) (order : List (Fin g.length)) :
+    use (order.map (gridRow xs (fun s => repair g s (guess s)) g)) =
+    use (order.map (fun i => reference xs g[i])) := by
+  apply congrArg use
+  exact List.map_congr_left fun i _ => row_eq xs g _ (fun s => repaired g s (guess s) sorted) i
+
+-- The lower bound supplied by sorting one class and searching on the left.
+-- The two pieces may be in any order within their respective partitions.
+def Split (xs : List Sample) (label : Bool) (t k : Nat) :=
+  ∃ before after : List Nat,
+    ((xs.filter (fun x => decide (x.pos = label))).map Sample.rank).Perm (before ++ after) ∧
+    (∀ r ∈ before, r < t) ∧ (∀ r ∈ after, t ≤ r) ∧ before.length = k
+
+theorem lowerBound (xs : List Sample) (label : Bool) (t k : Nat)
+    (split : Split xs label t k) :
+    k = xs.countP (fun x => decide (x.pos = label ∧ x.rank < t)) := by
+  obtain ⟨before, after, perm, lo, hi, rfl⟩ := split
+  let p := fun r => decide (r < t)
+  have a : before.countP p = before.length :=
+    List.countP_eq_length.mpr fun r hr => by simp [p, lo r hr]
+  have b : after.countP p = 0 :=
+    List.countP_eq_zero.mpr fun r hr => by simp [p, Nat.not_lt.mpr (hi r hr)]
+  have h := perm.countP_eq (p := p)
+  rw [List.countP_append, a, b, Nat.add_zero, List.countP_map, List.countP_filter] at h
+  rw [← h]
+  apply List.countP_congr
+  intro x _
+  simp [p, and_comm]
+
+def fromBelow (xs : List Sample) (t tn fn : Nat) : Row :=
+  ⟨t, tn, hits xs false - tn, fn, hits xs true - fn⟩
+
+theorem sortedRow (xs : List Sample) (t tn fn : Nat)
+    (neg : Split xs false t tn) (pos : Split xs true t fn) :
+    fromBelow xs t tn fn = reference xs t := by
+  rw [lowerBound _ _ _ _ neg, lowerBound _ _ _ _ pos]
+  simp only [fromBelow, totals xs t, Nat.add_sub_cancel_left]
+  simp [reference]
+
+-- The last cumulative slot includes every sample, even at the last tie.
+theorem lastPrefix (xs : List Sample) (g : List Nat) (guess : Nat → Nat) (label : Bool) :
+    cumulative (hist xs (fun s => repair g s (guess s)) label) g.length = hits xs label := by
+  rw [prefixCounts]
+  apply List.countP_congr
+  intro x _
+  have h : repair g x.rank (guess x.rank) ≤ g.length := by
+    unfold repair
+    split
+    · exact (‹Neighbors _ _ _›).1
+    · exact List.countP_le_length
+  simp [h]
+
+-- The matrix counts all negative predictions, then subtracts false negatives.
+def below (xs : List Sample) (t : Nat) :=
+  xs.countP (fun x => decide (x.rank < t))
+
+def matrixRow (xs : List Sample) (t : Nat) : Row :=
+  let fn := xs.countP (fun x => decide (x.pos = true ∧ x.rank < t))
+  fromBelow xs t (below xs t - fn) fn
+
+theorem matrix_eq (xs : List Sample) (t : Nat) : matrixRow xs t = reference xs t := by
+  have h : below xs t =
+      xs.countP (fun x => decide (x.pos = false ∧ x.rank < t)) +
+      xs.countP (fun x => decide (x.pos = true ∧ x.rank < t)) := by
+    unfold below
+    induction xs with
+    | nil => simp
+    | cons x xs ih =>
+      cases e : x.pos <;> by_cases c : x.rank < t <;>
+        simp [e, c, ih] <;> omega
+  simp only [matrixRow, h, Nat.add_sub_cancel, fromBelow, totals xs t, Nat.add_sub_cancel_left]
+  simp [reference]
+
+#print axioms lastPrefix
+#print axioms matrix_eq
+#print axioms sortedRow
+#print axioms repaired
+#print axioms prefixCounts
+#print axioms restored
+end ISC.Sweep.Grid

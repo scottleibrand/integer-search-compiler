@@ -5,6 +5,7 @@ from importlib import import_module
 ROWS = [
     ('submultisets', 'isc.multisets.counts', 'discover shared bounded-sum factors, check polynomial proposals', 'examples/multisets/README.md'),
     ('thresholds', 'isc.sweep.threshold_rows', 'all binary confusion counts by observed cutoff', 'examples/sweep/README.md'),
+    ('threshold_grid', 'isc.sweep.grid_rows', 'all binary counts at arbitrary requested cutoffs', 'examples/grid/README.md'),
     ('maximin', 'isc.sweep.maximin_threshold', 'maximize the weaker of recall and specificity', 'examples/sweep/README.md'),
     ('views', 'views.Program', 'residues, capped prime exponents, projected integer expressions', 'README.md'),
     ('specialize', 'views.specialize', 'select and cache projections from samples', 'README.md'),

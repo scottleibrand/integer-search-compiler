@@ -58,5 +58,8 @@ lead. Tune only pure, tractable calls. Supply expected batches and check
 whether the observed cache temperature matches deployment. Inspect losing
 routes and startup costs. Release snapshots, compare the selected plan on
 fresh inputs and test changed bindings, guard failure and fallback.
+For a [scikit-learn threshold grid](../../examples/grid/README.md) use
+`plan.wrap(tuner)` before fitting and compare complete held-out validation
+runs. Clear the trace promptly to release training labels and scores.
 Include the per-function Lean certificate for supported pair expressions
 and distinguish model proofs from measured Python/native behavior.

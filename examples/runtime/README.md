@@ -4,6 +4,13 @@
 
 Run a representative task inside `isc.observe`. It finds repeated work even when every request differs. After the run, compare eligible implementations on captured inputs. Apply the selected strategy explicitly to a fresh batch. No application function is patched by the SDK.
 
+For [scikit-learn threshold tuning](../grid/README.md), the observer can
+also recognize work shared **within one fold**. In that case use
+`plan.wrap(tuner)` before fitting. The grid adapter records labels, scores,
+cutoffs and returned metric arrays in memory, replays scoring alone, and
+uses the [grid calibration procedure](../grid/README.md#discover-the-work-then-opt-in).
+The batch and prepared lookup interfaces below apply to ordinary function plans.
+
 ## Try a new source expression
 
 From the checkout with Python 3.10+ and Lean 4.35.0 on PATH, run the following code. [within](source.py) counts pairs satisfying `x < y + limit`. The loop has no SDK annotations.
@@ -46,6 +53,7 @@ For a known function pass it directly, e.g. `isc.observe(within)`. For library u
 
 | Observed source | Choices besides the original and memoization |
 |---|---|
+| [scikit-learn decision threshold grid](../grid/README.md) | Per-class sorting, direct comparison matrix, exact bucket search and checked bucket prediction. Uses estimator wrapping. |
 | [Plain integer pair counts](source.py) | Bisect after independent or shared sorts, or group repeated inputs into a weighted histogram of pair sums. Refuse more than 100,000 distinct products per histogram and charge the batch budget. |
 | SymPy 1.14.0 `nC(dict, k)` with positive multiplicities and no replacement | [Inferred common inventories](../multisets/), exact prefix sums, or independently checked polynomial proposals if python-flint is loaded. |
 | SciPy 1.17.0 `_get_wilcoxon_distr` | One NumPy recurrence across requested sizes or [native symmetric half rows](../sites/), sizes 0–1,000. Require exact array dtype, shape and bytes on replay. |

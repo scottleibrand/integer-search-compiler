@@ -18,7 +18,7 @@ hundreds of distinct problems, and independently check proposed coefficients.
 work even when all the arguments differ. The SDK can replay selected pure
 functions, compare the original with memoization and specialized algorithms,
 and choose a guarded route for new batches. It recognizes selected SciPy,
-SymPy and rank APIs and can generate a Lean proof for an individual integer
+SymPy, scikit-learn and rank APIs and can generate a Lean proof for an individual integer
 pair-counting expression. Unknown functions produce review leads only.
 
 In a held-out, exact SciPy Wilcoxon call with 16 different sample sizes,
@@ -26,6 +26,12 @@ runtime discovery selected a shared native recurrence. The full call took
 22.41 ms versus 359.80 ms originally and 35.93 ms with shared NumPy.
 A primed cache took 8.16 ms. Observation and calibration took 1.95 seconds.
 [Costs, cache effects and reproduction](examples/runtime/README.md#held-out-linux-results).
+
+In [scikit-learn's decision threshold example](examples/grid/README.md),
+the observer found repeated scoring across cutoffs. A guarded estimator
+reduced tuned cross-validation from 22.29 s to 1.87 s with identical decisions.
+Including the separate pilot and calibration took 3.34 s. A handwritten
+vectorized implementation took 1.73 s.
 
 ## Try the SDK on an existing function
 

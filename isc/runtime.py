@@ -207,6 +207,10 @@ def requests(site, batch, budget):
 
 
 def _features(kind, rows):
+    if kind == 'threshold_grid':
+        return dict(cutoffs=sum(r[2].size for r in rows),
+                    comparisons=sum(r[0].size*r[2].size for r in rows),
+                    metrics=sorted({r[3] for r in rows}))
     # Keep raw values out of reports. A projection is evidence of reuse only.
     if kind == 'inventory':
         rows = [(tuple(sorted(bag.values())), k) for bag,k in rows]
@@ -244,10 +248,24 @@ class Observation:
         self._pending, self._busy = {}, set()
         self._times, self._dropped = Counter(), Counter()
         self._entered = self._finished = False
+        self._curve = None
         self._cache_before, self._cache_use = {}, {}
         self._callback = self._profile
         for fn in (*targets, *(_installed() if libraries else ())):
             self._register(fn)
+
+        if libraries and 'sklearn.model_selection' in sys.modules:
+            try:
+                from . import sklearn_grid
+            except (ImportError, AttributeError):
+                return
+            if sklearn_grid.live():
+                fn = sklearn_grid._SCORE
+                self._curve = sklearn_grid
+                self._seen[id(fn.__code__)] = fn
+                self._sites[fn] = _Site(fn, 'threshold_grid', sklearn_grid.live, (),
+                                         sklearn_grid._DIGESTS[0])
+                self._rows[fn] = []
 
     def _register(self, fn):
         code = fn.__code__
@@ -287,6 +305,18 @@ class Observation:
             if record is not None:
                 fn, args, start = record
                 self._busy.remove(fn)
+                if args is None and result is not None:
+                    try:
+                        captured = self._curve.capture(frame.f_locals, result, self._cells)
+                    except Exception:
+                        # An optional profiler must not turn an already successful
+                        # application return into an error (e.g. a custom estimator).
+                        captured = None
+                    if captured is None:
+                        self._dropped[fn] += 1
+                        return
+                    args, cost = captured
+                    self._cells -= cost
                 if result is None:
                     self._dropped[fn] += 1
                 else:
@@ -316,6 +346,11 @@ class Observation:
         site = self._sites[fn]
         if not self._left or (site.kind != 'review' and not site.live()):
             self._dropped[fn] += 1
+            return
+        if site.kind == 'threshold_grid':
+            self._left -= 1
+            self._busy.add(fn)
+            self._pending[id(frame)] = fn, None, perf_counter_ns()
             return
         env = frame.f_locals
         args = tuple(env[p] for p in site.params)
@@ -363,13 +398,20 @@ class Observation:
         return sorted(hints, key=lambda x: -(x['calls']-1)*x['cells'])
 
     def candidates(self):
+        def repeated(fn, site):
+            if site.kind == 'threshold_grid':
+                # Even a single prefit fold can have many cutoffs.
+                return sum(row[2].size for row in self._rows[fn]) >= 2
+            return len(self._rows[fn]) >= 2
         return [fn for fn, site in self._sites.items()
-                if site.kind != 'review' and len(self._rows[fn]) >= 2 and site.live()]
+                if site.kind != 'review' and repeated(fn, site) and site.live()]
 
     def tune(self, fn, **kwargs):
         from .planner import select
         if not self._finished or fn not in self.candidates():
             raise ValueError('need a completed, recognized trace with repeated calls and live bindings')
+        if self._sites[fn].kind == 'threshold_grid':
+            return self._curve.tune_grid(self._rows[fn], **kwargs)
         return select(self._sites[fn], self._rows[fn], self.budget,
                       cache_use=self._cache_use.get(fn), **kwargs)
 

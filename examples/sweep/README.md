@@ -1,5 +1,8 @@
 # Grouped binary thresholds
 
+For a fixed grid or scikit-learn's TunedThresholdClassifierCV use the
+[grid adapter](../grid/README.md), including for cutoffs between observations.
+
 Use this adapter when a classifier is evaluated at **every observed score**.
 Sort the observations once and count positives strictly before each tied
 group. The group starts give the number of observations strictly below the
