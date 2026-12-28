@@ -14,20 +14,25 @@ def main():
     p.add_argument("--explain", action="store_true", help="find the fewest limits to raise")
     p.add_argument("--lean", help="write a new Lean replay file")
     args = p.parse_args()
-    if args.explain and (args.plan or args.lean or args.executable or args.peak_scale):
+    if args.explain and (args.plan or args.lean or args.executable or args.peak_scale is not None):
         p.error("--explain takes only --seconds and --workers")
     try:
         snapshot = read(args.snapshot)
         if args.plan:
             plan = read(args.plan)
+            if args.executable and (not isinstance(plan, dict) or "steps" not in plan):
+                p.error("--executable requires explicit steps when checking a supplied plan")
             result = check(snapshot, plan)
         else:
             import importlib.util
             if importlib.util.find_spec("ortools") is None:
                 p.error("install isc-placement[solve] to search")
             from .solve import explain, propose
-            result = explain(snapshot, args.seconds, workers=args.workers) if args.explain else propose(snapshot, args.seconds, workers=args.workers,
-                             peak_scale=args.peak_scale, executable=args.executable)
+            if args.explain:
+                result = explain(snapshot, args.seconds, workers=args.workers)
+            else:
+                result = propose(snapshot, args.seconds, workers=args.workers,
+                                 peak_scale=args.peak_scale, executable=args.executable)
             plan = result.get("plan")
         if args.lean:
             from .proof import replay

@@ -73,7 +73,7 @@ def judge(s, a, retired):
             cap = F(hosts[h][r])
             before, after = sum(old[v][r] for v in was), final(h, r)
             if no_worse and before > cap and h not in s["offline"]:
-                if after > before or any(size[v][r] for v in now-was):
+                if (not cap and after) or after > before or any(size[v][r] for v in now-was):
                     return None
             elif after > cap and h not in s["offline"]:
                 over["capacity", h, r] = (after-cap)/(cap or F(1, 2))

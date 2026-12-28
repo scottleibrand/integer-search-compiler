@@ -1,8 +1,10 @@
 """Violation policy, order, exclusions, costs and scale. Cases follow the reviewed feedback."""
 import importlib.util
+import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -66,6 +68,32 @@ class Policy(unittest.TestCase):
         s["hosts"]["a"]["ram"] = 11
         self.assertEqual([x["vm"] for x in order(s, plan)][:2], ["y", "z"])
         self.refuse("reach the assignment", check, s, dict(plan, steps=[]))
+
+    def test_zero_capacity_is_a_hard_limit(self):
+        s = dict(hosts=hosts(a=0, b=3), vms=dict(old=vm(1, "a"), idle=vm(0, "a")),
+                 existing_violations="no_worse")
+        self.refuse("capacity", check, s, dict(assign=dict(old="a", idle="a"), retired=[]))
+        r = check(s, dict(assign=dict(old="b", idle="a"), retired=[]))
+        self.assertEqual((r["peak"], r["moves"]), ("1/3", 1))
+        self.assertEqual(r["existing_violations"][0]["end"], "0")
+        s["vms"]["old"]["eligible"] = ["a"]
+        self.assertEqual(shortage(s)["kind"], "capacity")
+
+    def test_executable_flag_with_supplied_plan(self):
+        # A final-state check must never silently satisfy a request to check steps.
+        with tempfile.TemporaryDirectory() as d:
+            s, p = Path(d)/"snapshot.json", Path(d)/"plan.json"
+            s.write_text(json.dumps(CROSS))
+            for plan, valid in [(CROSSED, False), (dict(CROSSED, steps=[dict(swap=["p", "q"])]), True)]:
+                p.write_text(json.dumps(plan))
+                r = subprocess.run([sys.executable, "-m", "isc_placement", s, p, "--executable"],
+                                   capture_output=True, text=True, timeout=10)
+                if valid:
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    self.assertEqual(json.loads(r.stdout)["steps"], 1)
+                else:
+                    self.assertEqual((r.returncode, r.stdout), (2, ""))
+                    self.assertIn("explicit steps", r.stderr)
 
     def test_exclusions_and_moves(self):
         self.refuse("forbidden assignment", check, CROSS | dict(forbidden_assignments=[dict(p="b", q="a")]), CROSSED)

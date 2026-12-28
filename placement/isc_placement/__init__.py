@@ -161,7 +161,10 @@ class Model:
             for r in self.resources:
                 if self.start[h][r] > self.capacity[h][r]:
                     self.over.add((h, r))
-                    self.limit[h][r] = self.start[h][r]
+                    # Positive utilization at zero capacity has no finite ratio.
+                    # Track the violation, but require it to be cleared.
+                    if self.capacity[h][r]:
+                        self.limit[h][r] = self.start[h][r]
         self.over_service = {(h, s) for (h, s), n in self.count.items() if n > self.caps.get(s, n)}
         # A pair that already shares a host may stay there, but not meet elsewhere.
         self.together = {(a, b, self.current[a]) for a, b in self.apart
@@ -246,9 +249,9 @@ def check(snapshot, plan):
              for h, s in sorted(m.over_service)] +
             [dict(host=h, apart=[v, u], end=a.get(v) == a.get(u) == h) for v, u, h in sorted(m.together)])
     if "steps" in plan:
-        end = run_steps(m, plan["steps"], retired)
+        end, moved, spent = _run_steps(m, plan["steps"], retired)
         require(end == a, "steps do not reach the assignment")
-        result["steps"] = len(plan["steps"])
+        result.update(steps=len(plan["steps"]), sequence_moves=moved, sequence_cost=spent)
     return result
 
 
@@ -268,17 +271,19 @@ class State:
         m = self.m
         if h not in m.allowed[v] or h in self.retired:
             return "forbidden destination"
+        # Grandfathering permits staying put. A VM returning after a detour
+        # is an arrival even at its original host.
         others = self.on[h] - {leaving}
         for r, x in m.demand[v].items():
             load = self.load[h][r] - (m.demand[leaving][r] if leaving and r not in m.sticky else 0)
-            if x and load + x > m.limit[h][r]:
+            if x and ((h, r) in m.over or load + x > m.capacity[h][r]):
                 return f"{r} capacity"
         s = m.service[v]
-        if s in m.caps and sum(m.service[u] == s for u in others) >= m.slots(h, s):
+        if (h, s) in m.over_service or (s in m.caps and sum(m.service[u] == s for u in others) >= m.caps[s]):
             return f"{s} cap"
         for a, b in m.apart:
             u = b if v == a else a if v == b else None
-            if u in others and m.conflict(a, b, h):
+            if u in others:
                 return f"{u} must be apart"
         return None
 
@@ -307,9 +312,14 @@ class State:
 
 def run_steps(m, steps, retired=()):
     """Apply steps in order, testing every limit at each arrival. Return the final assignment."""
+    return _run_steps(m, steps, retired)[0]
+
+
+def _run_steps(m, steps, retired):
+    """Count each migration, including detours and both legs of a swap."""
     require(type(steps) is list, "invalid steps")
     require(not m.pools, "steps do not support pools")
-    state, moves = State(m, retired), 0
+    state, moves, cost = State(m, retired), 0, 0
     for n, step in enumerate(steps, 1):
         require(type(step) is dict, f"step {n}: invalid")
         if "swap" in step:
@@ -327,17 +337,23 @@ def run_steps(m, steps, retired=()):
         for v, h, leaving in arrivals:
             why = state.problem(v, h, leaving)
             require(why is None, f"step {n}: {v} to {h}: {why}")
-            moves += v in state.at
+            if v in state.at:
+                moves += 1
+                cost += m.cost[v]
         for v, h, _ in arrivals:
             state.put(v, h)
     require(m.max_moves is None or moves <= m.max_moves, "too many moves")
-    return state.at
+    return state.at, moves, cost
 
 
 def check_sequence(snapshot, steps, retired=()):
     """Check every intermediate state as well as the final one. Return the final receipt."""
     m = Model(snapshot)
-    retired = list(retired)
+    require(not isinstance(retired, (str, bytes, dict)), "wrong retired hosts")
+    try:
+        retired = list(retired)
+    except TypeError:
+        raise ValueError("wrong retired hosts") from None
     require(names(retired, m.hosts), "wrong retired hosts")
     end = run_steps(m, steps, retired)
     return check(snapshot, dict(assign=end, retired=retired, steps=steps))
