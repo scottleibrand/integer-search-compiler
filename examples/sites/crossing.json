@@ -1,0 +1,1207 @@
+{
+  "cold_s": 5.491930376003438,
+  "inputs": [
+    {
+      "m": 2,
+      "n": 17000,
+      "first_excess": 1699,
+      "setup_ns": 5570226,
+      "median_max_ns": {
+        "lean": [
+          874703,
+          4399385
+        ],
+        "native_binary": [
+          9885,
+          86110
+        ],
+        "rebuild": [
+          179642,
+          1016132
+        ],
+        "retained": [
+          11948,
+          62715
+        ],
+        "verify_only": [
+          106411,
+          325002
+        ],
+        "proposal_checked": [
+          109896,
+          303018
+        ],
+        "rebuild_checked": [
+          290599,
+          530653
+        ]
+      },
+      "raw": [
+        [
+          722627,
+          1699,
+          {
+            "rebuild": 172221,
+            "retained": 7952,
+            "verify_only": 97498,
+            "native_binary": 9294,
+            "lean": 1057680,
+            "rebuild_checked": 290599,
+            "proposal_checked": 78048
+          }
+        ],
+        [
+          59456,
+          486,
+          {
+            "rebuild_checked": 480692,
+            "retained": 13710,
+            "native_binary": 9885,
+            "verify_only": 71879,
+            "rebuild": 109726,
+            "proposal_checked": 68664,
+            "lean": 533417
+          }
+        ],
+        [
+          722627,
+          1699,
+          {
+            "rebuild": 1016132,
+            "rebuild_checked": 286263,
+            "lean": 662783,
+            "verify_only": 81663,
+            "proposal_checked": 71478,
+            "native_binary": 8793,
+            "retained": 6940
+          }
+        ],
+        [
+          429866,
+          1310,
+          {
+            "native_binary": 7552,
+            "rebuild_checked": 181645,
+            "lean": 4399385,
+            "verify_only": 132691,
+            "retained": 11948,
+            "proposal_checked": 71618,
+            "rebuild": 139521
+          }
+        ],
+        [
+          722627,
+          1699,
+          {
+            "lean": 2293049,
+            "proposal_checked": 168445,
+            "native_binary": 14221,
+            "rebuild": 385213,
+            "rebuild_checked": 530653,
+            "retained": 62715,
+            "verify_only": 325002
+          }
+        ],
+        [
+          166369,
+          814,
+          {
+            "rebuild_checked": 469210,
+            "verify_only": 94843,
+            "lean": 874703,
+            "rebuild": 193503,
+            "native_binary": 8493,
+            "proposal_checked": 303018,
+            "retained": 9014
+          }
+        ],
+        [
+          722627,
+          1699,
+          {
+            "verify_only": 106411,
+            "lean": 472545,
+            "retained": 14341,
+            "native_binary": 86110,
+            "proposal_checked": 181063,
+            "rebuild_checked": 287044,
+            "rebuild": 194364
+          }
+        ],
+        [
+          290126,
+          1076,
+          {
+            "rebuild_checked": 256678,
+            "retained": 12099,
+            "lean": 921614,
+            "verify_only": 133863,
+            "proposal_checked": 109896,
+            "native_binary": 11687,
+            "rebuild": 179642
+          }
+        ],
+        [
+          722627,
+          1699,
+          {
+            "proposal_checked": 168725,
+            "rebuild": 144138,
+            "retained": 9735,
+            "lean": 762453,
+            "native_binary": 11658,
+            "rebuild_checked": 339604,
+            "verify_only": 138700
+          }
+        ]
+      ]
+    },
+    {
+      "m": 3,
+      "n": 17000,
+      "first_excess": 5280,
+      "setup_ns": 251490,
+      "median_max_ns": {
+        "lean": [
+          1194828,
+          1292165
+        ],
+        "native_binary": [
+          123757,
+          285301
+        ],
+        "rebuild": [
+          197338,
+          1603455
+        ],
+        "retained": [
+          11757,
+          29695
+        ],
+        "verify_only": [
+          240184,
+          347966
+        ],
+        "proposal_checked": [
+          312482,
+          1694328
+        ],
+        "rebuild_checked": [
+          490012,
+          2015598
+        ]
+      },
+      "raw": [
+        [
+          4095611822,
+          5280,
+          {
+            "rebuild_checked": 401988,
+            "retained": 29695,
+            "rebuild": 197338,
+            "proposal_checked": 349469,
+            "verify_only": 347966,
+            "lean": 1283191,
+            "native_binary": 285301
+          }
+        ],
+        [
+          3410699067,
+          4967,
+          {
+            "native_binary": 94213,
+            "lean": 1292165,
+            "proposal_checked": 272202,
+            "rebuild_checked": 490012,
+            "verify_only": 234675,
+            "retained": 13080,
+            "rebuild": 213994
+          }
+        ],
+        [
+          4095611822,
+          5280,
+          {
+            "rebuild_checked": 431773,
+            "retained": 11757,
+            "proposal_checked": 326584,
+            "lean": 1188397,
+            "verify_only": 243889,
+            "rebuild": 184138,
+            "native_binary": 130287
+          }
+        ],
+        [
+          5196620552,
+          5716,
+          {
+            "rebuild_checked": 523041,
+            "lean": 1194828,
+            "native_binary": 126261,
+            "verify_only": 323019,
+            "proposal_checked": 1694328,
+            "rebuild": 292903,
+            "retained": 7121
+          }
+        ],
+        [
+          4095611822,
+          5280,
+          {
+            "rebuild_checked": 457872,
+            "native_binary": 123757,
+            "verify_only": 240184,
+            "retained": 12098,
+            "rebuild": 263729,
+            "proposal_checked": 265552,
+            "lean": 1267748
+          }
+        ],
+        [
+          2174930173,
+          4275,
+          {
+            "verify_only": 244120,
+            "lean": 1061165,
+            "retained": 13049,
+            "rebuild_checked": 500357,
+            "native_binary": 112520,
+            "rebuild": 163027,
+            "proposal_checked": 281596
+          }
+        ],
+        [
+          4095611822,
+          5280,
+          {
+            "retained": 8773,
+            "native_binary": 104568,
+            "lean": 1281649,
+            "rebuild_checked": 734201,
+            "verify_only": 233803,
+            "rebuild": 168124,
+            "proposal_checked": 250819
+          }
+        ],
+        [
+          3157317323,
+          4841,
+          {
+            "lean": 1100184,
+            "rebuild_checked": 411823,
+            "proposal_checked": 312482,
+            "native_binary": 142516,
+            "rebuild": 164379,
+            "verify_only": 239102,
+            "retained": 8563
+          }
+        ],
+        [
+          4095611822,
+          5280,
+          {
+            "native_binary": 102505,
+            "lean": 1194767,
+            "retained": 10606,
+            "rebuild": 1603455,
+            "rebuild_checked": 2015598,
+            "verify_only": 238030,
+            "proposal_checked": 441898
+          }
+        ]
+      ]
+    },
+    {
+      "m": 4,
+      "n": 17000,
+      "first_excess": 10002,
+      "setup_ns": 437061,
+      "median_max_ns": {
+        "lean": [
+          2733455,
+          3469889
+        ],
+        "native_binary": [
+          137448,
+          233083
+        ],
+        "rebuild": [
+          283579,
+          387536
+        ],
+        "retained": [
+          10126,
+          13120
+        ],
+        "verify_only": [
+          565235,
+          695723
+        ],
+        "proposal_checked": [
+          475319,
+          1083800
+        ],
+        "rebuild_checked": [
+          807922,
+          998220
+        ]
+      },
+      "raw": [
+        [
+          17410445857468,
+          10002,
+          {
+            "rebuild": 353264,
+            "native_binary": 137798,
+            "rebuild_checked": 706258,
+            "verify_only": 540332,
+            "retained": 12309,
+            "proposal_checked": 1083800,
+            "lean": 2937363
+          }
+        ],
+        [
+          18805532879906,
+          10197,
+          {
+            "retained": 11918,
+            "rebuild": 387536,
+            "rebuild_checked": 998220,
+            "proposal_checked": 526317,
+            "lean": 2893457,
+            "native_binary": 137448,
+            "verify_only": 607930
+          }
+        ],
+        [
+          17410445857468,
+          10002,
+          {
+            "native_binary": 126802,
+            "rebuild_checked": 887012,
+            "rebuild": 274975,
+            "lean": 3469889,
+            "retained": 13120,
+            "verify_only": 695723,
+            "proposal_checked": 470351
+          }
+        ],
+        [
+          25352573571382,
+          10988,
+          {
+            "verify_only": 686589,
+            "lean": 2733455,
+            "native_binary": 166782,
+            "rebuild": 340265,
+            "proposal_checked": 552536,
+            "rebuild_checked": 833751,
+            "retained": 10056
+          }
+        ],
+        [
+          17410445857468,
+          10002,
+          {
+            "proposal_checked": 458283,
+            "verify_only": 565235,
+            "rebuild_checked": 773490,
+            "retained": 10126,
+            "lean": 2820316,
+            "native_binary": 181484,
+            "rebuild": 272081
+          }
+        ],
+        [
+          15965937607127,
+          9788,
+          {
+            "proposal_checked": 469279,
+            "verify_only": 542110,
+            "lean": 2641586,
+            "rebuild_checked": 693649,
+            "native_binary": 129526,
+            "retained": 8443,
+            "rebuild": 377912
+          }
+        ],
+        [
+          17410445857468,
+          10002,
+          {
+            "retained": 8192,
+            "verify_only": 485654,
+            "lean": 2628887,
+            "rebuild_checked": 807922,
+            "proposal_checked": 470912,
+            "rebuild": 283579,
+            "native_binary": 233083
+          }
+        ],
+        [
+          27472225197303,
+          11211,
+          {
+            "native_binary": 104098,
+            "lean": 2714406,
+            "rebuild": 268476,
+            "verify_only": 590703,
+            "retained": 10737,
+            "proposal_checked": 642362,
+            "rebuild_checked": 849335
+          }
+        ],
+        [
+          17410445857468,
+          10002,
+          {
+            "lean": 2569717,
+            "rebuild_checked": 692407,
+            "verify_only": 449480,
+            "retained": 9694,
+            "rebuild": 231981,
+            "proposal_checked": 475319,
+            "native_binary": 133773
+          }
+        ]
+      ]
+    },
+    {
+      "m": 5,
+      "n": 17000,
+      "first_excess": 15344,
+      "setup_ns": 397821,
+      "median_max_ns": {
+        "lean": [
+          4033361,
+          6163814
+        ],
+        "native_binary": [
+          275937,
+          784216
+        ],
+        "rebuild": [
+          422559,
+          583513
+        ],
+        "retained": [
+          11017,
+          12358
+        ],
+        "verify_only": [
+          782804,
+          1951162
+        ],
+        "proposal_checked": [
+          779829,
+          1087184
+        ],
+        "rebuild_checked": [
+          1211483,
+          1478537
+        ]
+      },
+      "raw": [
+        [
+          59212926361251235,
+          15344,
+          {
+            "native_binary": 411392,
+            "retained": 11287,
+            "verify_only": 782804,
+            "proposal_checked": 1085782,
+            "rebuild": 399534,
+            "rebuild_checked": 1290392,
+            "lean": 4219162
+          }
+        ],
+        [
+          100357560479232473,
+          17053,
+          {
+            "lean": 4033361,
+            "native_binary": 275937,
+            "verify_only": 804877,
+            "rebuild": 583513,
+            "retained": 9144,
+            "proposal_checked": 916816,
+            "rebuild_checked": 1267256
+          }
+        ],
+        [
+          59212926361251235,
+          15344,
+          {
+            "proposal_checked": 773961,
+            "retained": 11017,
+            "native_binary": 270850,
+            "rebuild": 419023,
+            "rebuild_checked": 1211483,
+            "lean": 6163814,
+            "verify_only": 714881
+          }
+        ],
+        [
+          114777736878839144,
+          17517,
+          {
+            "native_binary": 725818,
+            "rebuild_checked": 1402101,
+            "rebuild": 422559,
+            "proposal_checked": 950488,
+            "retained": 10736,
+            "verify_only": 810676,
+            "lean": 3966240
+          }
+        ],
+        [
+          59212926361251235,
+          15344,
+          {
+            "rebuild": 534639,
+            "retained": 9404,
+            "native_binary": 197899,
+            "lean": 3783714,
+            "verify_only": 760861,
+            "proposal_checked": 726609,
+            "rebuild_checked": 1176640
+          }
+        ],
+        [
+          24940369524140059,
+          12906,
+          {
+            "lean": 3774350,
+            "rebuild": 335607,
+            "verify_only": 748432,
+            "retained": 12149,
+            "native_binary": 195586,
+            "proposal_checked": 598295,
+            "rebuild_checked": 1478537
+          }
+        ],
+        [
+          59212926361251235,
+          15344,
+          {
+            "rebuild_checked": 1160055,
+            "lean": 4249478,
+            "retained": 12358,
+            "rebuild": 545375,
+            "native_binary": 784216,
+            "verify_only": 1951162,
+            "proposal_checked": 1087184
+          }
+        ],
+        [
+          24435253901022498,
+          12854,
+          {
+            "retained": 11137,
+            "rebuild_checked": 1134316,
+            "verify_only": 745508,
+            "proposal_checked": 652988,
+            "rebuild": 454127,
+            "native_binary": 219572,
+            "lean": 3860950
+          }
+        ],
+        [
+          59212926361251235,
+          15344,
+          {
+            "verify_only": 1095507,
+            "rebuild": 382499,
+            "proposal_checked": 779829,
+            "retained": 10666,
+            "rebuild_checked": 1049167,
+            "native_binary": 287875,
+            "lean": 4146342
+          }
+        ]
+      ]
+    },
+    {
+      "m": 6,
+      "n": 17000,
+      "first_excess": 21041,
+      "setup_ns": 1012692,
+      "median_max_ns": {
+        "lean": [
+          15726018,
+          16365541
+        ],
+        "native_binary": [
+          382900,
+          1991392
+        ],
+        "rebuild": [
+          796094,
+          1111331
+        ],
+        "retained": [
+          29604,
+          111369
+        ],
+        "verify_only": [
+          4382904,
+          5922473
+        ],
+        "proposal_checked": [
+          3348966,
+          4428249
+        ],
+        "rebuild_checked": [
+          4332278,
+          5440871
+        ]
+      },
+      "raw": [
+        [
+          167829170949906419208,
+          21041,
+          {
+            "rebuild": 1111331,
+            "rebuild_checked": 3801841,
+            "native_binary": 347506,
+            "lean": 15726018,
+            "verify_only": 4542991,
+            "retained": 29604,
+            "proposal_checked": 2952066
+          }
+        ],
+        [
+          209250580845887422918,
+          21831,
+          {
+            "lean": 16273221,
+            "proposal_checked": 3879984,
+            "rebuild": 838498,
+            "native_binary": 469280,
+            "rebuild_checked": 4177730,
+            "retained": 111369,
+            "verify_only": 3492623
+          }
+        ],
+        [
+          167829170949906419208,
+          21041,
+          {
+            "proposal_checked": 3310227,
+            "lean": 14386018,
+            "retained": 29755,
+            "rebuild_checked": 5440871,
+            "rebuild": 701451,
+            "native_binary": 1991392,
+            "verify_only": 5567467
+          }
+        ],
+        [
+          293888805344099091614,
+          23108,
+          {
+            "lean": 15836450,
+            "verify_only": 5922473,
+            "retained": 30806,
+            "rebuild_checked": 4559026,
+            "proposal_checked": 3348966,
+            "rebuild": 662182,
+            "native_binary": 382900
+          }
+        ],
+        [
+          167829170949906419208,
+          21041,
+          {
+            "proposal_checked": 2666333,
+            "rebuild": 564554,
+            "retained": 10296,
+            "verify_only": 2828889,
+            "native_binary": 378903,
+            "rebuild_checked": 3213411,
+            "lean": 14606435
+          }
+        ],
+        [
+          298727281943478427255,
+          23171,
+          {
+            "rebuild": 959622,
+            "verify_only": 3644243,
+            "native_binary": 360646,
+            "lean": 13406129,
+            "rebuild_checked": 4348268,
+            "retained": 21533,
+            "proposal_checked": 3385791
+          }
+        ],
+        [
+          167829170949906419208,
+          21041,
+          {
+            "rebuild_checked": 3524721,
+            "verify_only": 2909090,
+            "native_binary": 624415,
+            "rebuild": 721933,
+            "proposal_checked": 2829610,
+            "retained": 13470,
+            "lean": 16174101
+          }
+        ],
+        [
+          323655526171928546473,
+          23485,
+          {
+            "lean": 14236125,
+            "verify_only": 4382904,
+            "native_binary": 432454,
+            "rebuild": 883707,
+            "retained": 16335,
+            "proposal_checked": 4315879,
+            "rebuild_checked": 5118783
+          }
+        ],
+        [
+          167829170949906419208,
+          21041,
+          {
+            "native_binary": 372914,
+            "lean": 16365541,
+            "verify_only": 4985191,
+            "retained": 29705,
+            "rebuild_checked": 4332278,
+            "rebuild": 796094,
+            "proposal_checked": 4428249
+          }
+        ]
+      ]
+    },
+    {
+      "m": 7,
+      "n": 17000,
+      "first_excess": 26974,
+      "setup_ns": 2554835,
+      "median_max_ns": {
+        "lean": [
+          27602293,
+          36054845
+        ],
+        "native_binary": [
+          4259833,
+          5034946
+        ],
+        "rebuild": [
+          1281689,
+          1831771
+        ],
+        "retained": [
+          30316,
+          1500169
+        ],
+        "verify_only": [
+          9057861,
+          63406773
+        ],
+        "proposal_checked": [
+          9629166,
+          10312931
+        ],
+        "rebuild_checked": [
+          10714128,
+          24457176
+        ]
+      },
+      "raw": [
+        [
+          407752958620722638782113,
+          26974,
+          {
+            "native_binary": 5034946,
+            "rebuild": 1187717,
+            "verify_only": 9172825,
+            "proposal_checked": 9564734,
+            "retained": 30066,
+            "rebuild_checked": 12441851,
+            "lean": 29752325
+          }
+        ],
+        [
+          441845206199189081006104,
+          27289,
+          {
+            "proposal_checked": 9629166,
+            "rebuild": 1666410,
+            "native_binary": 4572457,
+            "lean": 28771964,
+            "retained": 30316,
+            "rebuild_checked": 11203227,
+            "verify_only": 11401456
+          }
+        ],
+        [
+          407752958620722638782113,
+          26974,
+          {
+            "rebuild_checked": 10329345,
+            "verify_only": 9035889,
+            "lean": 27602293,
+            "retained": 31027,
+            "proposal_checked": 9796329,
+            "rebuild": 1560280,
+            "native_binary": 3816233
+          }
+        ],
+        [
+          588554471489387821674688,
+          28448,
+          {
+            "proposal_checked": 9781612,
+            "native_binary": 4267637,
+            "rebuild": 1184122,
+            "verify_only": 63406773,
+            "lean": 36054845,
+            "retained": 1500169,
+            "rebuild_checked": 24457176
+          }
+        ],
+        [
+          407752958620722638782113,
+          26974,
+          {
+            "retained": 98910,
+            "verify_only": 9057861,
+            "proposal_checked": 10312931,
+            "rebuild_checked": 10714128,
+            "lean": 25897894,
+            "native_binary": 4259833,
+            "rebuild": 1239424
+          }
+        ],
+        [
+          183405077116219360464720,
+          24044,
+          {
+            "native_binary": 3380263,
+            "lean": 27649856,
+            "proposal_checked": 8107835,
+            "verify_only": 7424120,
+            "retained": 29194,
+            "rebuild": 1221138,
+            "rebuild_checked": 8908195
+          }
+        ],
+        [
+          407752958620722638782113,
+          26974,
+          {
+            "rebuild_checked": 9931573,
+            "retained": 127012,
+            "rebuild": 1831771,
+            "proposal_checked": 9305376,
+            "verify_only": 8982998,
+            "lean": 26708012,
+            "native_binary": 4306955
+          }
+        ],
+        [
+          115855608183547369681332,
+          22513,
+          {
+            "verify_only": 7131607,
+            "retained": 25608,
+            "lean": 26707519,
+            "native_binary": 4046090,
+            "proposal_checked": 6809440,
+            "rebuild": 1281689,
+            "rebuild_checked": 8101395
+          }
+        ],
+        [
+          407752958620722638782113,
+          26974,
+          {
+            "lean": 27243982,
+            "native_binary": 3589460,
+            "verify_only": 9684379,
+            "rebuild": 1682585,
+            "proposal_checked": 9639271,
+            "rebuild_checked": 10728298,
+            "retained": 26590
+          }
+        ]
+      ]
+    },
+    {
+      "m": 8,
+      "n": 17000,
+      "first_excess": 33095,
+      "setup_ns": 3761770,
+      "median_max_ns": {
+        "lean": [
+          46929850,
+          63351390
+        ],
+        "native_binary": [
+          4919151,
+          10276985
+        ],
+        "rebuild": [
+          1736597,
+          1920635
+        ],
+        "retained": [
+          27321,
+          61663
+        ],
+        "verify_only": [
+          17671462,
+          19683475
+        ],
+        "proposal_checked": [
+          17000856,
+          21164714
+        ],
+        "rebuild_checked": [
+          18302746,
+          37276246
+        ]
+      },
+      "raw": [
+        [
+          866882790027656330050772780,
+          33095,
+          {
+            "retained": 29404,
+            "native_binary": 4908976,
+            "rebuild_checked": 18088157,
+            "rebuild": 1865082,
+            "verify_only": 17038052,
+            "proposal_checked": 17241380,
+            "lean": 44854842
+          }
+        ],
+        [
+          1375777210179548070790870204,
+          35133,
+          {
+            "proposal_checked": 19382890,
+            "retained": 29495,
+            "native_binary": 5601473,
+            "lean": 49588872,
+            "rebuild": 1759912,
+            "rebuild_checked": 37276246,
+            "verify_only": 19122897
+          }
+        ],
+        [
+          866882790027656330050772780,
+          33095,
+          {
+            "proposal_checked": 17000856,
+            "retained": 30687,
+            "native_binary": 4754873,
+            "rebuild_checked": 18067550,
+            "lean": 43401964,
+            "rebuild": 1920635,
+            "verify_only": 18732866
+          }
+        ],
+        [
+          765099885827309934103446106,
+          32569,
+          {
+            "native_binary": 5436403,
+            "proposal_checked": 16743587,
+            "verify_only": 17671462,
+            "retained": 27321,
+            "lean": 51592281,
+            "rebuild_checked": 23203520,
+            "rebuild": 1521562
+          }
+        ],
+        [
+          866882790027656330050772780,
+          33095,
+          {
+            "lean": 51315002,
+            "native_binary": 5095248,
+            "rebuild_checked": 19418775,
+            "verify_only": 19683475,
+            "rebuild": 1736597,
+            "retained": 17547,
+            "proposal_checked": 16839703
+          }
+        ],
+        [
+          271653088222578341291149178,
+          28554,
+          {
+            "retained": 19910,
+            "rebuild": 1838420,
+            "verify_only": 14616129,
+            "native_binary": 4880833,
+            "lean": 63351390,
+            "proposal_checked": 13891223,
+            "rebuild_checked": 15620239
+          }
+        ],
+        [
+          866882790027656330050772780,
+          33095,
+          {
+            "rebuild_checked": 18302746,
+            "lean": 42423341,
+            "rebuild": 1517996,
+            "native_binary": 4919151,
+            "verify_only": 16155458,
+            "retained": 25459,
+            "proposal_checked": 15466035
+          }
+        ],
+        [
+          983991197665164898917676875,
+          33640,
+          {
+            "lean": 45893282,
+            "native_binary": 10276985,
+            "proposal_checked": 21164714,
+            "rebuild_checked": 22920171,
+            "rebuild": 1723857,
+            "retained": 18028,
+            "verify_only": 19599128
+          }
+        ],
+        [
+          866882790027656330050772780,
+          33095,
+          {
+            "retained": 61663,
+            "lean": 46929850,
+            "proposal_checked": 17333530,
+            "native_binary": 4521619,
+            "rebuild": 1328085,
+            "rebuild_checked": 18161258,
+            "verify_only": 16345376
+          }
+        ]
+      ]
+    }
+  ],
+  "cached_s": 0.1153311579982983,
+  "site": {
+    "schema": 2,
+    "revision": "examples/sites/port.py via file_sha256",
+    "file": "port.py",
+    "line": 5,
+    "function": "exceed",
+    "file_sha256": "d8587310588762a04f3029603dc9c27f3eaf5c3c994bed77208dd8d82c67c0d0",
+    "site_sha256": "668bc199b56f885e2646b3f052ffd146a89f0894091dc7dafba79ef0466ada70",
+    "bytecode_sha256": "e35c0b9f0a466ed5be65d6b3e38ce5fb0128e20838651f458cdb226661252881",
+    "python": "3.12.14",
+    "plugin": "rank_limit",
+    "parameters": [
+      [
+        "m",
+        "int"
+      ],
+      [
+        "n",
+        "int"
+      ],
+      [
+        "stop",
+        "int"
+      ],
+      [
+        "allowed",
+        "int"
+      ]
+    ],
+    "bindings": [
+      "combinations",
+      "range",
+      "sum"
+    ],
+    "statement": "dispatch0",
+    "proof": {
+      "api": 2,
+      "lean": "Lean (version 4.35.0, x86_64-unknown-linux-gnu, commit eb6cafb7290e8bd5f2937522d8d804f58f02bafc, Release)",
+      "sha256": "4b9e5eae23842674f9123e1ae5c7ed6d10841652bd12541d10a6ec730e567127",
+      "files": {
+        "rank_limit": {
+          "source.py": "dfe85731a75854f216e20301574f9cc9f033e688be9051841fe05ec7eeccf5d5",
+          "Model.lean": "c937e90b7956507b0ab27dcf3714df2328832f43863242c412e2b98e40f70219",
+          "Rule.lean": "5c7650607ed064cbda138df5663942deea6cff8dc37d090d20c539806089cb0d",
+          "Check.lean": "9d95aa0931045bec5730bb3fbb9e176bf10e907cffdd57613d6653d01075a86f"
+        }
+      },
+      "plugins": [
+        "rank_limit"
+      ],
+      "checks": {
+        "rank_limit": "proposal0"
+      },
+      "flags": [
+        "/usr/bin/cc",
+        "-O2",
+        "-I",
+        "$LEAN_PREFIX/include",
+        "Guarded.c",
+        "-L",
+        "$LEAN_PREFIX/lib/lean",
+        "-Wl,-rpath,$LEAN_PREFIX/lib/lean",
+        "-lleanshared",
+        "-o",
+        "worker"
+      ],
+      "statements": [
+        "dispatch0",
+        "proposal0"
+      ],
+      "target": "Linux-6.18.64-x86_64-with-glibc2.41",
+      "proofs": [
+        "'RankTail.certified' depends on axioms: [propext, Classical.choice, Quot.sound]",
+        "'RankTail.upper' depends on axioms: [propext, Classical.choice, Quot.sound]",
+        "'Bridge.chain' depends on axioms: [propext]",
+        "'Bridge.fallback' does not depend on any axioms",
+        "'Bridge.checked' depends on axioms: [propext, Quot.sound]",
+        "'Bridge.checkedStep' depends on axioms: [propext, Quot.sound]",
+        "'Opt0.checked' depends on axioms: [propext, Classical.choice, Quot.sound]",
+        "'dispatch0' depends on axioms: [propext, Classical.choice, Quot.sound]",
+        "'proposal0' depends on axioms: [propext, Classical.choice, Quot.sound]"
+      ],
+      "cache_hit": true,
+      "binary": "acc66e51ae2fe4af858fd26f709b89e3dc7e9041cf0d24c5f403b456789cd8db"
+    },
+    "sdk_sha256": {
+      "__init__.py": "4a1f37dc298ec80e4dfaf2d5f482c2655e3df2d3efe6f8849889427abedeba28",
+      "__main__.py": "dc84c650e6a4f17df5ca31b95d73e72ba6e1e9eeaa5c38b7a474658a80338fdd",
+      "agent.py": "8e332f0ea7eac1f41556c5ba6b7776a308bee79bd54c975b31f00a38b9ded84f",
+      "build.py": "c1525b1a6b310d180c806f3f1b4d4d16bff1ad674f8843079fcd7419f10923c6",
+      "catalog.py": "e0edbc84738dbff5dc92fed64e97068653d197bbb8b9a82933f2442aed2abb1c",
+      "matcher.py": "0b930cfeeeb6ba460d591bc96b2f87875fd1820263ed3aa9015cd485b685058d"
+    },
+    "assessment": {
+      "calls_per_shape": 9,
+      "controls": [
+        "lean",
+        "native_binary",
+        "rebuild",
+        "retained",
+        "verify_only",
+        "proposal_checked",
+        "rebuild_checked"
+      ],
+      "fallbacks": 0
+    },
+    "rollback": "use original callable",
+    "trusted": [
+      "template and model correspondence",
+      "Python and worker bridge",
+      "toolchain and host",
+      "local plugins and cache"
+    ]
+  },
+  "peak_process_kib": 22412,
+  "peak_child_incl_build_kib": 795688
+}

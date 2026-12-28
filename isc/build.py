@@ -4,12 +4,14 @@ from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
+import os
+import platform
 import re
 import shutil
 import subprocess
 import sys
 
-from .matcher import KNOWN, shape
+from .matcher import KNOWN, shape, normalized
 
 ROOT = Path(__file__).resolve().parent
 RULES = ROOT / 'rules'
@@ -33,10 +35,14 @@ def plugins(extra=()):
         name = metadata['name']
         if not re.fullmatch('[a-z][a-z0-9_]*', name) or name in result:
             raise ValueError('invalid or duplicate plugin name')
+        if metadata.get('api', 1) not in (1, 2):
+            raise ValueError('unsupported plugin API version')
         base = metadata.get('replaces')
         if base is not None:
             if base not in BUILTINS:
                 raise ValueError('unknown model')
+            if any((root/f).exists() for f in ('source.py','Model.lean')):
+                raise ValueError('replacement may not supply source or model')
             model = result.pop(base).model
         else:
             model = root
@@ -71,6 +77,10 @@ def templates(rules):
             if not types or not set(types) <= {'int','list'}:
                 raise ValueError('annotate template arguments with int or list')
             result[key] = i, p.name, types
+            if p.model.parent == RULES:
+                k=normalized(node)
+                if result.setdefault(k,result[key]) != result[key]:
+                    raise ValueError('ambiguous normalized template')
             found = True
         if not found:
             raise ValueError('no templates')
@@ -83,10 +93,16 @@ def generate(rules):
         chunks.append((ROOT.parent/'finite/RankTail.lean').read_text().removeprefix('import Std'))
         chunks.extend(['namespace RankSDK', (ROOT/'RankModel.lean').read_text(),
                        (ROOT/'RankPrefix.lean').read_text(), 'end RankSDK'])
+    checks = []
+    if any((p.rule/'Check.lean').is_file() for p in rules):
+        chunks.append((ROOT/'Bridge.lean').read_text().removeprefix('import Std'))
     cases = []
     for i, p in enumerate(rules):
+        path = p.rule/'Check.lean'
+        if path.is_file():
+            checks.append(i)
         chunks += [f'namespace Opt{i}', (p.model/'Model.lean').read_text(),
-                   (p.rule/'Rule.lean').read_text(), f"""
+                   (p.rule/'Rule.lean').read_text(), path.read_text() if path.is_file() else '', f"""
 def attempt (r : Request) : Option Int :=
   if guard r then some (fast r) else none
 
@@ -110,11 +126,35 @@ theorem dispatch{i} (r : Request) :
 
 #print axioms dispatch{i}
 ''')
+    chunks.extend(['def verifyProposal (i : Nat) (r : Request) (x : Int) : Option Int :=',
+                   '  match i with', *[f'  | {i} => Opt{i}.check r x' for i in checks],
+                   '  | _ => none'] if checks else [
+                       'def verifyProposal (_ : Nat) (_ : Request) (_ : Int) : Option Int := none'])
+    for i in checks:
+        chunks.append(f'''
+theorem proposal{i} (r : Request) (x y : Int) (ok : verifyProposal {i} r x = some y) :
+    y = Opt{i}.reference r := Opt{i}.check_sound r x y ok
+#print axioms proposal{i}
+''')
     chunks.append((ROOT/'Worker.lean').read_text())
     return '\n'.join(chunks)
 
 
-def compile_worker(folder, rules, source, lean):
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def validate(report):
+    for name in report['statements']:
+        pattern = rf"^'{name}' (?:depends on axioms: \[([^\]]*)\]|does not depend on any axioms)$"
+        reports = re.findall(pattern, '\n'.join(report['proofs']), re.M)
+        if len(reports) != 1 or (reports[0] and not set(reports[0].split(', ')) <= AXIOMS):
+            raise RuntimeError(f'missing or unapproved axioms for {name}: {reports}')
+
+
+def compile_worker(folder, rules, source, lean, cache=True):
+    from finite.cache import _root, _exclusive, _regular, _identity
+
     def run(cmd):
         p = subprocess.run(cmd, cwd=folder, text=True, capture_output=True, timeout=120)
         log = p.stdout + p.stderr
@@ -127,20 +167,76 @@ def compile_worker(folder, rules, source, lean):
         raise FileNotFoundError('Lean missing')
     version = run([lean, '--version']).strip()
     prefix = Path(run([lean, '--print-prefix']).strip())
-    (folder/'Guarded.lean').write_text(source)
-    log = run([lean, '-j2', '-DwarningAsError=true', '-c', 'Guarded.c', 'Guarded.lean'])
-    for i in range(len(rules)):
-        reports = re.findall(rf"^'dispatch{i}' (?:depends on axioms: \[([^\]]*)\]|does not depend on any axioms)$", log, re.M)
-        if len(reports) != 1 or (reports[0] and not set(reports[0].split(', ')) <= AXIOMS):
-            raise RuntimeError(f'missing or unapproved axioms for {rules[i].name}: {reports}')
     lib = prefix/'lib/lean'
-    # Link dynamically on Linux to keep the worker small. Use Lean's driver elsewhere.
-    if sys.platform.startswith('linux') and (lib/'libleanshared.so').exists() and shutil.which('cc'):
-        run(['cc', '-O2', '-I', prefix/'include', 'Guarded.c', '-L', lib,
-             f'-Wl,-rpath,{lib}', '-lleanshared', '-o', 'worker'])
+    shared = lib/'libleanshared.so'
+    cc = shutil.which('cc')
+    if sys.platform.startswith('linux') and shared.exists() and cc:
+        flags = [cc, '-O2', '-I', str(prefix/'include'), 'Guarded.c', '-L', str(lib),
+                 f'-Wl,-rpath,{lib}', '-lleanshared', '-o', 'worker']
     else:
-        run([prefix/'bin/leanc', '-O2', 'Guarded.c', '-o', 'worker'])
-    bindings = {p.name: hashlib.sha256((p.model/'source.py').read_bytes()).hexdigest()
-                for p in rules}
-    return dict(lean=version, template_sha256=bindings, sha256=hashlib.sha256(source.encode()).hexdigest(),
-                plugins=[p.name for p in rules], proofs=log.strip().splitlines())
+        flags = [str(prefix/'bin/leanc'), '-O2', 'Guarded.c', '-o', 'worker']
+    statements = [f'dispatch{i}' for i in range(len(rules))]
+    checks = {}
+    files = {}
+    for i,p in enumerate(rules):
+        paths = [p.model/'source.py',p.model/'Model.lean',p.rule/'Rule.lean']
+        if (p.rule/'Check.lean').is_file():
+            paths.append(p.rule/'Check.lean')
+            checks[p.name] = f'proposal{i}'
+        files[p.name] = {f.name:digest(f.read_bytes()) for f in paths}
+    meta = dict(api=2, lean=version, sha256=digest(source.encode()), files=files,
+                plugins=[p.name for p in rules], checks=checks,
+                flags=[s.replace(str(prefix), '$LEAN_PREFIX') for s in flags],
+                statements=statements+list(checks.values()), target=platform.platform())
+    key = digest(json.dumps([meta, flags, _identity(lean), _identity(flags[0]), _identity(shared),
+                             digest(Path(__file__).read_bytes()),
+                             [os.environ.get(k) for k in ('CPATH','LIBRARY_PATH','LEAN_PATH','ISC_CACHE_TAG')]],
+                            sort_keys=True).encode())
+    worker = folder/'worker'
+
+    def compile_fresh():
+        (folder/'Guarded.lean').write_text(source)
+        log = run([lean, '-j2', '-DwarningAsError=true', '-c', 'Guarded.c', 'Guarded.lean'])
+        report = dict(meta, proofs=log.strip().splitlines(), cache_hit=False)
+        validate(report)
+        run(flags)
+        report['binary'] = digest(worker.read_bytes())
+        return report
+
+    try:
+        root = _root(cache)
+    except OSError:
+        if cache is not True or os.getenv("ISC_CACHE_DIR"):
+            raise
+        root = None
+    if root is None:
+        return compile_fresh()
+    # Trusted same-user cache. Copy verified bytes into a fresh private directory.
+    path = root/f'guard-{key}'
+    receipt = path.with_suffix('.json')
+    with _exclusive(root):
+        try:
+            if _regular(path) and _regular(receipt):
+                saved = json.loads(receipt.read_text())
+                binary = path.read_bytes()
+                if (all(saved.get(k)==v for k,v in meta.items()) and
+                        saved['binary']==digest(binary)):
+                    validate(saved)
+                    worker.write_bytes(binary)
+                    worker.chmod(0o700)
+                    return dict(saved,cache_hit=True)
+        except (OSError, KeyError, TypeError, ValueError, AttributeError, RuntimeError):
+            pass
+        report = compile_fresh()
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory(dir=root) as tmp:
+            for dst, data in [(path, worker.read_bytes()), (receipt, json.dumps(report).encode())]:
+                temp = Path(tmp)/'new'
+                temp.write_bytes(data)
+                temp.replace(dst)
+        entries = [f for f in root.glob("guard-*.json") if _regular(f) and
+                   re.fullmatch(r"guard-[0-9a-f]{64}\.json", f.name) and f != receipt]
+        for old in sorted(entries, key=lambda f:f.stat().st_mtime_ns, reverse=True)[31:]:
+            old.with_suffix('').unlink(missing_ok=True)
+            old.unlink(missing_ok=True)
+        return report

@@ -1,7 +1,10 @@
 """Verified integer hot paths. See SDK.md. Plugins are trusted local code."""
 from collections import Counter
 from functools import update_wrapper
+import inspect
 import os
+import re
+import platform
 from pathlib import Path
 import selectors
 import subprocess
@@ -27,7 +30,7 @@ def _encode(kind, x):
 class Suite:
     """Build once, then share one serialized worker across multiple hot functions."""
 
-    def __init__(self, *, extra=(), only=None, lean='lean', timeout=10, strict=False):
+    def __init__(self, *, extra=(), only=None, lean='lean', timeout=10, strict=False, cache=True):
         self._pid = os.getpid()
         self._lock = threading.Lock()
         self._child = None
@@ -48,11 +51,12 @@ class Suite:
             self.source = build.generate(rules)
             self._tmp = tempfile.TemporaryDirectory()
             folder = Path(self._tmp.name)
-            self.report = build.compile_worker(folder, rules, self.source, lean)
+            self.report = build.compile_worker(folder, rules, self.source, lean, cache)
+            self._seq = 0
             self._child = subprocess.Popen([folder/'worker'], stdin=subprocess.PIPE,
                                            stdout=subprocess.PIPE, bufsize=0)
             os.set_blocking(self._child.stdin.fileno(), False)
-            if self._roundtrip(b'999999;0\n') != b'pass':
+            if self._roundtrip(b'2|999999;;0\n') != b'2|pass|end':
                 raise RuntimeError('worker handshake failed')
         except Exception as exc:
             self.close()
@@ -83,20 +87,27 @@ class Suite:
                 out.extend(block)
         return bytes(out[:-1])
 
-    def _ask(self, i, fields):
-        if os.getpid() != self._pid:
-            return None
+    def _ask(self, queries):
+        if os.getpid() != self._pid or not queries:
+            return [None]*len(queries)
         with self._lock:
             if not self._child:
-                return None
+                return [None]*len(queries)
             try:
-                line = ';'.join((str(i), *fields)) + '\n'
-                answer = self._roundtrip(line.encode('ascii'))
-                return None if answer == b'pass' else int(answer)
+                self._seq += 1
+                packet = '|'.join(queries).encode('ascii')
+                tag = f"2:{self._seq}:{self.report['sha256']}:{build.digest(packet)}".encode()
+                reply = self._roundtrip(tag+b'|'+packet+b'\n')
+                echo, *answers, trailer = reply.split(b'|')
+                if echo != tag or trailer != b'end' or len(answers) != len(queries):
+                    raise ValueError('response for wrong request')
+                if not all(re.fullmatch(rb'pass|0|-?[1-9][0-9]*', x) for x in answers):
+                    raise ValueError('malformed reply')
+                return [None if x == b'pass' else int(x) for x in answers]
             except (OSError, ValueError) as exc:
                 self.error = str(exc)
                 self._stop()
-                return None
+                return [None]*len(queries)
 
     def wrap(self, fn):
         return Guarded(self, fn)
@@ -133,7 +144,7 @@ class Guarded:
         self.plugin = self._match[0][1] if self._match else None
         update_wrapper(self, fn, updated=())
 
-    def try_fast(self, *args, **kwargs):
+    def _query(self, args, kwargs, candidate=""):
         """None means no optimization. Never start a potentially huge enumeration here."""
         if not self._match or self.suite.error:
             return None
@@ -151,7 +162,53 @@ class Guarded:
             return None
         if None in fields:
             return None
-        return self.suite._ask(i, fields)
+        return ';'.join((str(i), candidate, *fields))
+
+    def try_fast(self, *args, **kwargs):
+        query = self._query(args, kwargs)
+        return None if query is None else self.suite._ask([query])[0]
+
+    def try_many(self, rows):
+        """One packet of positional argument tuples. None per refusal. Never enumerates."""
+        queries = [self._query(tuple(row), {}) for row in rows]
+        replies = iter(self.suite._ask([q for q in queries if q is not None]))
+        return [next(replies) if q is not None else None for q in queries]
+
+    def check(self, proposal, /, *args, **kwargs):
+        """Only return a proposed integer when the independent worker accepts it."""
+        if type(proposal) is not int or self.plugin not in self.suite.report.get('checks', {}):
+            return None
+        try:
+            query = self._query(args, kwargs, str(proposal))
+        except ValueError:
+            return None
+        if query is None:
+            return None
+        value = self.suite._ask([query])[0]
+        return value if value == proposal else None
+
+    def receipt(self, *, revision=None, assessment=None):
+        if not self._match or not self._match[1]() or not self.suite._child:
+            raise ValueError("no current verified binding")
+        fn = self.original
+        path = Path(inspect.getsourcefile(fn))
+        site = matcher.live(fn, self.suite.templates)
+        if not site or site[0] != self._match[0]:
+            raise ValueError('source changed')
+        binding, _, params = site
+        index, plugin, kinds = binding
+        return dict(schema=2, revision=revision, file=path.name, line=fn.__code__.co_firstlineno,
+                    function=fn.__qualname__, file_sha256=build.digest(path.read_bytes()),
+                    site_sha256=build.digest(inspect.getsource(fn).encode()),
+                    bytecode_sha256=build.digest(repr(matcher.signature(fn.__code__)).encode()),
+                    python=platform.python_version(), plugin=plugin, parameters=list(zip(params,kinds)),
+                    bindings=self._match[1].bindings,
+                    statement=f'dispatch{index}', proof=self.suite.report,
+                    sdk_sha256={p.name:build.digest(p.read_bytes()) for p in
+                                sorted(build.ROOT.glob('*.py'))},
+                    assessment=assessment, rollback='use original callable',
+                    trusted=['template and model correspondence','Python and worker bridge',
+                             'toolchain and host','local plugins and cache'])
 
     def __call__(self, *args, **kwargs):
         result = self.try_fast(*args, **kwargs)
@@ -163,3 +220,4 @@ class Guarded:
 
 from .catalog import technique
 from .agent import assess, scan
+from .sites import Site

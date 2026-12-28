@@ -7,6 +7,7 @@ import time
 import tokenize
 
 from . import build, matcher
+from .sites import identify
 
 
 def scan(paths, *, profile=None, extra=()):
@@ -25,12 +26,18 @@ def scan(paths, *, profile=None, extra=()):
             for node in tree.body:
                 if not isinstance(node, ast.FunctionDef):
                     continue
-                match = templates.get(matcher.shape(node))
+                match = matcher.match(node, templates)
                 samples = costs.get((file.resolve(), node.name), [])
-                if not match and not samples:
+                adapter = identify(node) if not match else None
+                if not adapter and not match and not samples:
                     continue
                 row = dict(file=str(file), line=node.lineno, function=node.name,
                            candidate=match[1] if match else None)
+                if adapter:
+                    row["explicit_adapter"] = adapter
+                elif not match:
+                    row['reason'] = ('decorator or unsupported signature' if not matcher.shape(node)
+                                     else 'no exact or normalized integer template')
                 if len(samples) == 1:
                     calls, own, cumulative = samples[0]
                     row.update(calls=calls, self_seconds=own, cumulative_seconds=cumulative)
