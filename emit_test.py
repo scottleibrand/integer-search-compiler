@@ -209,6 +209,16 @@ def f(n):
 def f(n):
     return sum(i for i in range(n) if i > 3)
 ''']
+    reduction = 'def f(n):\n    return sum(i for i in range(n))\n'
+    cases += [
+        'sum = lambda xs: 42\n' + reduction,
+        'def outer(sum):\n' + textwrap.indent(reduction, '    '),
+        reduction.replace('f(n)', 'f(n, sum)'),
+        reduction + '    pass\n',
+        'def f(xs, ys):\n    z = xs-xs\n    return sum(x<y for x in xs for y in ys)\n',
+        'def f(xs, ys):\n    return sum(x+xs-xs<y for x in xs for y in ys)\n',
+        'def f(n):\n    z = n\n' + '    z = z+z\n'*40 + '    return sum(z*i for i in range(n))\n',
+    ]
     for source in cases:
         new, good, bad = one(source)
         assert not good and new == textwrap.dedent(source), (source, new)
@@ -238,6 +248,22 @@ def fallback():
     space = {}
     exec(one('def g(xs, ys, k):\n    return sum(1 for x in xs for y in ys if x+y <= k)\n')[0], space)
     assert space['g'](iter([1, 2]), [1, 2], 3) == 3 and space['g']([1.5], (1, 2), 3) == 1
+
+
+    # A metaclass can impersonate list under equality and trick a membership
+    # test into consuming a one-shot iterator before invoking the original.
+    class Pretend(type):
+        def __eq__(self, other):
+            return True
+
+    class Once(metaclass=Pretend):
+        def __init__(self):
+            self.values = iter([1, 2])
+
+        def __iter__(self):
+            return self.values
+
+    assert space['g'](Once(), [1, 2], 3) == 3
 
 
 def fuzz(rounds=400, seed=41):
@@ -275,6 +301,10 @@ def patches():
         run = subprocess.run([sys.executable, '-m', 'isc', 'emit', str(Path(d)/'m.py')], cwd=here,
                              capture_output=True, text=True, encoding='utf-8')
         assert run.returncode == 0 and run.stdout.startswith('@staticmethod\ndef f'), run
+        path = Path(d)/'m.py'
+        collision = subprocess.run([sys.executable, '-m', 'isc', 'emit', str(path),
+                                    '--export', str(path)], cwd=here, capture_output=True)
+        assert collision.returncode and not collision.stdout and path.read_bytes() == source.encode()
     for odd in ('\x0c\n', 'S = "\u2028"\n', '# \x85\n'):      # not line breaks to Python
         new, good, bad = one(odd+LOOP)
         assert len(good) == 1 and new.startswith(odd+'\ndef f'), bad
@@ -314,10 +344,12 @@ def main():
     patches()
     random_loops = fuzz()
     damaged = list(wrong())
-    if '--lean' not in sys.argv and not shutil.which('lean'):
+    if not {'--lean', '--prove-all'}.intersection(sys.argv) and not shutil.which('lean'):
         print(f'{len(loops)+len(random_loops)} rewrites compared, refusals and fallbacks passed. Lean skipped')
         return
-    emit.prove(loops+random_loops[:60])
+    checked = loops + (random_loops if '--prove-all' in sys.argv else random_loops[:60])
+    for i in range(0, len(checked), 100):
+        emit.prove(checked[i:i+100])
     for loop in damaged:
         try:
             emit.prove([loop])
@@ -325,7 +357,7 @@ def main():
             assert 'rejected' in str(why)
         else:
             raise AssertionError('Lean accepted a wrong rewrite')
-    print(f'{len(loops)+len(random_loops)} rewrites compared, {len(loops)+60} proved, {len(damaged)} wrong ones rejected')
+    print(f'{len(loops)+len(random_loops)} rewrites compared, {len(checked)} proved, {len(damaged)} wrong ones rejected')
 
 
 if __name__ == '__main__':

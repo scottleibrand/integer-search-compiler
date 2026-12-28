@@ -115,7 +115,7 @@ Every rewrite is first run against the original on up to 400 small random inputs
 the recognized arithmetic executes. A loop whose constants make even those runs
 too long, such as `range(1000000000)`, is declined. `--prove` also requires a Lean proof, for all
 integers, that the loop model equals the emitted expression. `--export FILE`
-saves that proof. The reading of Python into the model, the type check, the
+creates a new proof file and refuses to overwrite an existing path. The reading of Python into the model, the type check, the
 value returned on a miss, and Python's `sorted` and `bisect` are trusted.
 
 Microseconds per call on one Linux x86-64 cloud guest, CPython 3.12, best of five.
@@ -134,7 +134,11 @@ Tiny inputs can get slower. Expect few matches in mature code. A scan of
 the standard library, SciPy, SymPy, scikit-learn, NetworkX and statsmodels
 found none. Rank counts still need the worker or the
 [native backends](finite/SUMS.md). Run `python emit_test.py` to test the
-emitter. The Lean checks run if `lean` is on PATH.
+emitter. With Lean on PATH the default test checks the curated examples and
+60 generated rewrites. Run `python emit_test.py --prove-all` for every accepted
+rewrite in the test corpus. Both modes test rejection of five damaged models.
+The scanner assumes ordinary Python built-ins and static bindings. Review
+the diff before applying it, especially in dynamically modified namespaces.
 
 ## Check proposals, batch calls and pin the application
 

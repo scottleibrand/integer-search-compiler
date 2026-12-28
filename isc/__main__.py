@@ -2,6 +2,7 @@
 import argparse
 import json
 import sys
+from subprocess import TimeoutExpired
 from pathlib import Path
 
 from . import Suite, scan, build, emit
@@ -26,13 +27,17 @@ def run_emit(args):
             shown.append(emit.diff(source, new, path) if args.diff else emit.functions(new, good)+'\n')
     if args.explain or args.function:
         print(*declined, sep='\n', end='\n' if declined else '', file=sys.stderr)
-    if args.export and loops:
-        args.export.write_text(emit.certificate(loops), encoding='utf-8')
     if args.prove and loops:
         try:
             emit.prove(loops)
-        except (OSError, RuntimeError) as why:
+        except (OSError, RuntimeError, TimeoutExpired) as why:
             sys.exit(f'No output. {why}')
+    if args.export and loops:
+        try:
+            with args.export.open('x', encoding='utf-8') as out:
+                out.write(emit.certificate(loops))
+        except OSError as why:
+            sys.exit(f'Cannot create proof file: {why}')
     print(('' if args.diff else '\n\n').join(shown), end='')
     checked = ', proved by Lean' if args.prove and loops else ''
     print(f'{len(loops)} rewritten{checked}, {len(declined)} declined', file=sys.stderr)

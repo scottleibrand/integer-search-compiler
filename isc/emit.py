@@ -7,7 +7,7 @@ all handled. Output needs neither this package nor Lean. Nothing is imported.
 import ast
 import copy
 import difflib
-from itertools import product
+from itertools import islice, product
 from math import prod
 from pathlib import Path
 import random
@@ -157,7 +157,12 @@ def assignment(s, env):
         name, value = s.targets[0].id, s.value
     else:
         raise Decline(f"unsupported statement '{ast.unparse(s).splitlines()[0][:60]}'", s)
-    return name, linear(value, env)
+    result = linear(value, env)
+    # A short chain of t = t + t can double the expanded tree at every
+    # assignment. Bound it before unparse, evaluation or Lean generation.
+    if next(islice(ast.walk(result[1]), 1024, None), None) is not None:
+        raise Decline('expanded temporary is too large', s)
+    return name, result
 
 
 def increment(s):
@@ -219,6 +224,8 @@ def read(fn):
         raise Decline('no loop', fn)
     s, rest = body[k], body[k+1:]
     if isinstance(s, ast.Return) and isinstance(s.value, ast.Call):
+        if rest:
+            raise Decline('extra statements after reduction', rest[0])
         return reduction(s.value, env, params)
     if not isinstance(s, (ast.For, ast.While)):
         raise Decline(f"unsupported statement '{ast.unparse(s).splitlines()[0][:60]}'", s)
@@ -476,6 +483,12 @@ def convert(fn, outer=frozenset(), *, int_only=False):
     # parameter that is only handed back on a miss can have any type.
     body, _ = body_of(fn)
     seen = [x.id for t in body for x in ast.walk(t) if isinstance(x, ast.Name)]
+    if loop.lists:
+        # Only the two iterator positions may read these parameters. In
+        # arithmetic, even cancelled terms can concatenate or repeat lists.
+        for p in set(loop.lists):
+            if seen.count(p) != loop.lists.count(p):
+                raise Decline('list parameter used outside iteration', fn)
     order = [a.arg for a in fn.args.posonlyargs+fn.args.args+fn.args.kwonlyargs]
     end = body[-1]
     handed = end.value.id if isinstance(end, ast.Return) and isinstance(end.value, ast.Name) else None
@@ -485,6 +498,10 @@ def convert(fn, outer=frozenset(), *, int_only=False):
     local = {a.arg for a in ast.walk(fn.args) if isinstance(a, ast.arg)} | stored(fn.body)     # includes *args
     clash = ({'type', 'int', 'list', 'tuple', 'all', 'max', 'sum', 'len', 'sorted', 'range'} & (outer | local) |
              {'bisect_left', 'bisect_right'} & local) & set(re.findall(r'\w+', code))
+    # A reduction can remove the source call entirely. Its binding still
+    # matters, since the isolated comparison uses the real built-in.
+    if isinstance(end, ast.Return) and isinstance(end.value, ast.Call):
+        clash |= {'sum'} & (local | outer)
     if clash or '*' in outer:
         raise Decline(f"rebinds {', '.join(sorted(clash)) or 'names through import *'}", fn)
     lines = ([f'from bisect import {helper}'] if helper else []) + setup + [f'return {value}']
@@ -495,7 +512,7 @@ def convert(fn, outer=frozenset(), *, int_only=False):
         if loop.ints:
             tests.append(' is '.join(f'type({p})' for p in loop.ints) + ' is int')
         for v in dict.fromkeys(loop.lists):
-            tests.append(f'type({v}) in (list, tuple) and all(type(v) is int for v in {v})')
+            tests.append(f'(type({v}) is list or type({v}) is tuple) and all(type(v) is int for v in {v})')
         loop.lines = ([f'if ({tests[0]}' if len(tests) > 1 else f'if {tests[0]}:'] +
                       [f'        and {t}' for t in tests[1:]] if tests else [])
         if len(tests) > 1:
@@ -717,6 +734,9 @@ def rewrite(source, *, function=None, int_only=False):
             loop = convert(fn, outer, int_only=int_only)
             splice(source, fn, loop, int_only)
             compare(fn, loop)
+        except (SyntaxError, ValueError, RecursionError, OverflowError) as why:
+            bad.append(dict(function=name, line=fn.lineno, reason=f'unsupported expression: {why}'))
+            continue
         except AssertionError as why:     # one bad reading must not end a scan
             bad.append(dict(function=name, line=fn.lineno, reason=f'failed its own test, please report: {why}'))
             continue
