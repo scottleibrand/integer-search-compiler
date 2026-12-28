@@ -2,7 +2,7 @@
 from fractions import Fraction
 from math import gcd, isfinite, lcm
 from time import monotonic
-from . import Model, blocked, changed, check, digest, order, require
+from . import Model, blocked, changed, check, digest, _order, require
 
 BIG = 2**61
 ROUNDED = 1_000_000
@@ -477,14 +477,15 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
         status, plan, bounds = search.run(cuts, deadline, workers)
         if plan and executable:
             try:
-                steps = order(snapshot, plan)
+                steps, cut = _order(snapshot, plan)
             except TimeoutError:
+                # New VMs can always be placed last, so only placed VMs decide the order.
                 steps = None
+                cut = {v: plan["assign"].get(v) for v in m.vms if m.current[v] is not None}
                 timeouts += 1
             if steps is None:
-                # New VMs can always be placed last, so only placed VMs decide the order.
                 rejected += 1
-                cuts.append({v: plan["assign"].get(v) for v in m.vms if m.current[v] is not None})
+                cuts.append(cut)
                 continue
             plan["steps"] = steps
         break

@@ -374,6 +374,16 @@ def order(snapshot, plan, budget=20_000):
     Return steps, or None when no such order exists. Swaps and detours through
     a third host are not tried. Raises TimeoutError past the search budget.
     """
+    return _order(snapshot, plan, budget)[0]
+
+
+def _order(snapshot, plan, budget=20_000):
+    """Return (steps, None), or (None, assignments that rule out any direct order).
+
+    The second value covers every VM that starts on a host of the blocked group.
+    Another plan that sends them to the same places can only add arrivals there,
+    so it has no direct order either.
+    """
     check(snapshot, {k: v for k, v in plan.items() if k != "steps"})
     m, a = Model(snapshot), plan["assign"]
     require(not m.pools, "steps do not support pools")
@@ -443,15 +453,16 @@ def order(snapshot, plan, budget=20_000):
         return False
 
     try:
-        for pending in components():
+        for pending in sorted(components(), key=len):     # Small groups settle quickly.
             dead.clear()
+            touched = {m.current[v] for v in pending} | {a[v] for v in pending}
             if not go():
-                return None
+                return None, {v: a.get(v) for v in m.vms if m.current[v] in touched}
     except RecursionError:
         raise TimeoutError("order search too deep") from None
     result = [dict(vm=v, to=a[v]) for v in steps+last]
     require(run_steps(m, result, plan["retired"]) == a, "internal order error")
-    return result
+    return result, None
 
 
 def blocked(snapshot, plan):

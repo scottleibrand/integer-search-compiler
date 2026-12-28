@@ -131,6 +131,15 @@ class Solve(unittest.TestCase):
         self.assertEqual(r["plan"]["assign"]["p"], "c")
         self.assertEqual(r["receipt"]["steps"], 2)
 
+    def test_deadlock_is_ruled_out_once(self):
+        """Unrelated VMs that move for free must not bring the same deadlock back."""
+        s = dict(CROSS, hosts=CROSS["hosts"] | hosts(**{f"x{i}": 10 for i in range(5)}), vms=dict(CROSS["vms"]))
+        for i in range(4):
+            s["vms"][f"f{i}"] = vm(1, f"x{i}", [f"x{j}" for j in range(5)], move_cost=0)
+        r = propose(s, 20, executable=True)
+        self.assertEqual((r["solver_status"], r["reason"], r["rejected_without_order"]),
+                         ("INFEASIBLE", "no executable order", 1))
+
     def test_next_plan(self):
         s = dict(hosts=hosts(a=10, b=20, c=40), vms=dict(n=vm(5)))
         self.assertEqual([r["plan"]["assign"]["n"] for r in propose_many(s)], ["c", "b", "a"])

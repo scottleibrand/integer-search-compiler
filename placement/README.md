@@ -81,7 +81,8 @@ For a fixed assignment, moves sharing a host form connected components.
 An arrival sees only the state of its destination, and a move changes only
 its two endpoints. After checking global constraints, the planner searches
 each component separately with one shared branch budget. A timeout is
-inconclusive. [Components.lean](Components.lean) proves the equivalence for
+inconclusive. `propose` rules out a blocked group once, whatever unrelated VMs
+do, since extra arrivals cannot unblock it. [Components.lean](Components.lean) proves the equivalence for
 independent transitions. The Python partition and host model remain trusted.
 
 Run `python bench_order.py` to try synthetic disjoint exchanges. For comparison,
