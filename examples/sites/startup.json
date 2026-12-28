@@ -1,0 +1,22 @@
+[
+  {
+    "cache": "built",
+    "bind_and_build_ns": 663134308,
+    "first_ns": 7095120
+  },
+  {
+    "cache": "hit",
+    "bind_and_build_ns": 37278923,
+    "first_ns": 3783151
+  },
+  {
+    "cache": "hit",
+    "bind_and_build_ns": 41155385,
+    "first_ns": 3288884
+  },
+  {
+    "cache": "hit",
+    "bind_and_build_ns": 38807524,
+    "first_ns": 3225449
+  }
+]

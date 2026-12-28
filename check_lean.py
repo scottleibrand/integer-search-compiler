@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parent
 STD = ['kernels/Family','kernels/Bounds','finite/Coverage','finite/Incremental','finite/Grid','finite/Batch','finite/Scatter','finite/Optimum',
        'finite/Elimination','finite/Dependencies','finite/Grouping','finite/Packed','finite/Ranges','finite/Cnf',
-       'loops/Reciprocal','loops/Variable','finite/Pairs','finite/RankTail','finite/Word','isc/Statistics','isc/Bridge']
+       'loops/Reciprocal','loops/Variable','finite/Pairs','finite/RankTail','finite/Word','isc/Statistics','isc/Bridge','pilot/Carry']
 
 
 def runner(lean, env):

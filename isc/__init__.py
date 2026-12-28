@@ -201,7 +201,7 @@ class Guarded:
                     function=fn.__qualname__, file_sha256=build.digest(path.read_bytes()),
                     site_sha256=build.digest(inspect.getsource(fn).encode()),
                     bytecode_sha256=build.digest(repr(matcher.signature(fn.__code__)).encode()),
-                    python=platform.python_version(), plugin=plugin, parameters=list(zip(params,kinds)),
+                    python=platform.python_version(), plugin=plugin, parameters=[list(pair) for pair in zip(params,kinds)],
                     bindings=self._match[1].bindings,
                     statement=f'dispatch{index}', proof=self.suite.report,
                     sdk_sha256={p.name:build.digest(p.read_bytes()) for p in
@@ -209,6 +209,21 @@ class Guarded:
                     assessment=assessment, rollback='use original callable',
                     trusted=['template and model correspondence','Python and worker bridge',
                              'toolchain and host','local plugins and cache'])
+
+    def matches_receipt(self, receipt):
+        """Compare a saved binding with the current live site. Timings are not identity."""
+        if not isinstance(receipt, dict):
+            return False
+        try:
+            current = self.receipt()
+        except (OSError, ValueError, TypeError):
+            return False
+        keys = set(current)-{'proof','assessment','revision'}
+        if any(receipt.get(k) != current[k] for k in keys):
+            return False
+        prior = receipt.get('proof')
+        return isinstance(prior,dict) and all(
+            prior.get(k) == v for k,v in current['proof'].items() if k != 'cache_hit')
 
     def __call__(self, *args, **kwargs):
         result = self.try_fast(*args, **kwargs)

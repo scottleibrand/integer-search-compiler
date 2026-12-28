@@ -33,6 +33,12 @@ def run(cache):
         assert not s.report['cache_hit']
         f=s.wrap(exceed)
         assert f.receipt()['plugin']=='rank_limit'
+        import json
+        saved=json.loads(json.dumps(f.receipt()))
+        assert f.matches_receipt(saved)
+        assert not f.matches_receipt(dict(saved,parameters=list(reversed(saved['parameters']))))
+        assert not f.matches_receipt(dict(saved,site_sha256='changed'))
+        assert not f.matches_receipt(dict(saved,proof=dict(saved['proof'],binary='changed')))
         assert f.check(True,2,3,4,1) is None
         assert f.check(0,0,0,0,-1)==0
         assert f.check(0,8,17000,10**30,0) is None

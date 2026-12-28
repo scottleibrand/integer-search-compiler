@@ -17,6 +17,7 @@ def main():
             cmd.add_argument('paths', nargs='+')
             cmd.add_argument('--profile', help='trusted cProfile file')
         if name == 'check':
+            cmd.add_argument("--fresh", action="store_true", help="bypass compiled worker cache")
             cmd.add_argument('--export', type=Path, help='new directory for standalone Lean source and receipt')
             cmd.add_argument('--only', nargs='+')
     args = p.parse_args()
@@ -28,7 +29,7 @@ def main():
     elif args.command == 'scan':
         result = scan(args.paths, profile=args.profile, extra=args.plugin)
     else:
-        with Suite(extra=args.plugin, only=args.only, strict=True) as s:
+        with Suite(extra=args.plugin, only=args.only, strict=True, cache=not args.fresh) as s:
             result = s.report
             if args.export:
                 args.export.mkdir()

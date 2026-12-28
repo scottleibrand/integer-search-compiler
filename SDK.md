@@ -34,7 +34,12 @@ python sdk_test.py
 The export directory must be new. The receipt records the Lean version,
 template hashes, generated Lean hash and axiom reports. It covers the suite,
 not a particular application file. Save the application revision and benchmark
-inputs alongside it. Check output never turns into an executable cache entry.
+inputs alongside it. Use `--fresh` for a clean replay. A private, user-owned cache reuses
+compiled workers across processes. It checks the code, template hashes,
+toolchain and platform identity, receipt and binary digest. Treat it as
+trusted local state. Bypass it with Suite(cache=False) or ISC_CACHE_DIR=off.
+The loader retains up to 32 worker entries. A cache hit reuses the original
+proof result. It does not independently replay the proof.
 
 ~~~python
 import isc
@@ -56,6 +61,42 @@ timeout is ten seconds. The fallback has no deadline. Close the suite using
 a context manager. For a search whose enumeration would be infeasible, use
 `first.try_fast(...)` and handle **None** explicitly. Zero is a valid answer.
 A failed optimization is never permission to start a multi-year search.
+
+## Check proposals, batch calls and pin the application
+
+~~~python
+from isc import Suite
+from examples.sites.port import exceed
+
+with Suite(only=['rank_limit'], strict=True) as suite:
+    f = suite.wrap(exceed)
+    assert f.check(1, 3, 4, 5, 1) == 1
+    assert f.check(2, 3, 4, 5, 1) is None
+    assert f.try_many([(3,4,5,1), (3,4,0,0)]) == [1,0]
+    site = f.receipt(revision="your-application-commit")
+    assert f.matches_receipt(site)
+~~~
+
+The candidate is separate from the source arguments. The rank checker
+derives its own cumulative values through the candidate. It proves the
+first strict crossing using monotonicity and the preceding count.
+Zero and no-hit are valid answers. A missing checker or a rejected proposal
+returns None. The batch method takes tuples of positional arguments and
+returns a list with None for each refusal. It sends one packet and waits
+for one complete, matching response. The timeout covers the batch.
+
+Save the JSON site receipt with benchmark results and caller-supplied
+revision. matches_receipt checks current code, bindings, toolchain,
+templates, executable and SDK identity, excluding timing, cache-hit status
+and the revision label. The label is metadata, not a verified VCS claim.
+
+[Real application trials](examples/sites/README.md) include two explicit
+adapters. Static scan reports them separately. Use `isc.Site(function)`
+only on reviewed matches. The signed-rank adapter can prepare multiple
+sizes with `site.prepare(sizes)` and release them with `site.prepare([])`.
+These are experimentally checked implementations with algebraic proofs,
+outside the automatic Lean worker. See also the separate
+[modeled assembly experiment](pilot/README.md).
 
 ## How to choose work
 
@@ -88,7 +129,11 @@ optimizing the existing native implementation was the better choice.
 ## Supported source shapes
 
 The matcher uses a structural Python AST comparison, allowing local and
-parameter renaming and an optional docstring. It accepts plain synchronous
+parameter renaming and an optional docstring. For built-in integer models
+it also recognizes reversed comparisons, swapped addition/multiplication
+operands, explicit zero-based unit ranges, simple accumulator assignment,
+and lists in place of generators under sum. These normalizations are part
+of the trusted frontend. It accepts plain synchronous
 functions without defaults, decorators, closures, variadic or keyword-only
 parameters. Templates describe the positional argument order. Globals such
 as range, sum and itertools.combinations must have the expected identities.
@@ -161,6 +206,15 @@ def fast (r : Request) : Int := ...
 theorem correct (r : Request) (h : guard r = true) :
     fast r = reference r := ...
 ~~~
+
+Plugin metadata can specify `"api": 2`. Version 1 templates still work.
+An optional [Check.lean](isc/rules/rank_limit/Check.lean) defines
+`check : Request → Int → Option Int` and a theorem
+`check_sound (r : Request) (x y : Int) (ok : check r x = some y) : y = reference r`.
+Include all safety guards inside check. The builder checks an indexed
+dispatch theorem for every such checker and enforces the same axiom policy.
+[Bridge](isc/Bridge.lean) supplies guarded composition, fallback and
+first-crossing lemmas. Authors still choose and connect the transformations explicitly.
 
 The SDK generates and checks that the attempted result with the reference as
 default equals the reference on every request. The worker runs only guard

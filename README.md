@@ -1,6 +1,6 @@
 # Integer Search Compiler
 
-[Agent SDK](SDK.md) · [Measured tradeoffs](examples/guarded/README.md) · [Add a Lean plugin](SDK.md#add-a-plugin)
+[Agent SDK](SDK.md) · [Application trials](examples/sites/README.md) · [Measured tradeoffs](examples/guarded/README.md) · [Add a Lean plugin](SDK.md#add-a-plugin)
 
 Compile a finite integer search from Python, find which inputs behave identically, and count or optimize without listing every assignment. Generate native CPU and GPU code for supported scan and recurrence loops.
 
