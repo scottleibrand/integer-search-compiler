@@ -9,7 +9,8 @@ from .bitsets import rows, decode, optimize
 
 class Search:
     """A snapshot of the input domains, score terms and constraints."""
-    def __init__(self, domains, *, score=None, where=None, budget=2_000_000, backend='auto', merge=True):
+    def __init__(self, domains, *, score=None, where=None, budget=2_000_000, backend='auto', merge=True,
+                 score_table=None):
         if backend not in ('auto', 'python', 'numpy'):
             raise ValueError('unknown arithmetic backend')
         if type(budget) is not int or budget < 1:
@@ -24,8 +25,12 @@ class Search:
         self.merge = merge
         self.sizes = tuple(map(len, self.domains))
         self.candidates = prod(self.sizes)
-        parse = Extract(self.domains, budget)
+        if score_table is not None and (score is None or type(score_table) is not dict):
+            raise ValueError('score_table requires a dictionary and a score function')
+        parse = Extract(self.domains, budget, score_table)
         self.scores = tuple(parse.terms(*body(score))) if score is not None else ()
+        self._keys = tuple(parse.keys) if score_table is not None else None
+        parse.score_table = None
         predicates = tuple(parse.predicates(*body(where))) if where is not None else ()
         self.gates = tuple(f for f in predicates if not isinstance(f, Limit))
         self.limits = tuple(f for f in predicates if isinstance(f, Limit))
@@ -48,6 +53,11 @@ class Search:
             return answer
         answer, self.stats = eliminate(self.domains, scores, self.gates, maximum, self.budget, self.backend, self.merge)
         return answer
+
+    def native(self, *, device='auto', workers=None):
+        """Compile this dense search shape to C++20 and optionally Metal."""
+        from .compiled import Native
+        return Native(self, device=device, workers=workers)
 
     def minimum(self):
         return self._solve(self.scores)

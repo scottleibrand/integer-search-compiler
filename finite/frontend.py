@@ -160,7 +160,9 @@ def projection(expr, arg, axes):
 
 
 class Extract:
-    def __init__(self, domains, budget):
+    def __init__(self, domains, budget, score_table=None):
+        self.score_table = score_table
+        self.keys = []
         self.domains = domains
         self.left = budget
         self.unroll = [budget]
@@ -193,6 +195,24 @@ class Extract:
         self.left -= prod(len(self.domains[i]) for i in axes)
         if self.left < 0:
             raise BudgetError('local tables exceed cell limit')
+        if self.score_table is not None and not predicate:
+            # Explicit dynamic scores keep the complete scope even when every
+            # value happens to be equal in the first frame.
+            if not (isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name)
+                    and env.get(node.value.id) is self.score_table):
+                raise ValueError('dynamic scores must all be direct reads from score_table')
+            parts = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
+            for part in parts:
+                if isinstance(part, (ast.Constant, ast.Name)):
+                    continue
+                if not (isinstance(part, ast.Subscript) and isinstance(part.value, ast.Name)
+                        and part.value.id == arg and isinstance(part.slice, ast.Constant)):
+                    raise ValueError('use fixed keys and individual assignment coordinates')
+            fn = compile(ast.fix_missing_locations(ast.Expression(node.slice)), '<key>', 'eval')
+            keys = tuple(eval(fn, env, {arg:dict(zip(axes,xs))})
+                         for xs in product(*(self.domains[i] for i in axes)))
+            self.keys.append(keys)
+            return Factor(axes, tuple(map(index, map(self.score_table.__getitem__, keys))))
         projected = projection(node, arg, axes)
         if projected:
             rep, run = projected

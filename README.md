@@ -27,6 +27,10 @@ python3 -B period_demo.py
 
 For a chain of 96 decisions with three choices each, the planner finds the minimum, counts ties and recovers a witness using 858 join cells. On a real radar case it grouped 864,000 assignments into 175,616 classes and preserved the 164,966 optimal assignments. That saved time on the larger case and cost time on the smaller one. A separate whole-period counter computes the exact histogram for the bundled 249-prime filter using 17 states. [Lean checks the recurrence](finite/Coverage.lean).
 
+## Reuse a compiled search across edits
+
+[Compile a dense finite plan](finite/NATIVE.md) with `plan.native()` and change costs without rebuilding the program. The native runtime recomputes equivalent inputs, counts tied optima and returns the first witness in input order. For synthetic one-entry changes to the larger radar example, the median CPU edit and solve took 0.341 ms with grouping, 1.186 ms without it and 1.394 ms with the handwritten control. The initial native build cost 3.52 seconds on the test Mac. [Replay the comparisons](bench_native.py).
+
 ## CPU and GPU selection
 
 The default suite detects usable Apple Metal support at build and run time. It runs the optimized CPU paths everywhere and adds Metal comparisons when available. The integrated route and recurrence engines use C++20 threads on Linux. Their GPU path uses Metal on Apple hardware. Use `--cpu-only` to exclude Metal at build time or `--metal` on the standalone suite to require it. [Backend checks and measurements](kernels/replays/README.md) cover automatic detection, hidden devices and portable CPU execution.
@@ -39,7 +43,7 @@ For a stream, `adaptive run 0` starts immediately on CPU with any applicable cac
 
 | Input | What the compiler does | Examples |
 |---|---|---|
-| Pure Python sums and predicates over finite domains | Extracts tables, groups equivalent values, counts, returns witnesses and solves min/max with ties | [Python and optional NumPy](finite/README.md) |
+| Pure Python sums and predicates over finite domains | Extracts tables, groups equivalent values, counts, returns witnesses and solves min/max with ties | [Python and optional NumPy](finite/README.md) · [Native CPU and Metal](finite/NATIVE.md) |
 | Integer expressions with requested outputs | Tracks needed residues and capped prime exponents, then generates Python | [Scalar evaluator](views.py) |
 | Prime-power divisibility loops | Builds residue tables, emits native filters or computes complete-period counts | [Search loop](loops/README.md) · [Comparison](loops/RESULTS.md) |
 | Independent cases or a table of successive decisions | Emits CPU and Metal code, bounds previous-row storage and checks which cases can reuse an answer | [Four workloads](kernels/README.md) · [Benchmarks](kernels/RESULTS.md) |

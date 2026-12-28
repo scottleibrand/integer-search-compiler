@@ -21,13 +21,13 @@ def main():
     with TemporaryDirectory() as td:
         d = Path(td)/'compiler'
         shutil.copytree(root, d, ignore=shutil.ignore_patterns('.git', '.lake', '*.txt', '__pycache__'))
-        for path in ('test.py', 'finite_test.py', 'period_demo.py', 'batch_cli_test.py', 'loops/batch_test.py',
+        for path in ('test.py', 'finite_test.py', 'native_test.py', 'period_demo.py', 'batch_cli_test.py', 'loops/batch_test.py',
                      'loops/test.py', 'kernels/test.py', 'kernels/family_test.py'):
             print('Checking', path, flush=True)
             cmd = [sys.executable, '-E', '-s', '-B', path]
-            if args.metal and path in ('loops/test.py','kernels/family_test.py'):
+            if args.metal and path in ('native_test.py','loops/test.py','kernels/family_test.py'):
                 cmd.append('--metal')
-            if args.cpu_only and path in ('loops/test.py','kernels/family_test.py'):
+            if args.cpu_only and path in ('native_test.py','loops/test.py','kernels/family_test.py'):
                 cmd.append('--cpu-only')
             subprocess.run(cmd, cwd=d, check=True, env=env)
         route_cmd=[sys.executable,'-E','-s','-B','loops/bench.py','1','4','47','888','12',
