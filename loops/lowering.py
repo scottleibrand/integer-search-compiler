@@ -127,6 +127,11 @@ class Plan:
             self.rows.append((q,(1<<32)//q,*w,off if i<self.split else 0,bias))
         if len(qs)*48>65536:raise ValueError('constant buffer too large')
 
+    def period(self, valid=None, *, budget=200_000):
+        """Exact counts and witnesses over one complete residue period."""
+        from finite.coverage import period_summary
+        return period_summary(self, valid, budget)
+
     def lookup_code(self):
         return ('1u<<lut[t[k].offset+r]' if self.index else 'lut[t[k].offset+r]')
 

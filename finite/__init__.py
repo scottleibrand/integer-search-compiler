@@ -1,0 +1,81 @@
+"""Compile finite integer searches. See README.md for the supported Python subset."""
+from math import prod
+from .frontend import Extract, Limit, BudgetError, body
+from .solve import eliminate, Answer
+from .bitsets import rows, decode
+
+
+class Search:
+    """A snapshot of the input domains, score terms and constraints."""
+    def __init__(self, domains, *, score=None, where=None, budget=2_000_000, backend='auto'):
+        if backend not in ('auto', 'python', 'numpy'):
+            raise ValueError('unknown arithmetic backend')
+        if type(budget) is not int or budget < 1:
+            raise ValueError('invalid cell budget')
+        self.domains = tuple(tuple(d) for d in domains)
+        if any(not d for d in self.domains):
+            raise ValueError('each domain must be nonempty')
+        self.budget = budget
+        self.backend = backend
+        self.sizes = tuple(map(len, self.domains))
+        self.candidates = prod(self.sizes)
+        parse = Extract(self.domains, budget)
+        self.scores = tuple(parse.terms(*body(score))) if score is not None else ()
+        predicates = tuple(parse.predicates(*body(where))) if where is not None else ()
+        self.gates = tuple(f for f in predicates if not isinstance(f, Limit))
+        self.limits = tuple(f for f in predicates if isinstance(f, Limit))
+        self.terms = self.scores + self.gates + tuple(f for r in self.limits for f in r.terms)
+        self._masks = None
+        self.stats = {}
+
+    def explain(self):
+        return dict(candidates=self.candidates, terms=len(self.terms),
+                    retained_cells=sum(len(f.values) for f in self.terms),
+                    axes=[f.axes for f in self.terms],
+                    representations=sorted({f.representation for f in self.terms}), **self.stats)
+
+    def _solve(self, scores, maximum=False):
+        if self.limits:
+            raise ValueError('use count(), exists(), first() or matches() for additive limits')
+        answer, self.stats = eliminate(self.domains, scores, self.gates, maximum, self.budget, self.backend)
+        return answer
+
+    def minimum(self):
+        return self._solve(self.scores)
+
+    def maximum(self):
+        return self._solve(self.scores, True)
+
+    def count(self):
+        if self.limits:
+            return sum(mask.bit_count() for mask in self._bits()[0])
+        return self._solve(()).count
+
+    def exists(self):
+        if self.limits:
+            return any(self._bits()[0])
+        return self._solve(()).count != 0
+
+    def first(self):
+        """One witness, in elimination tie order unless using the ordered split."""
+        if self.limits:
+            return next(self.matches(), None)
+        return self._solve(()).witness
+
+    def _bits(self):
+        if self._masks is None:
+            self._masks = rows(self.sizes, self.gates, self.limits, self.budget)
+        masks, width, self.stats = self._masks
+        return masks, width
+
+    def matches(self):
+        """Enumerate survivors in product order if the packed output fits."""
+        masks, width = self._bits()
+        for i, mask in enumerate(masks):
+            while mask:
+                bit = mask & -mask
+                yield decode(self.domains, i*width + bit.bit_length()-1)
+                mask -= bit
+
+
+compile_search = Search
