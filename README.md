@@ -6,7 +6,7 @@ Suppose you have 26 bus timetables and one trip price changes. Which schedules d
 
 ## Count exact tails without enumerating the sample space
 
-[Rank-test benchmarks](examples/exact_ranks/) cover SciPy and ASV, including an independently checked 1% threshold for eight ranks against a billion. [Dice examples](examples/dice/) show the same [range-sum compiler](finite/SUMS.md) on independent choices. Use the exact-rank example for untied observations only.
+[Rank-test benchmarks](examples/exact_ranks/) cover SciPy and ASV, including an independently checked 1% threshold for eight ranks against a billion. [Dice examples](examples/dice/) show the same [range-sum compiler](finite/SUMS.md) on independent choices. For a single short tail, [count_box_le](finite/SUMS.md#a-single-ordered-sum-query) stops at the requested cutoff. [Lean checks the recurrence and truncation](finite/RankTail.lean). Use the exact-rank example for untied observations only.
 
 ## Quick start
 

@@ -1,9 +1,10 @@
 """Exact tie-free Mann-Whitney counts. Standard library plus finite."""
 
 from fractions import Fraction
+from math import comb
 from operator import index
 
-from finite import compile_sum
+from finite import compile_sum, count_box_le
 
 
 def distribution(m, n):
@@ -28,6 +29,16 @@ def probability(plan, u, alternative="two-sided"):
     else:
         raise ValueError("unknown alternative")
     return Fraction(min(value, plan.total), plan.total)
+
+
+def two_sided(m, n, u):
+    """One exact tie-free two-sided probability from a known U statistic."""
+    m, n, u = index(m), index(n), index(u)
+    if m < 1 or n < 1 or not 0 <= u <= m * n:
+        raise ValueError("need positive sample sizes and U in support")
+    tail = count_box_le(m, n, min(u, m * n - u))
+    total = comb(m + n, m)
+    return Fraction(min(2 * tail, total), total)
 
 
 def critical(plan, alpha):

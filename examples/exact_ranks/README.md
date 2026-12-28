@@ -11,11 +11,11 @@ Run from the repository root. No packages are needed to work from a known U stat
 ~~~sh
 PYTHONPATH=.:examples/exact_ranks python3 -B - <<'PY'
 from fractions import Fraction
-from ranks import distribution, probability, critical
+from ranks import distribution, probability, critical, two_sided
 plan = distribution(8, 10**9)
 print(plan.total, plan.period, len(plan.table))
 print(critical(plan, Fraction(1, 100)))  # 1947336735
-print(probability(distribution(3, 21), 0))  # 1/1012
+print(two_sided(3, 21, 0))  # 1/1012 from a single short tail
 PY
 ~~~
 
@@ -67,11 +67,26 @@ Take three timings 0.98, 1.00, 1.02. Compare them with n timings starting at 2.0
 | 21 | 0.00596780 | no | 1/1,012 |
 | 100 | 0.00326372 | no | 2/176,851 |
 
+The [ASV 0.6.6 table replay](asv_compare.py) uses asv-runner 0.3.2 to compute summary statistics and ASV's own `Compare.print_table` at factor 2 with raw samples. The [output](results/asv-compare.log) marks the 2.09× slowdown at n=20 with a plus. At n=21 it prints ~2.10 and returns `worsened=False`. These are constructed samples. This exercises the comparison logic without launching a benchmark or reading a user's history.
+
 At U=0 the exact probability is just twice the reciprocal binomial coefficient. The observation goes beyond complete separation. Across 1,600 sample-size pairs reaching ASV's U-test branch for m=2…8 and n=21…250, 1,587 had different rejection boundaries. All changes in this grid were conservative. These are counts of **sample-size pairs**. They give no estimate of the percentage of real benchmarks affected. For 5 × 100 the lower cutoff rises from 44 to 59, and 133,672 of 96,560,646 equiprobable labelings change decision. No real regression rate is inferred.
 
 [Full boundary audit](results/asv.csv) · [Pinned ASV replay](asv_replay.py) · [Measurements](results/asv.jsonl). For each cutoff we ran the actual is_different code at the boundary and just beyond it, checking the exact probabilities against an independent direct prefix recurrence. Each CSV entry counts disagreeing labelings under a continuous exchangeable null. Comparisons below ASV's minimum sample guard and its confidence-interval fallback are excluded.
 
 At 5 × 64 the compiled exact call took 109 µs against 22,980 µs with ASV's exact recursion and 22 µs for its default approximation. The simple Python prefix control took 24 µs. These are medians over seven rounds at U = floor(mn/5), clearing the count caches. All methods used ASV's pair counting. For maintainers, the short prefix recurrence is the best first experiment for this range. The large-unbalanced compiler is more useful for much larger samples. Changing the test's cutoff is a separate policy decision.
+
+### How much work does an exact comparison need?
+
+The new [one-shot count](../../finite/SUMS.md#a-single-ordered-sum-query) stops at the observed lower-tail U. The [Lean proof](../../finite/RankTail.lean) checks the recurrence and row cutoff against enumeration for arbitrary sample sizes. It also checks transposition and reflection. The statistical choice of test and the Python implementation remain separate.
+
+| Samples | ASV auto | ASV exact | Full plan | One-shot exact | Simple exact control |
+|---|---:|---:|---:|---:|---:|
+| 3 × 20 | 564 | 577 | 20.8 | 5.5 | 4.4 |
+| 3 × 21 | 3.2 | 638 | 18.4 | 5.0 | 4.1 |
+| 5 × 64 | 18.6 | 25,666 | 104.5 | 38.8 | 28.6 |
+| 8 × 64 | 43.9 | 80,392 | 205.0 | 78.6 | 62.0 |
+
+[New measurements](results/asv-one-shot.jsonl) in microseconds, medians over 25 rounds rotating the order, same inputs as the earlier seven-round comparison, CPython 3.12.14 with site packages disabled. All five include ASV's pair counting and start with count caches cleared. ASV auto uses exact recursion on the first row and the normal approximation on the others. The simple exact control is faster than building a general plan or calling the new API here. A dependency-free implementation is a practical option for ASV. The one-shot path is 2.6–3.8× faster than the full compiler plan in this run. All three integer methods agreed at the audited boundaries on the 1,600-shape grid.
 
 ## Reproduce
 
@@ -88,4 +103,6 @@ python3 -B "$d/replay.py"
 curl -fL https://raw.githubusercontent.com/airspeed-velocity/asv/23212850c16652cca6e509b3b08c157e9639009e/asv/_stats.py -o /tmp/isc-asv-stats.py
 python3 -B -S "$d/asv_replay.py" /tmp/isc-asv-stats.py /tmp/isc-asv.csv
 diff -u "$d/results/asv.csv" /tmp/isc-asv.csv
+# Optional table check with asv==0.6.6 and asv-runner==0.3.2 installed
+python3 -B "$d/asv_compare.py"
 ~~~

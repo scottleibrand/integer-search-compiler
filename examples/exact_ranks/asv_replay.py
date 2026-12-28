@@ -11,7 +11,7 @@ from pathlib import Path
 from statistics import median
 from time import perf_counter_ns as timer
 
-from ranks import distribution, probability
+from ranks import distribution, probability, two_sided
 
 from finite.sums import _table
 
@@ -60,6 +60,11 @@ def bench(asv, m, n):
         assert ties == 0
         return probability(distribution(m, n), u)
 
+    def one_shot():
+        u, ties = asv.mann_whitney_u_u(x, y)
+        assert ties == 0
+        return two_sided(m, n, u)
+
     def auto():
         return asv.mann_whitney_u(x, y)[1]
 
@@ -68,9 +73,12 @@ def bench(asv, m, n):
 
     reference = prefix(m, n, k)
     ns = {}
-    for r in range(7):
-        fns = [direct, compiled, auto, exact]
-        for f in fns[:: 1 if r % 2 else -1]:
+    # Balance which method runs just after the much larger ASV memo.
+    fns = [direct, compiled, one_shot, auto, exact]
+    for r in range(5 * len(fns)):
+        i = r % len(fns)
+        order = fns[i:] + fns[:i]
+        for f in order[:: 1 if (r // len(fns)) % 2 else -1]:
             asv._mann_whitney_u_memo.clear()
             _table.cache_clear()
             start = timer()
@@ -78,17 +86,17 @@ def bench(asv, m, n):
             ns.setdefault(f.__name__, []).append(timer() - start)
             if f == exact or (f == auto and n <= 20):
                 assert math.isclose(val, float(reference), abs_tol=1e-12)
-            if f in (direct, compiled):
+            if f in (direct, compiled, one_shot):
                 assert val == reference
     print(
         json.dumps(
-            dict(
-                m=m,
-                n=n,
-                k=k,
-                ns=ns,
-                median_us={k: median(v) / 1000 for k, v in ns.items()},
-            )
+            {
+                "m": m,
+                "n": n,
+                "k": k,
+                "ns": ns,
+                "median_us": {k: median(v) / 1000 for k, v in ns.items()},
+            }
         ),
         flush=True,
     )
@@ -126,20 +134,22 @@ def sweep(asv, dest):
                     continue  # ASV may use its CI fallback here
                 sd = math.sqrt(m * n * (m + n + 1) / 12)
 
-                def normal(k):
+                def normal(k, m=m, n=n, sd=sd):
                     return math.erfc((m * n / 2 - k) / (math.sqrt(2) * sd)) < float(
                         ALPHA
                     )
 
                 end = m * n // 2
                 auto = last_true(end, normal)
-                exact = last_true(end, lambda k: probability(plan, k) < ALPHA)
+                exact = last_true(
+                    end, lambda k, plan=plan: probability(plan, k) < ALPHA
+                )
                 for k in {auto, auto + 1, exact, exact + 1}:
                     if k < 0:
                         continue
                     a, b = samples(m, n, k)
                     assert asv.is_different(a, b, {}, {}) == (k <= auto)
-                    assert prefix(m, n, k) == probability(plan, k)
+                    assert prefix(m, n, k) == probability(plan, k) == two_sided(m, n, k)
                 a, b = sorted((auto, exact))
                 count = 2 * (
                     plan.count_le(plan.minimum + b) - plan.count_le(plan.minimum + a)
@@ -154,12 +164,12 @@ if __name__ == "__main__":
         y = [2 + j / 100 for j in range(n)]
         print(
             json.dumps(
-                dict(
-                    n=n,
-                    asv=asv.mann_whitney_u(x, y)[1],
-                    flag=asv.is_different(x, y, {}, {}),
-                    exact=str(probability(distribution(3, n), 0)),
-                )
+                {
+                    "n": n,
+                    "asv": asv.mann_whitney_u(x, y)[1],
+                    "flag": asv.is_different(x, y, {}, {}),
+                    "exact": str(probability(distribution(3, n), 0)),
+                }
             )
         )
     for m, n in ((3, 20), (3, 21), (5, 64), (8, 64)):

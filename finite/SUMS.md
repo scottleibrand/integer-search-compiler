@@ -47,3 +47,25 @@ This is the standard generating-function approach to restricted partitions. The 
 The default two-million-unit budget limits planning work and the intermediate tables have a 100,000-cell ceiling. Coprime steps or many distinct widths can exhaust the budget. The explicit API raises BudgetError in that case. These plans count outcomes only. They do not generate sorted witnesses or replace optimization, GPU or arbitrary constraint solvers.
 
 [Implementation](sums.py) · [Tests](../sums_test.py) · [Exact rank tests](../examples/exact_ranks/) · [Dice thresholds](../examples/dice/)
+
+## A single ordered-sum query
+
+`count_box_le(m, n, k)` counts partitions of size at most k inside an m by n rectangle. This is also the number of m-element subsets of `range(m+n)` with sum at most k + m(m−1)/2. Write X at each selected position, Y elsewhere. The number of Ys before each X is its zero-based position minus the number of earlier Xs. Summing gives the excess above the minimum. For a nondecreasing tuple of m values from 0 through n, use its sum directly as k.
+
+~~~python
+from finite import count_box_le
+assert count_box_le(3, 21, 0) == 1
+assert count_box_le(10**12, 10**15, 3, budget=12) == 7
+~~~
+
+When only the lower tail is needed a full plan can be wasteful or exceed the budget. Let F(i,j) count words with i Xs, n Ys and at most j pairs Y before X. Start with a row of ones and treat entries left of zero as zero. The next row is determined by
+
+~~~text
+F(i,j) = F(i−1,j) + F(i,j−i) − F(i−1,j−n−i).
+~~~
+
+Compute left to right. Before j reaches n+i the shifted subtraction vanishes. When i exceeds k, every entry through k stays unchanged. Transpose the rectangle to put the shorter dimension first. A prefix uses at most two rows of k+1 integers and O((k+1) min(m,n,k)) arithmetic operations. The second example only needs three rows of updates on four entries. It never computes the enormous total number of words.
+
+For an upper-tail query the compiler subtracts the prefix at mn−k−1 from the total. For the resulting lower tail the planner tries a budgeted prefix through k=128, then compares prefix length against period storage. It retains the reusable compiler's periodic method for large cutoffs with a small period. The dispatch threshold is a heuristic. The cell limits do not bound the bit cost of large integers. Upper tails and probabilities may still require a large binomial coefficient. Use `compile_sum` for repeated queries over the same support.
+
+[RankTail.lean](RankTail.lean) proves the recurrence, transposition and truncation against enumeration of all label-word scores for arbitrary natural dimensions and cutoffs (`RankTail.certified`). It also proves the reflected calculation from the total number of words (`RankTail.upper`). Lean 4.35 with Std reports only propext, Classical.choice and Quot.sound. Run `lean -DwarningAsError=true finite/RankTail.lean` from the repository root. The proof covers the mathematical algorithm. Python indexing, dispatch, the periodic method, library binomial computation and statistical assumptions are outside its scope.

@@ -12,7 +12,7 @@ root = Path(__file__).resolve().parent
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--lean', type=Path, help='also check the Std-only family and coverage proofs')
+    parser.add_argument('--lean', type=Path, help='also check the Std-only family, coverage and rank proofs')
     backend=parser.add_mutually_exclusive_group()
     backend.add_argument('--metal', action='store_true', help='require the Metal scan on macOS')
     backend.add_argument('--cpu-only', action='store_true', help='build without Metal')
@@ -46,7 +46,7 @@ def main():
         if args.metal and 'mask audit 8 passed' not in result.stdout:
             raise RuntimeError('missing Metal route audit')
         if args.lean:
-            for proof in ('kernels/Family.lean', 'finite/Coverage.lean'):
+            for proof in ('kernels/Family.lean', 'finite/Coverage.lean', 'finite/RankTail.lean'):
                 subprocess.run([args.lean.resolve(), '-DwarningAsError=true', proof], cwd=d, check=True, env=env)
         for path in ('emit.py', 'loops/batch.py', 'loops/bench.py', 'kernels/run.py', 'kernels/stream.py'):
             subprocess.run([sys.executable, '-E', '-s', '-B', path, '--help'],

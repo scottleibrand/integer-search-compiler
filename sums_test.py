@@ -5,7 +5,7 @@ from itertools import combinations, combinations_with_replacement, product
 from math import comb
 from random import Random
 
-from finite import BudgetError, compile_search, compile_sum
+from finite import BudgetError, compile_search, compile_sum, count_box_le
 from finite.sums import _table, _table_python
 
 
@@ -34,7 +34,7 @@ def automatic():
     for b in range(-12, 15):
 
         def where(x):
-            return sum([x[0], -2 * x[1], 3 * x[1], 3]) < b
+            return sum([x[0], -2 * x[1], 3 * x[1], 3]) < b  # noqa: B023 - compiled within this iteration
 
         ds = [range(-4, 6, 2), range(3, -5, -2), [7, 11, 11]]
         plan = compile_search(ds, where=where)
@@ -64,7 +64,43 @@ def automatic():
     assert plan.explain()["method"] == "periodic-sum"
 
 
+def boxes():
+    for m in range(9):
+        for n in range(10):
+            f = Counter(
+                sum(x) - m * (m - 1) // 2 for x in combinations(range(m + n), m)
+            )
+            running = 0
+            for k in range(-1, m * n + 2):
+                running += f[k]
+                assert count_box_le(m, n, k) == running
+    # Cross both dispatch thresholds and exercise numerator subtraction,
+    # fallback to periodic storage, and reflection around the midpoint.
+    for m, n in [(4, 300), (8, 450), (12, 100), (11, 801), (8, 10**9)]:
+        plan = compile_sum([range(m + n)] * m, order="strict")
+        for k in (0, 1, 127, 128, 129, n + 2, m * n // 2, m * n - 2):
+            expected = plan.count_le(plan.minimum + k)
+            assert count_box_le(m, n, k) == count_box_le(n, m, k) == expected
+    assert count_box_le(10**12, 10**15, 3, budget=12) == 7
+    assert count_box_le(200, 10**8, 200 * 10**8 - 4) == comb(200 + 10**8, 200) - 7
+    for args in [(-1, 2, 3, 10), (1, -2, 3, 10), (1, 2, 0, 0)]:
+        try:
+            count_box_le(*args[:3], budget=args[3])
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(args)
+    for m, n, k in [(10**12, 10**15, 3), (12, 10**6, 1000), (30, 31, 930)]:
+        try:
+            count_box_le(m, n, k, budget=11)
+        except BudgetError:
+            pass
+        else:
+            raise AssertionError("missing box budget guard")
+
+
 def main():
+    boxes()
     rng = Random(107)
     for _ in range(130):
         ds = []

@@ -6,7 +6,7 @@ from itertools import combinations
 from math import comb
 
 from boundaries import verify
-from ranks import distribution, probability
+from ranks import distribution, probability, two_sided
 
 
 def run():
@@ -26,6 +26,7 @@ def run():
                 assert probability(p, u, "less") == less
                 assert probability(p, u, "greater") == greater
                 assert probability(p, u) == min(1, 2 * min(less, greater))
+                assert two_sided(m, n, u) == probability(p, u)
     print("Exact tails agree for all U on 72 small shapes")
 
 

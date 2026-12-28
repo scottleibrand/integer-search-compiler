@@ -92,17 +92,23 @@ class SumPlan:
         return self.count_le(value) - self.count_le(value - 1)
 
 
+def _bounded_period(weights, cells):
+    degree = len(weights)
+    period = 1
+    for w in weights:
+        period = lcm(period, w)
+        if period * (degree + 1) > cells:
+            break
+    return period
+
+
 def _compile(lo, hi, total, stride, weights, widths, budget):
     last = (hi - lo) // (2 * stride)
     weights = tuple(sorted(weights))
     widths = tuple(widths)
     degree = len(weights)
     cells = min(budget, 100_000)
-    period = 1
-    for w in weights:
-        period = lcm(period, w)
-        if period * (degree + 1) > cells:
-            break
+    period = _bounded_period(weights, cells)
     period_cells = period * (degree + 1)
     if last + 1 < period_cells and last + 1 <= cells and degree * (last + 1) <= budget:
         # A small support is cheaper to tabulate. Each factor multiplies
@@ -201,6 +207,74 @@ def compile_sum(domains, *, order="free", budget=2_000_000):
     return _compile(
         lo, hi, comb(m + n, m), stride, range(1, m + 1), range(n + 1, n + m + 1), budget
     )
+
+
+def _box_prefix(m, n, k):
+    # Entry j after row i counts words with i Xs and n Ys with at most
+    # j pairs Y before X. No row i > k can change this prefix.
+    row = [1] * (k + 1)
+    for i in range(1, min(m, k) + 1):
+        shift = n + i
+        # Most short tails never need a shifted subtraction.
+        if shift > k:
+            for j in range(i, k + 1):
+                row[j] += row[j - i]
+        else:
+            prev = row
+            row = prev.copy()
+            for j in range(i, shift):
+                row[j] += row[j - i]
+            for j in range(shift, k + 1):
+                row[j] += row[j - i] - prev[j - shift]
+    return row[k]
+
+
+def count_box_le(m, n, k, *, budget=2_000_000):
+    """Count partitions of size <= k inside an m by n rectangle.
+
+    Equivalently, count increasing selections of m ranks from range(m+n)
+    with sum <= k + m*(m-1)//2. This one-shot query can stop at k even
+    when compiling the whole support with compile_sum would exceed budget.
+    """
+    m, n, k = index(m), index(n), index(k)
+    if m < 0 or n < 0:
+        raise ValueError("negative box dimension")
+    if type(budget) is not int or budget < 1:
+        raise ValueError("invalid cell budget")
+    if k < 0:
+        return 0
+    if m > n:
+        m, n = n, m
+    if not m or not k:
+        return 1
+    span = m * n
+    other = span - k - 1
+    if other < k:
+        if m > budget:
+            raise BudgetError("total exceeds dimension budget")
+        complement = count_box_le(m, n, other, budget=budget)
+        return comb(m + n, m) - complement
+
+    # A single short query needs no plan, numerator shifts or binomial
+    # total. For longer queries compare prefix length to period storage.
+    cells = min(budget, 100_000)
+    fits = k < cells and min(m, k) * (k + 1) <= budget
+    if fits and k <= 128:
+        return _box_prefix(m, n, k)
+    if m > cells:
+        if fits:
+            return _box_prefix(m, n, k)
+        raise BudgetError("no affordable box prefix or period")
+    weights = range(1, m + 1)
+    size = (m + 1) * _bounded_period(weights, cells)
+    if fits and (k + 1 <= size or m * size > budget):
+        return _box_prefix(m, n, k)
+    if size > cells or m * size > budget:
+        raise BudgetError("no affordable box prefix or period")
+    plan = _compile(
+        0, span, comb(m + n, m), 1, weights, range(n + 1, n + m + 1), budget
+    )
+    return plan.count_le(k)
 
 
 def count_progressions(rule, sizes, budget):
