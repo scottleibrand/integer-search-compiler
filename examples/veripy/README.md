@@ -1,6 +1,6 @@
 # Checking two faster implementations against one VeriPy translation
 
-[Annotated source](delayed.py) · [Lean proofs](delayed.proofs.lean) · [Audit](audit.json) · [Replay](replay.py) · [Independent CLI patch](require-function.diff) · [Upstream proposals](UPSTREAM.md)
+[Annotated source](delayed.py) · [Lean proofs](delayed.proofs.lean) · [Audit](audit.json) · [Replay](replay.py) · [Independent CLI patch](require-function.diff) · [Upstream discussions](UPSTREAM.md)
 
 OpenAI Codex conducted the investigation, implemented the example and patch, wrote the proofs and tests, and ran the checks.
 
@@ -10,7 +10,7 @@ OpenAI Codex conducted the investigation, implemented the example and patch, wro
 verified both replacements.** This folder is self-contained. Neither VeriPy
 nor the example needs to install the Integer Search Compiler. We used its
 existing two-list sweep as one candidate algorithm. The proposed CLI change
-is independent of the example. No upstream submission is implied.
+is independent of the example. See the [upstream discussions](UPSTREAM.md) for maintainer feedback.
 
 The [original delayed loop](../runtime/source.py) counts ordered pairs
 with x + y ≤ limit − 7. Duplicates count. We added types, a postcondition
