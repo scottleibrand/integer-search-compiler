@@ -173,6 +173,29 @@ theorem port (xs ys : List Int) (k : Int) :
       Kernel.count (cutoff k) (xs.map X) (ys.map Y) := by
   simp [source, oneRow, Kernel.count, Function.comp_def]
 
+theorem sortedPort (xs ys order : List Int) (k : Int) (perm : (ys.map Y).Perm order) :
+    source lhs rhs strict xs ys k =
+    ((xs.map X).map fun x => below order (cutoff k - x)).sum := by
+  rw [port]
+  unfold Kernel.count
+  apply congrArg List.sum
+  apply List.map_congr_left
+  intro x _
+  rw [← ordered _ _ _ perm]
+  unfold Kernel.row below
+  have cmp : (fun y : Int => decide (x+y ≤ cutoff k)) =
+      (fun y : Int => decide (y ≤ cutoff k-x)) := by
+    funext y
+    simp [show x+y ≤ cutoff k ↔ y ≤ cutoff k-x by omega]
+  rw [cmp]
+
+theorem histogramPort (xs ys : List Int) (k : Int) (a b : Bins)
+    (ha : represents a (xs.map X)) (hb : represents b (ys.map Y)) :
+    source lhs rhs strict xs ys k =
+    weighted a (fun x => weighted b (fun y => price (cutoff k) (x+y))) := by
+  rw [compressed _ _ _ _ ha hb]
+  exact sortedPort xs ys _ k (List.Perm.refl _)
+
 theorem sharedPort (xs ys : List Int) (k : Int) (width : Nat) :
     let r : Request := #[xs.map X, ys.map Y, [cutoff k]]
     Kernel.consume r (Kernel.prepare (Kernel.demand r).1 width) =
@@ -183,6 +206,8 @@ theorem sharedPort (xs ys : List Int) (k : Int) (width : Nat) :
   rfl
 #print axioms translated
 #print axioms port
+#print axioms sortedPort
+#print axioms histogramPort
 #print axioms sharedPort
 """
 
@@ -196,6 +221,6 @@ def verify(fn, lean='lean'):
                              capture_output=True, text=True, timeout=90)
         if run.returncode:
             raise RuntimeError((run.stdout+run.stderr)[-2200:])
-        build.validate(dict(statements=['translated', 'port', 'sharedPort'],
+        build.validate(dict(statements=['translated', 'port', 'sortedPort', 'histogramPort', 'sharedPort'],
                             proofs=run.stdout.splitlines()))
     return build.digest(text.encode())

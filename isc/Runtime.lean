@@ -137,3 +137,68 @@ theorem histogram (xs ys : List Int) (t : Int) :
 #print axioms histogram
 #print axioms splitCount
 end PairSource
+
+namespace PairSource
+abbrev Bins := List (Int × Nat)
+
+def weighted (bins : Bins) (f : Int → Nat) :=
+  (bins.map fun b => b.2 * f b.1).sum
+
+def represents (bins : Bins) (xs : List Int) : Prop :=
+  ∀ f, weighted bins f = (xs.map f).sum
+
+theorem combine (x : Int) (a b : Nat) (xs : Bins) (f : Int → Nat) :
+    weighted ((x,a)::(x,b)::xs) f = weighted ((x,a+b)::xs) f := by
+  simp [weighted, Nat.add_mul, Nat.add_assoc]
+
+theorem reorder {a b : Bins} (p : a.Perm b) (f : Int → Nat) :
+    weighted a f = weighted b f :=
+  (p.map (fun v : Int × Nat => v.2*f v.1)).sum_nat
+
+def price (t y : Int) : Nat := if y ≤ t then 1 else 0
+
+theorem price_eq (t : Int) (ys : List Int) :
+    (ys.map (price t)).sum = below ys t := by
+  induction ys with
+  | nil => simp [below]
+  | cons y ys ih =>
+    simp only [List.map_cons, List.sum_cons, ih]
+    by_cases h : y ≤ t <;> simp [below, price, h, Nat.add_comm]
+
+-- A sum-histogram has weights cx*cy. Combining equal keys and permuting
+-- entries leaves every weighted sum invariant by combine and reorder.
+theorem compressed (xs ys : List Int) (a b : Bins)
+    (ha : represents a xs) (hb : represents b ys) (t : Int) :
+    weighted a (fun x => weighted b (fun y => price t (x+y))) =
+    (xs.map fun x => below ys (t-x)).sum := by
+  rw [ha]
+  apply congrArg List.sum
+  apply List.map_congr_left
+  intro x _
+  rw [hb, ← price_eq]
+  congr 1
+  apply List.map_congr_left
+  intro y _
+  simp only [price]
+  split <;> split <;> omega
+
+-- A right insertion position splits a sorted table after keys ≤ t.
+theorem prefixRead (l r : Bins) (t : Int)
+    (left : ∀ v ∈ l, v.1 ≤ t) (right : ∀ v ∈ r, t < v.1) :
+    weighted (l ++ r) (price t) = (l.map Prod.snd).sum := by
+  have h : weighted r (price t) = 0 := by
+    unfold weighted
+    induction r with
+    | nil => simp
+    | cons v r ih =>
+      simp only [List.map_cons, List.sum_cons, ih (fun x hx => right x (by simp [hx]))]
+      simp [price, show ¬ v.1 ≤ t by have := right v (by simp); omega]
+  rw [show weighted (l ++ r) (price t) =
+      weighted l (price t) + weighted r (price t) by simp [weighted], h, Nat.add_zero]
+  apply congrArg List.sum
+  exact List.map_congr_left fun v hv => by simp [price, left v hv]
+#print axioms compressed
+#print axioms prefixRead
+#print axioms combine
+#print axioms reorder
+end PairSource

@@ -281,3 +281,4 @@ class Guarded:
 from .catalog import technique
 from .agent import assess, scan
 from .sites import Site
+from .runtime import observe
