@@ -77,6 +77,10 @@ def check(d):
         g = Grid(64, len(a), 15, 64, depth)
         cpu, metal = emit(other, g)
         assert 'row_segments' in cpu and 'threadgroup_barrier' in metal
+        # Guard the portable vectorization shapes without requiring SIMD
+        # support or depending on a particular compiler's diagnostics.
+        assert '(dst+v_c)[u]=min(' in cpu
+        assert 'const uint fillValue=min(' in cpu
         (d/'generated.hpp').write_text(cpu)
         (d/'test.cpp').write_text(harness)
         with (d/'fixture').open('wb') as f:

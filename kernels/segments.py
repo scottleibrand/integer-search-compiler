@@ -89,7 +89,17 @@ def segmented(src,lower):
                     for j,b in zip(used,bits):v=v.replace(f'@{j}@','u' if b else '0')
                     cond=' && '.join(f'(start{j}{"<" if b else "=="}WIDTH-1u)' for j,b in zip(used,bits))
                     if cond:add(indent,f'if({cond})')
-                    add(indent+1,f'for(uint u=0;u<endCol-v_c;u++)dst[v_c+u]={v};')
+                    # Offset the pointer before indexing. GCC can lose the
+                    # unit stride when v_c+u is an unsigned 32-bit sum.
+                    if any(bits):
+                        add(indent+1,f'for(uint u=0;u<endCol-v_c;u++)(dst+v_c)[u]={v};')
+                    else:
+                        # Only broadcasts remain. Materialize the scalar
+                        # inside its guard so the loop is a simple fill.
+                        add(indent,'{')
+                        add(indent+1,f'const uint fillValue={v};')
+                        add(indent+1,'for(uint u=v_c;u<endCol;u++)dst[u]=fillValue;')
+                        add(indent,'}')
                 add(indent,'v_c=endCol;continue;')
             else:raise Unsupported
     try:branch(body,2)
