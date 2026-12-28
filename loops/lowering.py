@@ -311,9 +311,10 @@ void cpu_scan(uint32_t n,const uint64_t* xs,const uint32_t* valid,const Entry* t
         if self.pack_low:
             parts.append(f'uint low={s.scale}u*(v[0]&16777215u)+{s.bias}u;')
         unpack='\n  '.join(parts)
-        def loop(lo,hi,hit):
+        def loop(lo,hi,hit,one):
             if lo==hi:return ''
-            return f'''
+            hint='  #pragma unroll 8' if one and hi-lo>=32 else ''
+            return f'''{hint}
   for(uint k={lo}u+lane;k<{hi}u;k+=stride){{
     uint q=t[k].q;
     uint a={dot};
@@ -321,20 +322,29 @@ void cpu_scan(uint32_t n,const uint64_t* xs,const uint32_t* valid,const Entry* t
     r=r>=q?r-q:r;
     mask |= {hit};
   }}'''
+        def helper(name,one):
+            return f'''inline uint {name}(uint2 v,constant Entry *t,device const Cell *lut,uint lane,uint stride){{
+  {unpack}
+  uint mask=0;
+{loop(0,self.split,self.lookup_code(),one)}
+{loop(self.split,len(self.rows),self.bit_code(),one)}
+  return mask & {s.mask}u;
+}}
+'''
+        # Unrolling helped independent threads on the M1 Pro, but cost
+        # throughput on the cooperative kernel. Keep its loop separate.
+        helpers=helper('mask_of',False)
+        single='mask_of'
+        if max(self.split,len(self.rows)-self.split)>=32:
+            single='mask_one'
+            helpers+=helper(single,True)
         return f'''#include <metal_stdlib>
 using namespace metal;
 typedef {"uchar" if self.index else "uint"} Cell;
 struct Entry {{ uint q,inv,w[8],offset,bias; }};
-inline uint mask_of(uint2 v,constant Entry *t,device const Cell *lut,uint lane,uint stride){{
-  {unpack}
-  uint mask=0;
-  {loop(0,self.split,self.lookup_code())}
-  {loop(self.split,len(self.rows),self.bit_code())}
-  return mask & {s.mask}u;
-}}
-#define ARGS device const uint2* xs [[buffer(0)]], constant Entry* t [[buffer(1)]], device const Cell* lut [[buffer(2)]], device uint* out [[buffer(3)]], device const uint* valid [[buffer(4)]], uint i [[thread_position_in_grid]]
+{helpers}#define ARGS device const uint2* xs [[buffer(0)]], constant Entry* t [[buffer(1)]], device const Cell* lut [[buffer(2)]], device uint* out [[buffer(3)]], device const uint* valid [[buffer(4)]], uint i [[thread_position_in_grid]]
 inline uint pack_result(uint h,uint valid){{return h | (uint(popcount(h&valid)>={s.need}u)<<31);}}
-kernel void generated(ARGS){{out[i]=pack_result(mask_of(xs[i],t,lut,0,1),valid[i]);}}
+kernel void generated(ARGS){{out[i]=pack_result({single}(xs[i],t,lut,0,1),valid[i]);}}
 kernel void collective(ARGS,uint lane [[thread_index_in_simdgroup]],uint width [[threads_per_simdgroup]]){{
   uint j=i/width;
   uint h=simd_or(mask_of(xs[j],t,lut,lane,width));
