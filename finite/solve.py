@@ -20,20 +20,31 @@ def flat(axes, assignment, sizes):
 
 
 def schedule(sizes, scopes, budget):
-    todo = set(range(len(sizes)))
-    scopes = list(map(set, scopes))
+    """Minimize immediate join size, updating only affected neighborhoods."""
+    neighbors = [{i} for i in range(len(sizes))]
+    for scope in scopes:
+        for i in scope:
+            neighbors[i].update(scope)
+
+    def cost(i):
+        return prod(sizes[j] for j in neighbors[i]), len(neighbors[i]), i
+
+    costs = {i:cost(i) for i in range(len(sizes))}
     steps = []
-    while todo:
-        def cost(i):
-            axes = set.union({i}, *(s for s in scopes if i in s))
-            return prod(sizes[j] for j in axes), len(axes), i, axes
-        cells, _, i, axes = min(map(cost, todo))
-        if cells > budget:
-            raise BudgetError(f'join of {cells} cells exceeds budget')
-        budget -= cells
-        todo.remove(i)
-        scopes = [s for s in scopes if i not in s] + [axes-{i}]
+    while costs:
+        cells, _, i = min(costs.values())
+        if budget is not None:
+            if cells > budget:
+                raise BudgetError(f'join of {cells} cells exceeds budget')
+            budget -= cells
+        del costs[i]
+        axes = neighbors[i]
         steps.append((i, tuple(sorted(axes)), cells))
+        # Every table mentioning i is replaced by one on its other neighbors.
+        for j in axes-{i}:
+            neighbors[j].update(axes)
+            neighbors[j].remove(i)
+            costs[j] = cost(j)
     return steps
 
 

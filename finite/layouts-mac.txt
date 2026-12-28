@@ -1,0 +1,30 @@
+chain
+optimum 95 ties 562949953421312 key 91a36f975009
+status=built load_ms=1683.353875 answer_ms=0.176125 device=cpu method=sparse merge=True distinct_candidates=6362685441135942358474828762538534230890216321 joined_cells=858 peak_cells=9 solve_ms=0.042959 first_ms=1819.488917
+status=hit load_ms=22.916917 answer_ms=0.109917 device=cpu method=sparse merge=True distinct_candidates=6362685441135942358474828762538534230890216321 joined_cells=858 peak_cells=9 solve_ms=0.043166 first_ms=148.752375
+status=hit load_ms=25.422375 answer_ms=0.110458 device=cpu method=sparse merge=True distinct_candidates=6362685441135942358474828762538534230890216321 joined_cells=858 peak_cells=9 solve_ms=0.042292 first_ms=156.249542
+status=hit load_ms=26.562000 answer_ms=0.100041 device=cpu method=sparse merge=True distinct_candidates=6362685441135942358474828762538534230890216321 joined_cells=858 peak_cells=9 solve_ms=0.043125 first_ms=159.831708
+status=hit load_ms=37.688042 answer_ms=0.113833 device=cpu method=sparse merge=True distinct_candidates=6362685441135942358474828762538534230890216321 joined_cells=858 peak_cells=9 solve_ms=0.043250 first_ms=172.858708
+status=hit load_ms=30.632292 answer_ms=0.137333 device=cpu method=sparse merge=True distinct_candidates=6362685441135942358474828762538534230890216321 joined_cells=858 peak_cells=9 solve_ms=0.042375 first_ms=208.416709
+warm medians first_ms=159.831708 load_ms=26.562000 answer_ms=0.110458 solve_ms=0.043125
+Python solve median_ms 2.55
+aachen
+optimum 0 ties 3645 key 6ff2420dc45d
+status=built load_ms=1868.598416 answer_ms=0.097459 device=cpu method=sparse merge=True distinct_candidates=2000 joined_cells=64 peak_cells=25 solve_ms=0.006416 first_ms=2012.518250
+status=hit load_ms=40.245375 answer_ms=0.076625 device=cpu method=sparse merge=True distinct_candidates=2000 joined_cells=64 peak_cells=25 solve_ms=0.006250 first_ms=243.931458
+status=hit load_ms=28.888625 answer_ms=0.072375 device=cpu method=sparse merge=True distinct_candidates=2000 joined_cells=64 peak_cells=25 solve_ms=0.006542 first_ms=192.287875
+status=hit load_ms=72.647250 answer_ms=0.058125 device=cpu method=sparse merge=True distinct_candidates=2000 joined_cells=64 peak_cells=25 solve_ms=0.006250 first_ms=228.122208
+status=hit load_ms=27.975292 answer_ms=0.064875 device=cpu method=sparse merge=True distinct_candidates=2000 joined_cells=64 peak_cells=25 solve_ms=0.006375 first_ms=193.372458
+status=hit load_ms=26.545584 answer_ms=0.088083 device=cpu method=sparse merge=True distinct_candidates=2000 joined_cells=64 peak_cells=25 solve_ms=0.006584 first_ms=181.353167
+warm medians first_ms=193.372458 load_ms=28.888625 answer_ms=0.072375 solve_ms=0.006375
+Python solve median_ms 0.115792
+radar
+optimum 0 ties 164966 key 6ceadb35b4d5
+status=built load_ms=3011.835791 answer_ms=8.551459 device=metal method=dense merge=True distinct_candidates=175616 solve_ms=0.337917 first_ms=3131.041958
+status=hit load_ms=130.787291 answer_ms=4.888125 device=cpu method=dense merge=True distinct_candidates=175616 solve_ms=0.289333 first_ms=265.909792
+status=hit load_ms=162.138000 answer_ms=6.813458 device=cpu method=dense merge=True distinct_candidates=175616 solve_ms=0.307875 first_ms=309.242375
+status=hit load_ms=167.825084 answer_ms=7.716208 device=cpu method=dense merge=True distinct_candidates=175616 solve_ms=0.402250 first_ms=374.077792
+status=hit load_ms=182.046042 answer_ms=6.048708 device=metal method=dense merge=True distinct_candidates=175616 solve_ms=0.368041 first_ms=329.931334
+status=hit load_ms=159.079375 answer_ms=6.943292 device=cpu method=dense merge=True distinct_candidates=175616 solve_ms=0.333541 first_ms=344.451792
+warm medians first_ms=329.931334 load_ms=162.138000 answer_ms=6.813458 solve_ms=0.333541
+Python solve median_ms 248.099

@@ -1,17 +1,17 @@
-"""Explicit native compilation of dense local-factor plans."""
+"""Explicit native compilation of local-factor plans."""
 import ctypes as C
 from array import array
 from operator import index
 from pathlib import Path
 from statistics import median
-from tempfile import TemporaryDirectory
 from threading import Lock
 from time import perf_counter_ns
 import os
 import sys
 import weakref
 
-from native import compile_native
+from .cache import load
+from . import sparse
 from .bitsets import decode
 from .codegen import Shape, COMBINE
 from .frontend import BudgetError
@@ -22,16 +22,16 @@ def shape_of(plan):
     if plan.limits:
         raise ValueError('use the packed solver for additive limits')
     shape = Shape(plan.sizes, tuple(f.axes for f in plan.scores), tuple(f.axes for f in plan.gates))
-    if (len(shape.sizes)>64 or len(shape.terms)>4096 or
+    if (len(shape.sizes)>512 or len(shape.terms)>4096 or
             len(shape.sizes)+2*sum(shape.sizes)>=2**31 or shape.words>=2**31):
         raise BudgetError('native source or layout limit exceeded')
     return shape
 
 
-def prepare(candidates, scores, gates, words):
+def prepare(candidates, scores, gates, words, method):
     peaks = tuple(max(map(abs, values)) for values in scores)
     bound = sum(peaks)
-    if candidates >= 2**63 or bound >= 2**63:
+    if (method=='dense' and candidates >= 2**63) or bound >= 2**63:
         raise OverflowError('native costs or original counts may exceed int64')
     buf = array('q')
     for values in scores+gates:
@@ -43,17 +43,17 @@ def prepare(candidates, scores, gates, words):
     return buf, peaks, candidates < 2**32 and bound < 2**31
 
 
-def library(shape, cpu_only):
-    cpu, metal = shape.emit()
-    with TemporaryDirectory() as td:
-        d = Path(td).resolve()
-        (d/'objective.hpp').write_text(cpu)
-        (d/'combine.hpp').write_text(COMBINE)
-        flags = ['-dynamiclib'] if sys.platform=='darwin' else ['-shared','-fPIC']
-        binary = d/'objective.so'
-        compile_native(Path(__file__).with_name('runner.mm').resolve(), binary, cwd=d,
-                       cpu=cpu_only, extra=[*flags,'-fvisibility=hidden'])
-        lib = C.CDLL(str(binary))
+def library(shape, cpu_only, cache, method):
+    if method=='sparse':
+        src, metal, cpu_only = 'sparse.cpp', '', True
+        headers = {'objective.hpp':sparse.emit(shape)}
+    else:
+        src = 'runner.mm'
+        cpu, metal = shape.emit()
+        headers = {'objective.hpp':cpu, 'combine.hpp':COMBINE}
+    headers['partition.hpp'] = Path(__file__).with_name('partition.hpp').read_text()
+    cpu_only = cpu_only or sys.platform!='darwin' or os.getenv('ISC_PORTABLE')=='1'
+    lib, info = load(Path(__file__).with_name(src).resolve(), headers, cpu_only, metal, cache)
     ptr = C.POINTER(C.c_int64)
     lib.create_session.argtypes = [C.c_char_p, C.POINTER(C.c_int)]
     lib.create_session.restype = C.c_void_p
@@ -61,12 +61,12 @@ def library(shape, cpu_only):
     lib.destroy_session.restype = None
     lib.run_search.argtypes = [C.c_void_p,ptr,*([C.c_uint]*5),ptr]
     lib.run_search.restype = C.c_int
-    return lib, metal
+    return lib, metal, info
 
 
 class Native:
     """One compiled shape. Bind new immutable tables without recompiling it."""
-    def __init__(self, plan, *, device='auto', workers=None):
+    def __init__(self, plan, *, device='auto', workers=None, cache=True, method='auto'):
         if device not in ('cpu','auto','metal'):
             raise ValueError('device must be auto, cpu or metal')
         if workers is None:
@@ -75,10 +75,16 @@ class Native:
             raise ValueError('expected 1 to 64 workers')
         self._lock = Lock()
         self._shape = shape_of(plan)
+        self.method = sparse.select(self._shape,method,device,plan.budget)
+        if self.method=='dense' and len(plan.sizes)>64:
+            raise BudgetError('dense source is limited to 64 coordinates')
+        self._limbs = sparse.limbs(self._shape) if self.method=='sparse' else 0
+        if self._limbs>64:
+            raise OverflowError('sparse product exceeds 4096 bits')
         self._workers = workers
         self._device = device
         self.bind(plan)
-        self._lib, source = library(self._shape, device=='cpu')
+        self._lib, source, self.cache_info = library(self._shape, device=='cpu', cache, self.method)
         gpu = C.c_int()
         self._ctx = self._lib.create_session(source.encode(), C.byref(gpu))
         if not self._ctx:
@@ -106,7 +112,7 @@ class Native:
                 raise ValueError('new domains or term axes require recompilation')
             gates = tuple(f.values for f in plan.gates)
             table, peaks, fits = prepare(plan.candidates, tuple(f.values for f in plan.scores),
-                                  gates, self._shape.words)
+                                  gates, self._shape.words, self.method)
             if self._device=='metal' and not fits:
                 raise OverflowError('Metal requires int32 costs and uint32 counts')
             self._table = (C.c_int64*len(table)).from_buffer(table)
@@ -136,7 +142,7 @@ class Native:
             if self._keys is None or type(table) is not dict:
                 raise ValueError('declare score_table when creating the plan and pass a dict')
             scores = tuple(tuple(map(index, map(table.__getitem__, keys))) for keys in self._keys)
-            data, peaks, fits = prepare(self._candidates, scores, self._gates, self._shape.words)
+            data, peaks, fits = prepare(self._candidates, scores, self._gates, self._shape.words, self.method)
             if self._device=='metal' and not fits:
                 raise OverflowError('Metal requires int32 costs and uint32 counts')
             self._table = (C.c_int64*len(data)).from_buffer(data)
@@ -177,13 +183,21 @@ class Native:
         return ('cpu','metal') if self._gpu and self._fits else ('cpu',)
 
     def _call(self, mode, merge, device):
-        out = (C.c_int64*4)()
+        width = self._limbs
+        out = (C.c_int64*(3+3*width if width else 4))()
         status = self._lib.run_search(self._ctx,self._table,mode,merge,device=='metal',
                                       self._workers,self._budget,out)
         if status==1:
-            raise BudgetError('representative product exceeds native budget')
+            raise BudgetError('sparse joins exceed budget' if width else
+                              'representative product exceeds native budget')
+        if status==4:
+            raise BudgetError('sparse messages exceed 256 MiB')
         if status:
             raise RuntimeError('native execution failed')
+        if width:
+            def wide(start):
+                return sum((int(out[start+j]) % (1<<64)) << (64*j) for j in range(width))
+            return out[0],wide(3),wide(3+width),wide(3+2*width),out[1],out[2]
         return tuple(out)
 
     def _solve(self, mode, device=None, merge=None):
@@ -214,8 +228,10 @@ class Native:
                     device = self._choices[key]
             if device not in self.devices:
                 raise ValueError('ineligible device')
-            value, count, rank, distinct = self._call(mode,merge,device)
-            self.stats = dict(device=device,merge=merge,distinct_candidates=distinct)
+            value, count, rank, distinct, *joins = self._call(mode,merge,device)
+            self.stats = dict(device=device,method=self.method,merge=merge,distinct_candidates=distinct)
+            if joins:
+                self.stats.update(joined_cells=joins[0],peak_cells=joins[1])
             if not count:
                 return Answer(None,0,None)
             return Answer(value,count,decode(self._domains,rank))

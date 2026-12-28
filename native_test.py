@@ -51,7 +51,7 @@ def main(device):
             table.append([[((u%period)*(v%period)+u%period-v%period)*(1-2*(step%2)) for v in b] for u in a])
         p = compile_search(domains,score=score,where=valid)
         if step==0:
-            runner = p.native(device=device, workers=4)
+            runner = p.native(device=device, workers=4, method='dense')
             print('devices',runner.devices,flush=True)
         else:
             runner.bind(p)
@@ -77,7 +77,7 @@ def main(device):
     d = [range(8)]*4
     expect(ValueError,lambda:compile_search(d,score=bad,score_table=table))
     dynamic_plan = compile_search(d,score=dynamic,where=gate,score_table=table)
-    with dynamic_plan.native(device=device,workers=3) as r:
+    with dynamic_plan.native(device=device,workers=3,method='dense') as r:
         for mod in (1,2,8,3,1):
             changed = {(a,b):(a%mod)-(b%mod) for a,b in table}
             r.bind_scores(changed)
@@ -119,7 +119,7 @@ def main(device):
         assert r.maximum()==Answer(scale,2,(1,))
         scale = 1<<63
         expect(OverflowError,lambda:r.bind(compile_search([[1,0,1]],score=cost)))
-    expect(OverflowError,lambda:compile_search([range(2)]*63).native())
+    expect(OverflowError,lambda:compile_search([range(2)]*63).native(method='dense'))
     expect(ValueError,lambda:compile_search([range(2)]*2,where=limit).native())
     with compile_search([]).native(device='cpu') as r:
         assert r.minimum()==Answer(0,1,())

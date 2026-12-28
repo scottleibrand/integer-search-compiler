@@ -28,3 +28,4 @@ def compile_native(src, output, *, cwd, extra=(), cpu=False):
     if apple:
         flags += ['-DISC_DISPATCH']
     subprocess.run([*flags, str(src), '-o', str(output)], cwd=cwd, check=True)
+    return '-DISC_METAL' in flags

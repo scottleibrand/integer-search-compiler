@@ -2,7 +2,7 @@
 
 [Example benchmark](../bench_native.py) · [Generator](codegen.py) · [Runtime](runner.mm) · [Tests](../native_test.py) · [Raw Mac measurements](native-mac.txt)
 
-Choose this path when many inputs share a dense search layout. A compiled session can accept updated tables and return the optimum, the number of assignments attaining it and the first such assignment in Cartesian product order. All three results include the effect of duplicate domain entries.
+For dense execution use `plan.native(method='dense')`. The [automatic planner and persistent cache](LAYOUTS.md) also support sparse CPU elimination. Choose this path when many inputs share a dense search layout. A compiled session can accept updated tables and return the optimum, the number of assignments attaining it and the first such assignment in Cartesian product order. All three results include the effect of duplicate domain entries.
 
 ## A small working example
 
@@ -17,7 +17,7 @@ def score(x):
     return sum(cost[x[i], x[i+1]] for i in range(3))
 
 plan = compile_search([range(8)]*4, score=score, score_table=cost)
-with plan.native() as search:
+with plan.native(method='dense') as search:
     print(search.devices)
     print(search.minimum(), search.stats)
     search.update_scores({(1, 2): -7})
@@ -30,7 +30,7 @@ Initially all 4,096 assignments tie and one representative suffices. After the e
 
 ## What gets reused
 
-1. The Python frontend extracts local tables and their dependencies. The generator specializes loop bounds, strides, predicate checks and the point where each term can first be evaluated. It builds a shared library in a temporary directory, loads it into the current process and removes the build files.
+1. The Python frontend extracts local tables and their dependencies. The generator specializes loop bounds, strides, predicate checks and the point where each term can first be evaluated. It loads a cached library or builds one in a temporary directory, keeping the compiled library for later processes when caching is enabled.
 2. Before each solve, C++ compares slices of the current tables. Two values of a coordinate can share a representative if every relevant term agrees for all settings of its other coordinates. Comparing complete slices handles ties exactly. Feasibility queries can skip the score tables. Each class keeps its smallest original index and multiplicity.
 3. C++ workers or Metal lanes divide up assignments of the first few coordinates. Inner loops reuse prefix costs and skip rejected branches. The representative of a complete assignment carries the product of its class multiplicities. Equal best values add those multiplicities and keep the lowest original product rank. This works because changing one coordinate at a time preserves each term, so the classes partition the original assignments into constant-score products.
 4. Each CPU worker returns one summary. Metal reduces 128 lanes per threadgroup before the CPU combines group summaries. The host decodes the final rank into the user's original domain values. Only the requested result returns to Python.
@@ -41,15 +41,17 @@ Initially all 4,096 assignments tie and one representative suffices. After the e
 * `minimum()`, `maximum()`, `count()`, `first()` and `exists()` follow the [finite API](README.md). Native witnesses are the first in input order. `stats` reports the device, grouping switch and representative product before applying predicates. Feasibility uses exact counts.
 * `search.bind(other_plan)` accepts new tables and domain values with the same domain sizes and ordered score and predicate axes. It discards the old device choices. Changing the layout requires a new session.
 * To update dictionary scores, supply `score_table=cost` at planning time. Each score term must be a direct read from that dictionary with fixed keys or individual coordinates. All initial axes are retained even when scores are initially constant. `bind_scores(new_dict)` rereads every required key. `update_scores(changes)` stages a copy of the packed buffer, patches every occurrence of the supplied keys and checks bounds for affected terms. Both keep the original domains, key layout, predicates and device timings fixed. Missing keys, unrecognized edits and out-of-range costs fail before changing the current scores. Rebuild or rebind the plan to update constraints.
-* Use the context manager or call `close()` to release the native session. The shared library is compiled afresh for each new session. No result is memoized across calls.
+* Use the context manager or call `close()` to release the native session. Sessions with the same layout can share the compiled library. No result is memoized across calls.
 
 ### Limits
 
-Use the Python planner for sparse elimination, arbitrary-precision counts, additive limits and ordered enumeration. Native compilation is explicit. It handles local factors on up to 64 coordinates with up to 4,096 terms. The product of representative counts must fit the plan's budget and be below 2³¹. The original product and the sum of maximum absolute term magnitudes must each be below 2⁶³. Metal also requires an original product below 2³² and an absolute cost bound below 2³¹. Automatic mode retains the CPU path for wider inputs. The count bound covers every partial multiplicity, tie count and original rank.
+Use [native sparse elimination](LAYOUTS.md) for sparse graphs and wider counts. The Python planner also supports arbitrary-precision counts, additive limits and ordered enumeration. Native compilation is explicit. It handles local factors on up to 64 coordinates with up to 4,096 terms. The product of representative counts must fit the plan's budget and be below 2³¹. The original product and the sum of maximum absolute term magnitudes must each be below 2⁶³. Metal also requires an original product below 2³² and an absolute cost bound below 2³¹. Automatic mode retains the CPU path for wider inputs. These are the dense engine limits. The count bound covers every partial multiplicity, tie count and original rank.
 
 The native code is tested by differential checks. The separate Lean proof about full-period coverage does not verify this code generator. The OpenCL, CUDA and HIP scan driver is a separate interface for divisibility filters.
 
 ## Measurements on an Apple M1 Pro
+
+These measurements predate the persistent cache. Use `ISC_CACHE_DIR=off` for uncached builds.
 
 The [radar triangle verifier](https://github.com/scottleibrand/squarefree-remainders/tree/5f2c287da05faae72e0ac2b982b825dd97e15c3c/applications/radar/triangle) supplies two real input tables. The minimum was zero in both cases. All implementations recovered the original tie counts and first witnesses by comparison with independent exhaustive Python. The handwritten control uses [triangle](../kernels/baselines.hpp). The previous generator compiles [the original map](../kernels/jobs.py). Both controls reduce their scores in place to return exactly the same three results as the grouped code. Both run the checked preflight outside the timing loop.
 

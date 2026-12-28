@@ -54,10 +54,10 @@ class Search:
         answer, self.stats = eliminate(self.domains, scores, self.gates, maximum, self.budget, self.backend, self.merge)
         return answer
 
-    def native(self, *, device='auto', workers=None):
-        """Compile this dense search shape to C++20 and optionally Metal."""
+    def native(self, *, device='auto', workers=None, cache=True, method='auto'):
+        """Compile a sparse or dense C++20 search, optionally using Metal for dense loops."""
         from .compiled import Native
-        return Native(self, device=device, workers=workers)
+        return Native(self, device=device, workers=workers, cache=cache, method=method)
 
     def minimum(self):
         return self._solve(self.scores)

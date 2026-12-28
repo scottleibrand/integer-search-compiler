@@ -24,7 +24,7 @@ There are 3⁹⁶ assignments. The planner sees that only neighbors interact. On
 
 Run the [three examples](../finite_demo.py) with `python3 -B finite_demo.py`. They need no packages.
 
-For repeated dense queries, [compile the same plan to C++ and Metal](NATIVE.md) with `plan.native()`. The native runtime recomputes equivalent inputs after score edits. The Python measurements below are for the original elimination path.
+For sparse graphs and cross-process reuse, try [native elimination and caching](LAYOUTS.md). For repeated dense queries, [compile the same plan to C++ and Metal](NATIVE.md) with `plan.native()`. The native runtime recomputes equivalent inputs after score edits. The Python measurements below are for the original elimination path.
 
 ## Choosing an answer
 
