@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "isc-placement"
+version = "0.1.0"
+requires-python = ">=3.10"
+description = "Offline checks and replay for constrained host placement"
+license = {text = "MIT"}
+
+[project.optional-dependencies]
+solve = ["ortools>=9.12,<10"]
+
+[project.scripts]
+isc-placement = "isc_placement.__main__:main"
+
+[tool.setuptools]
+packages = ["isc_placement"]

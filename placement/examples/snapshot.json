@@ -1,0 +1,16 @@
+{
+  "hosts": {
+    "east": {"cpu":"4.0", "ram":8},
+    "west": {"cpu":"4.0", "ram":8},
+    "old":  {"cpu":"4.0", "ram":8}
+  },
+  "vms": {
+    "api1": {"demand":{"cpu":"2.5","ram":4}, "service":"api", "current":"east"},
+    "api2": {"demand":{"cpu":"2.5","ram":4}, "service":"api", "current":"west"},
+    "job": {"demand":{"cpu":"1.25","ram":3}, "service":"worker", "current":"old"}
+  },
+  "service_caps":{"api":1},
+  "apart":[["api1","job"]],
+  "offline":["old"],
+  "retire":0
+}
