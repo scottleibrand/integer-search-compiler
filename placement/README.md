@@ -77,6 +77,29 @@ must pass `check`. A plan with a `steps` key gets the same test from `check`.
 `order(snapshot, plan)` finds steps that move each VM once, directly, or returns
 None if no such order exists. It does not try swaps or a stop on a third host.
 
+For a fixed assignment, moves sharing a host form connected components.
+An arrival sees only the state of its destination, and a move changes only
+its two endpoints. After checking global constraints, the planner searches
+each component separately with one shared branch budget. A timeout is
+inconclusive. [Components.lean](Components.lean) proves the equivalence for
+independent transitions. The Python partition and host model remain trusted.
+
+Run `python bench_order.py` to try synthetic disjoint exchanges. For comparison,
+run the same script on stdin in the `placement` directory of revision
+`37124af`. These are medians of five runs on one Linux guest with Python 3.12
+and OR-Tools 9.15, using the default 20,000-branch budget.
+
+| Workload | Before | Separate components |
+| --- | ---: | ---: |
+| 9 exchanges, last pair blocked | 35.2 ms, impossible | 0.70 ms, impossible |
+| 15 exchanges, last pair blocked | 310 ms, budget exhausted | 1.00 ms, impossible |
+| Same 15 exchanges, full search with `executable=True` | 318 ms, unknown | 5.07 ms, no direct order |
+| 600 exchanges with room to move | 300 ms, 1,200 moves | 101 ms, 1,200 moves |
+
+Here “impossible” concerns only a direct order for the specified assignment.
+The solver's no-order response remains `infeasible_unverified`. A single
+connected component can still take exponential time.
+
 With a supplied plan, `--executable` requires explicit steps. The receipt's
 `moves` and optional `cost` compare the starting and final hosts.
 `sequence_moves` and `sequence_cost` count every relocation in the steps,

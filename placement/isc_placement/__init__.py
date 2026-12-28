@@ -381,9 +381,27 @@ def order(snapshot, plan, budget=20_000):
     # Placements and departures from offline hosts free nothing, so they can
     # always go last: by then each host holds a subset of its checked final load.
     last = [v for v in m.vms if v in a and m.current[v] not in state.on]
-    pending = {v for v in m.vms if m.current[v] in state.on and m.current[v] != a[v]}
-    last = [v for v in last if m.current[v] != a[v]]
     steps, dead = [], set()
+
+    def components():
+        # A move changes only its two endpoints. Disjoint host components
+        # therefore admit a joint order iff each admits its own order.
+        incident = {}
+        for v, dst in a.items():
+            src = m.current[v]
+            if src in state.on and src != dst:
+                incident.setdefault(src, []).append(v)
+                incident.setdefault(dst, []).append(v)
+        for h in m.hosts:
+            if h not in incident:
+                continue
+            group, todo = set(), [h]
+            while todo:
+                here = todo.pop()
+                for v in incident.pop(here, ()):
+                    group.add(v)
+                    todo.append(a[v] if m.current[v] == here else m.current[v])
+            yield group
 
     def move(v):
         state.put(v, a[v])
@@ -425,11 +443,12 @@ def order(snapshot, plan, budget=20_000):
         return False
 
     try:
-        found = go()
+        for pending in components():
+            dead.clear()
+            if not go():
+                return None
     except RecursionError:
         raise TimeoutError("order search too deep") from None
-    if not found:
-        return None
     result = [dict(vm=v, to=a[v]) for v in steps+last]
     require(run_steps(m, result, plan["retired"]) == a, "internal order error")
     return result

@@ -1,7 +1,7 @@
 """Arrival limits and the difference between final and executed moves."""
 import unittest
 
-from isc_placement import Model, check, check_sequence, run_steps
+from isc_placement import Model, check, check_sequence, order, run_steps
 
 
 def fleet():
@@ -15,6 +15,36 @@ DRAIN_RETURN = [dict(vm="p", to="b"), dict(vm="q", to="c"), dict(vm="p", to="a")
 
 
 class Sequence(unittest.TestCase):
+    def test_independent_exchange_groups(self):
+        # Only the last pair lacks room to move either VM first.
+        s, plan = dict(hosts={}, vms={}), dict(assign={}, retired=[])
+        for i in range(15):
+            a, b = f"{i:02}a", f"{i:02}b"
+            for src, dst in ((a, b), (b, a)):
+                s["hosts"][src] = dict(cpu=1 if i == 14 else 2)
+                s["vms"][src] = dict(current=src, eligible=[dst], demand={"cpu": 1}, service="api")
+                plan["assign"][src] = dst
+        self.assertIsNone(order(s, plan, budget=15))
+        s["hosts"]["14a"]["cpu"] = 2
+        steps = order(s, plan, budget=15)
+        self.assertEqual(check_sequence(s, steps)["sequence_moves"], 30)
+        with self.assertRaises(TimeoutError):  # a single budget across all groups
+            order(s, plan, budget=14)
+
+    def test_groups_with_retained_load_and_optional_vms(self):
+        s = dict(hosts={h: {"cpu": 3 if h == "a" else 2} for h in "abcd"},
+                 vms={h: dict(current=h, demand={"cpu": 1}, service="api") for h in "abcd"},
+                 departure_credit={"cpu": 0})
+        for v in ("new", "omitted"):
+            s["vms"][v] = dict(optional=True, demand={"cpu": 1}, service="api")
+        plan = dict(assign=dict(a="b", b="a", c="d", d="c", new="a"), retired=[])
+        steps = order(s, plan)
+        self.assertEqual(steps[-1], dict(vm="new", to="a"))
+        receipt = check_sequence(s, steps)
+        self.assertEqual(receipt["unplaced"], ["omitted"])
+        self.assertEqual(receipt["loads"]["a"]["cpu"], "3")
+        self.assertEqual(receipt["sequence_moves"], 4)
+
     def test_retained_load_on_detour(self):
         s = fleet() | dict(departure_credit={"cpu": 0}, objective={"peak_over": "changed_hosts"})
         del s["vms"]["q"]
