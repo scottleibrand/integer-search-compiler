@@ -90,6 +90,56 @@ a context manager. For a search whose enumeration would be infeasible, use
 `first.try_fast(...)` and handle **None** explicitly. Zero is a valid answer.
 A failed optimization is never permission to start a multi-year search.
 
+## Emit plain Python
+
+`python -m isc emit PATH...` prints rewritten functions, or a patch with
+`--diff`. It never imports or edits the target. By default the fast path goes
+above the original loop, behind an exact integer type check, so floats, NumPy
+scalars and subclasses behave as before. `--int-only` drops the check and
+the loop. Use it only when every caller passes plain integers.
+
+| Loop | Replacement |
+|---|---|
+| first `i` in a range where a linear comparison holds | ceiling division, for any sign of the slope |
+| sum of a linear expression over a range | closed form |
+| count of pairs `x`, `y` from two list parameters meeting a linear comparison, with `y` having coefficient 1 or -1 | sort and bisect |
+
+The loop is read symbolically instead of being compared with a template. `for`
+and `while`, temporaries, start offsets, any of `<`, `<=`, `>`, `>=`, products
+of parameters and any constant, parameter or integer expression returned
+on a miss are accepted. It works in methods and nested functions if the
+loop uses only parameters. `--explain` gives a line and reason for each function
+with a loop that was left alone.
+
+Every rewrite is first run against the original on up to 400 small random inputs. Only
+the recognized arithmetic executes. A loop whose constants make even those runs
+too long, such as `range(1000000000)`, is declined. `--prove` also requires a Lean proof, for all
+integers, that the loop model equals the emitted expression. `--export FILE`
+creates a new proof file and refuses to overwrite an existing path. The reading of Python into the model, the type check, the
+value returned on a miss, and Python's `sorted` and `bisect` are trusted.
+
+Microseconds per call on one Linux x86-64 cloud guest, CPython 3.12, best of five.
+
+| Example | Original | Emitted | `--int-only` |
+|---|---:|---:|---:|
+| `crossing`, answer near 1.9 million | 72,212 | 0.26 | 0.22 |
+| `crossing`, answer 10 | 0.32 | 0.25 | 0.19 |
+| `crossing`, answer 0 | 0.10 | 0.23 | 0.18 |
+| `cost`, 2 million terms | 97,436 | 0.29 | 0.25 |
+| `cost`, 5 terms | 0.18 | 0.18 | 0.15 |
+| `feasible`, 3,000 by 3,000 | 231,929 | 577 | 432 |
+| `feasible`, 3 by 3 | 0.54 | 1.33 | 0.74 |
+
+Tiny inputs can get slower. Expect few matches in mature code. A scan of
+the standard library, SciPy, SymPy, scikit-learn, NetworkX and statsmodels
+found none. Rank counts still need the worker or the
+[native backends](finite/SUMS.md). Run `python emit_test.py` to test the
+emitter. With Lean on PATH the default test checks the curated examples and
+60 generated rewrites. Run `python emit_test.py --prove-all` for every accepted
+rewrite in the test corpus. Both modes test rejection of five damaged models.
+The scanner assumes ordinary Python built-ins and static bindings. Review
+the diff before applying it, especially in dynamically modified namespaces.
+
 ## Check proposals, batch calls and pin the application
 
 ~~~python
