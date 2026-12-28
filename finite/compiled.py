@@ -59,7 +59,7 @@ def library(shape, cpu_only, cache, method):
     lib.create_session.restype = C.c_void_p
     lib.destroy_session.argtypes = [C.c_void_p]
     lib.destroy_session.restype = None
-    lib.run_search.argtypes = [C.c_void_p,ptr,*([C.c_uint]*5),ptr]
+    lib.run_search.argtypes = [C.c_void_p,ptr,*([C.c_uint]*(6 if method=='sparse' else 5)),ptr]
     lib.run_search.restype = C.c_int
     return lib, metal, info
 
@@ -182,11 +182,11 @@ class Native:
     def devices(self):
         return ('cpu','metal') if self._gpu and self._fits else ('cpu',)
 
-    def _call(self, mode, merge, device):
+    def _call(self, mode, merge, device, incremental=False):
         width = self._limbs
-        out = (C.c_int64*(3+3*width if width else 4))()
+        out = (C.c_int64*(8+3*width if width else 4))()
         status = self._lib.run_search(self._ctx,self._table,mode,merge,device=='metal',
-                                      self._workers,self._budget,out)
+                                      self._workers,self._budget,*([incremental] if width else []),out)
         if status==1:
             raise BudgetError('sparse joins exceed budget' if width else
                               'representative product exceeds native budget')
@@ -197,13 +197,17 @@ class Native:
         if width:
             def wide(start):
                 return sum((int(out[start+j]) % (1<<64)) << (64*j) for j in range(width))
-            return out[0],wide(3),wide(3+width),wide(3+2*width),out[1],out[2]
+            return out[0],wide(3),wide(3+width),wide(3+2*width),out[1],out[2],*out[3+3*width:]
         return tuple(out)
 
-    def _solve(self, mode, device=None, merge=None):
+    def _solve(self, mode, device=None, merge=None, incremental=None):
         with self._lock:
             if not self._release.alive:
                 raise RuntimeError('closed native session')
+            if incremental is None:
+                incremental = self.method=='sparse'
+            if type(incremental) is not bool or (incremental and self.method!='sparse'):
+                raise ValueError('incremental reuse requires a sparse session and a boolean switch')
             device = self._device if device is None else device
             merge = self._merge if merge is None else bool(merge)
             if device=='auto':
@@ -228,10 +232,14 @@ class Native:
                     device = self._choices[key]
             if device not in self.devices:
                 raise ValueError('ineligible device')
-            value, count, rank, distinct, *joins = self._call(mode,merge,device)
+            value, count, rank, distinct, *joins = self._call(mode,merge,device,incremental)
             self.stats = dict(device=device,method=self.method,merge=merge,distinct_candidates=distinct)
             if joins:
-                self.stats.update(joined_cells=joins[0],peak_cells=joins[1])
+                self.stats.update(joined_cells=joins[0],peak_cells=joins[1],
+                                  recomputed_cells=joins[2],recomputed_tables=joins[3],
+                                  partitions_checked=joins[4],changed_tables=joins[5],
+                                  reused_tables=len(self._domains)-joins[3],
+                                  incremental=incremental,warm=bool(joins[6]))
             if not count:
                 return Answer(None,0,None)
             return Answer(value,count,decode(self._domains,rank))

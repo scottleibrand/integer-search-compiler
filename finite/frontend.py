@@ -258,7 +258,7 @@ class Extract:
                 yield from self.predicates(item, arg, env)
         elif (isinstance(expr, ast.Compare) and len(expr.ops) == 1 and
               isinstance(expr.ops[0], (ast.Lt, ast.LtE)) and not uses(expr.comparators[0], arg)
-              and isinstance(expr.left, ast.Call)):
+              and expand(expr.left,env,arg,'sum',self.unroll) is not None):
             cap = index(evaluate(expr.comparators[0], env)) - int(isinstance(expr.ops[0], ast.Lt))
             yield Limit(tuple(self.terms(expr.left, arg, env)), cap)
         else:

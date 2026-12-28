@@ -51,7 +51,7 @@ def segmented(src,lower):
         k=len(reads)
         reads.append(k)
         add(indent,f'const uint start{k}={base};')
-        add(indent,f'const uint* ptr{k}=state+({r}%DEPTH)*WIDTH+start{k};')
+        add(indent,f'const uint* ptr{k}=state+({r}%History)*WIDTH+start{k};')
         add(indent,f'if(start{k}<WIDTH-1u)endCol=min(endCol,v_c+WIDTH-start{k});')
         return f'ptr{k}[@{k}@]'
     def branch(items,indent):
@@ -94,7 +94,8 @@ def segmented(src,lower):
             else:raise Unsupported
     try:branch(body,2)
     except Unsupported:return None
-    return '''inline void row_segments(uint v_i,const uint* __restrict v_a,uint v_t,
+    return '''template<uint History=DEPTH>
+inline void row_segments(uint v_i,const uint* __restrict v_a,uint v_t,
                          const uint* state,uint* __restrict dst){
     uint v_c=0;
     while(v_c<WIDTH){

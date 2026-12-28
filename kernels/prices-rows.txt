@@ -1,0 +1,55 @@
+codes cases=16384 inputWords=1121 stages=1 width=1 depth=1 source_ms=297.689
+triangle0 cases=316368 inputWords=10405 stages=1 width=1 depth=1 source_ms=432.893
+triangle1 cases=864000 inputWords=10405 stages=1 width=1 depth=1 source_ms=1120.131
+shifts_code cases=390625 inputWords=2951 stages=1 width=1 depth=1 source_ms=565.160
+shifts_table cases=390625 inputWords=1311 stages=1 width=1 depth=1 source_ms=275.239
+charge cases=26 inputWords=45397 stages=350 width=1261 depth=50 source_ms=1228.937
+analysis_and_build_s 2.6403
+frames 192 changed_optima 164 checked_answers 4992
+process_ms 0 run 309.8296 workers 6 eligible cpu split reuse
+selected reuse setup_and_training_ms 0.561792 metal_setup_ms 0
+process_ms 0 full 91.6619 workers 6 eligible cpu split reuse
+selected split setup_and_training_ms 0.686125 metal_setup_ms 0
+process_ms 0 rows 36.6014 workers 6 rows 39154 of 75950 affected-case rows, history_bytes 45900400
+process_ms 1 full 116.3174 workers 6 eligible cpu split reuse
+selected split setup_and_training_ms 0.593291 metal_setup_ms 0
+process_ms 1 rows 35.4455 workers 6 rows 39154 of 75950 affected-case rows, history_bytes 45900400
+process_ms 1 run 33.7409 workers 6 eligible cpu split reuse
+selected reuse setup_and_training_ms 0.553292 metal_setup_ms 0
+process_ms 2 rows 39.3275 workers 6 rows 39154 of 75950 affected-case rows, history_bytes 45900400
+process_ms 2 run 33.5208 workers 6 eligible cpu split reuse
+selected reuse setup_and_training_ms 0.576417 metal_setup_ms 0
+process_ms 2 full 101.0278 workers 6 eligible cpu split reuse
+selected split setup_and_training_ms 0.590625 metal_setup_ms 0
+process_ms 3 run 35.9679 workers 6 eligible cpu split reuse
+selected reuse setup_and_training_ms 0.601542 metal_setup_ms 0
+process_ms 3 full 121.0612 workers 6 eligible cpu split reuse
+selected split setup_and_training_ms 0.562666 metal_setup_ms 0
+process_ms 3 rows 38.9223 workers 6 rows 39154 of 75950 affected-case rows, history_bytes 45900400
+process_ms 4 full 120.2223 workers 6 eligible cpu split reuse
+selected split setup_and_training_ms 0.679417 metal_setup_ms 0
+process_ms 4 rows 37.2854 workers 6 rows 39154 of 75950 affected-case rows, history_bytes 45900400
+process_ms 4 run 35.1281 workers 6 eligible cpu split reuse
+selected reuse setup_and_training_ms 0.761584 metal_setup_ms 0
+process_ms 5 rows 47.2129 workers 6 rows 39154 of 75950 affected-case rows, history_bytes 45900400
+process_ms 5 run 61.0637 workers 6 eligible cpu split reuse
+selected reuse setup_and_training_ms 0.572042 metal_setup_ms 0
+process_ms 5 full 146.5268 workers 6 eligible cpu split reuse
+selected split setup_and_training_ms 0.643958 metal_setup_ms 0
+process_ms 6 run 36.8099 workers 6 eligible cpu split reuse
+selected reuse setup_and_training_ms 0.602042 metal_setup_ms 0
+process_ms 6 full 133.7053 workers 6 eligible cpu split reuse
+selected split setup_and_training_ms 0.676792 metal_setup_ms 0
+process_ms 6 rows 38.7819 workers 6 rows 39154 of 75950 affected-case rows, history_bytes 45900400
+process_ms 7 full 126.3318 workers 6 eligible cpu split reuse
+selected split setup_and_training_ms 0.581458 metal_setup_ms 0
+process_ms 7 rows 39.935 workers 6 rows 39154 of 75950 affected-case rows, history_bytes 45900400
+process_ms 7 run 34.0265 workers 6 eligible cpu split reuse
+selected reuse setup_and_training_ms 0.614458 metal_setup_ms 0
+process_ms 8 rows 36.3764 workers 6 rows 39154 of 75950 affected-case rows, history_bytes 45900400
+process_ms 8 run 34.2482 workers 6 eligible cpu split reuse
+selected reuse setup_and_training_ms 0.617833 metal_setup_ms 0
+process_ms 8 full 173.9202 workers 6 eligible cpu split reuse
+selected split setup_and_training_ms 0.633792 metal_setup_ms 0
+rows_ms 38.7819 reuse/rows 0.906 full/rows 3.122
+median_ms reuse 35.1281 full 121.0612 ratio 3.446

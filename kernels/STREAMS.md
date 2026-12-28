@@ -15,6 +15,24 @@ Each row gives medians over ten starts per mode, alternating which mode ran firs
 
 For a sparse update the runtime compares the words in each case's possible read set. After the first frame only one timetable needs to be solved again. This leaves most CPU workers idle, so the observed benefit is considerably smaller than the reduction in the number of cases solved.
 
+## Can a price change reuse individual rows?
+
+In a [separate experiment](prices-rows.txt), the compiler retained all 350 rows of each timetable and checked which rows could depend on the edit. For each row the bounds analysis collects ranges of input words and earlier rows read on any possible path. The runtime compares the input words, then walks forward, recomputing rows whose inputs or predecessors changed. If the new row equals the saved row in every column, its successors can reuse it.
+
+| Six CPU workers on M1 Pro | History for 26 cases | Rows evaluated | Median process time |
+|---|---:|---:|---:|
+| Recompute all | 6.25 MiB | 1,747,200 | 121.06 ms |
+| Reuse whole cases | 6.25 MiB | 75,950 | **35.13 ms** |
+| Reuse cases and rows | 43.77 MiB | 39,154 | 38.78 ms |
+
+These are medians of nine processes per mode with rotating order on the same 192 edited frames. Times include startup, allocation, validation and I/O. Analysis and build took another 2.64 s. All 4,992 answers matched the original Python reference each time. Row reuse saved 48.4% of the row evaluations left after case reuse. Keeping the full history, testing dependencies and comparing rows also add work. The default remains case reuse.
+
+~~~sh
+ISC_WORKERS=6 python3 -B kernels/prices.py --repo ../squarefree-remainders --frames 192 --rounds 9 --rows
+~~~
+
+For other bounded segmented recurrences, add `--rows` to the [bounded build](FAMILIES.md) and invoke `adaptive rows 0` on a stream of complete frames to test this CPU strategy explicitly. It requires at most 256 MiB of row history. Builds without the flag omit the row metadata. The automatic selector does not choose this experimental strategy. [Incremental sparse elimination](../finite/INCREMENTAL.md) uses a similar comparison for finite search tables in a separate runtime.
+
 ## Selecting a backend
 
 For each workload and seed, 24 training frames selected a strategy before any of the next 24 frames were timed. Each held-out answer was compared with a separate checked scalar evaluation of the same program. Each first training frame also has its archived Python reference. The 142,419,888 held-out output comparisons across the three runs include both battery workloads. They measure agreement with the checked evaluator. The independent changing-price test above addresses the possibility of a shared translation error.

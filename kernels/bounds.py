@@ -129,6 +129,7 @@ class Analysis:
         self.limits = limits
         self.lag = 0
         self.budget = 5_000_000
+        self.rows = None
 
     def expr(self, n, env):
         def e(v):
@@ -143,6 +144,8 @@ class Analysis:
             if name == 'a':
                 x = select(self.limits, index)
                 self.reads.update(range(index[0], index[1]+1))
+                if self.rows is not None:
+                    self.rows[-1].add((0, index[0], index[1]+1))
                 return x
             return select(env.arrays[name], index)
         if isinstance(n, ast.BinOp):
@@ -159,6 +162,8 @@ class Analysis:
                     raise Unproved('earlier column outside grid')
                 result = select(self.history, x)  # contains strictly earlier rows only
                 self.lag = max(self.lag, len(self.history)-x[0])
+                if self.rows is not None:
+                    self.rows[-1].add((1, x[0], x[1]+1))
                 return result
             f = {'min': min, 'max': max}[n.func.id]
             return f(x[0], y[0]), f(x[1], y[1])
@@ -212,6 +217,8 @@ class Analysis:
         self.reads = set()
         self.history = []
         for t in range(self.g.steps):
+            if self.rows is not None:
+                self.rows.append(set())
             self.outputs = []
             env = Env({'i': (first, stop-1), 'c': (0, self.g.width-1), 't': (t, t)})
             if self.block(body, env) is not None or not self.outputs:
@@ -235,7 +242,20 @@ class Family:
     reads: tuple
     outputs: tuple
 
-    def emit(self):
+    def row_dependencies(self):
+        # The normal rolling buffer needs only the largest lag. For optional
+        # full-history replay, retain possible reads on every reachable path.
+        g = self.grid
+        if g.cases*g.steps*g.width > 1 << 26:
+            raise Unproved('row history exceeds 256 MiB')
+        analysis = Analysis(g, self.limits)
+        analysis.rows = []
+        body = ast.parse(self.source).body[0].body
+        for i in range(g.cases):
+            analysis.group(body, i, i+1)
+        return analysis.rows
+
+    def emit(self, *, rows=False):
         cpu, metal = emit_source(self.source, self.grid)
         # Compile the checker and the dependency runs into the host translation unit.
         spans = [span for group in self.reads for span in group]
@@ -263,6 +283,18 @@ static bool same_group(uint j,const uint* x,const uint* y){{
         if(!std::equal(x+runs[2*k],x+runs[2*k+1],y+runs[2*k]))return false;
     return true;
 }}
+"""
+        if rows:
+            if self.grid.steps <= 1 or 'row_segments' not in cpu:
+                raise Unproved('row reuse requires a segmented recurrence')
+            offsets, reads = [0], []
+            for deps in self.row_dependencies():
+                reads.extend(sorted(deps))
+                offsets.append(len(reads))
+            meta += f"""
+#define ISC_ROWS 1
+static constexpr uint rowOffsets[]={{{numbers(offsets)}}};
+static constexpr uint rowReads[]={{{numbers(v for dep in reads for v in dep)}}};
 """
         return cpu+meta, metal
 

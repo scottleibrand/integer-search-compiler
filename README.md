@@ -29,7 +29,9 @@ For a chain of 96 decisions with three choices each, the planner finds the minim
 
 ## Reuse compiled layouts across Python processes
 
-[Native sparse elimination and caching](finite/LAYOUTS.md) let a new Python process reuse the compiled code for an existing search layout. Run `python3 -B sparse_demo.py` twice. The 96-decision example uses 858 join cells and exact counts wider than 64 bits. On one M1 Pro the first answer took 1.82 seconds on a cold build and a median 160 ms in later processes. Repeated solves in the open session took about 43 microseconds each.
+[Native sparse elimination and caching](finite/LAYOUTS.md) let a new Python process reuse the compiled code for an existing search layout. Run `python3 -B sparse_demo.py` twice. The 96-decision example uses 858 join cells and exact counts wider than 64 bits. On one M1 Pro the first answer took 1.82 seconds on a cold build and a median 160 ms in later processes. Full solves in the open session took about 43 microseconds each.
+
+[Incremental sparse elimination](finite/INCREMENTAL.md) reuses solved tables when you edit scores or rebind constraints in an open session. Changing the last cost in the 96-decision example in that guide recomputes 12 of 858 cells. On seven research replays, reuse ranged from a wash on Aachen windows to a 4.22× speedup over full sparse solves for one radar case. The guide also compares the dense solver and a faster single pass when all radar row questions are known in advance.
 
 ## Reuse a compiled search across edits
 

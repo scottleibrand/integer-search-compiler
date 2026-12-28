@@ -20,7 +20,9 @@ sys.path.insert(0, str(root/'kernels'))
 import compiler, fixtures, jobs
 
 
-def controls(domains, pairs, table, workers):
+def controls(domains, pairs, table, workers, *, pins=False):
+    if not 1<=workers<=64:
+        raise ValueError('expected 1..64 workers')
     bias=max(0,1-min(table.values()))
     data=list(map(len,domains))
     for d in domains:
@@ -44,6 +46,19 @@ def controls(domains, pairs, table, workers):
     lib.run_control.restype=None
     buf=(uint*len(data))(*data)
     assert lib.check(buf)==0
+
+    if pins:
+        lib.run_pins.argtypes=[ptr,uint,ptr]
+        lib.run_pins.restype=None
+        bins=[160]+[32*i+w for i,d in enumerate(domains) for w in d]
+
+        def all_pins():
+            result=(uint*(3*161))()
+            lib.run_pins(buf,workers,result)
+            return [Answer(result[3*i]-len(pairs)*bias,result[3*i+1],
+                           decode(domains,result[3*i+2])) for i in bins]
+
+        return all_pins
 
     def evaluate(legacy):
         result=(uint*3)()

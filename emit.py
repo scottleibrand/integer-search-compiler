@@ -14,6 +14,7 @@ def main():
     parser.add_argument('--function')
     parser.add_argument('--bounds', type=Path, help='JSON list of [low, high] pairs, one per word')
     parser.add_argument('--cpu-only', action='store_true', help='compile a family without Metal')
+    parser.add_argument('--rows', action='store_true', help='also generate full-history CPU row reuse')
     parser.add_argument('--cases',type=int)
     parser.add_argument('--words',type=int)
     parser.add_argument('--steps',type=int,default=1)
@@ -26,6 +27,8 @@ def main():
     args=parser.parse_args()
     if args.valid is not None and not args.period:
         parser.error('--valid requires --period')
+    if args.rows and not args.bounds:
+        parser.error('--rows needs --bounds')
     if args.cpu_only and not args.bounds:
         parser.error('--cpu-only needs --bounds')
     candidates=[f for f in ast.parse(args.source.read_text()).body
@@ -67,7 +70,7 @@ def main():
             grid=Grid(args.cases,args.words,args.steps,args.width)
             family=certify(src,grid,json.loads(args.bounds.read_text()))
             args.out.mkdir(parents=True,exist_ok=True)
-            build(family,args.out,args.cpu_only)
+            build(family,args.out,args.cpu_only,rows=args.rows)
             print(node.name,family.grid,'groups',len(family.reads),'executable',args.out/'adaptive')
             return
         grid=Grid(args.cases,args.words,args.steps,args.width,args.steps if args.depth is None else args.depth)

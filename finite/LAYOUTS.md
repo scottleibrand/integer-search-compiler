@@ -37,14 +37,16 @@ The minimum is 95 with 562,949,953,421,312 ties. The first optimal tuple alterna
 
 * `method='sparse'` generates a C++20 elimination schedule for the CPU. It uses independent worker tasks for sufficiently wide output rows. Scores and predicates can use the same [binding and update methods](NATIVE.md) as dense searches.
 * `method='dense'` uses the existing [grouped CPU and Metal engine](NATIVE.md). Requiring `device='metal'` selects dense execution and fails if Metal or the required range is unavailable. Explicit sparse plus Metal is unsupported.
-* Both methods accept `merge=False` to compare with the same plan without grouping. Both return exact tie counts and the first witness in original Cartesian product order. `search.stats` describes the last query. Sparse statistics include the actual sum of join sizes and the largest join after grouping.
+* Both methods accept `merge=False` to compare with the same plan without grouping. Both return exact tie counts and the first witness in original Cartesian product order. `search.stats` describes the last query. Sparse statistics report the full scheduled sum of join sizes, the largest join after grouping and the cells actually recomputed.
 * `plan.minimum()` and the other original Python methods continue to use [Python or NumPy](README.md). Native compilation requires an explicit call to `plan.native()`.
 
 ## How sparse execution works
 
 The Python compiler builds the graph of coordinates that occur together in terms. Each step eliminates the coordinate with the smallest immediate join, breaking ties by neighborhood size and coordinate index. It connects the remaining neighbors and updates their estimated costs. The generated library contains two schedules with fixed input offsets, table dependencies and output scopes. One handles extrema. The other omits scores entirely for feasibility, counts and first witnesses.
 
-At query time the CPU recomputes equivalence classes from the current local tables. For each setting of a step's remaining neighbors, it tries the classes of the eliminated coordinate. A table entry stores the best cost, its multiplicity and the earliest original rank contributed by the eliminated coordinates. The last step combines scalar factors and disconnected components.
+In an open session [incremental elimination](INCREMENTAL.md) is on by default for sparse queries. With a compatible prior solve the CPU checks affected equivalence classes, reuses unaffected tables and stops propagating edits at an unchanged output. For a full solve, pass `incremental=False` to a query. [The layout benchmark](../bench_layouts.py) uses this setting to keep the full-solve timings comparable.
+
+On a cold solve the CPU computes equivalence classes from the current local tables. For each setting of a step's remaining neighbors, it tries the classes of the eliminated coordinate. A table entry stores the best cost, its multiplicity and the earliest original rank contributed by the eliminated coordinates. The last step combines scalar factors and disconnected components.
 
 To see why this works, each eliminated coordinate contributes to just one outgoing table. Incoming tables therefore represent disjoint sets of eliminated coordinates once their shared neighbors are fixed. Costs add and independent counts multiply. Tied choices add their counts. A coordinate's contribution to the original rank is its first original domain index times the product of the later domain sizes. These contributions also add on disjoint sets. Keeping the least such rank at every tie preserves the first witness even when the elimination order differs from input order.
 

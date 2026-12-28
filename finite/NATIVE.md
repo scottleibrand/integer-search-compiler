@@ -2,7 +2,7 @@
 
 [Example benchmark](../bench_native.py) · [Generator](codegen.py) · [Runtime](runner.mm) · [Tests](../native_test.py) · [Raw Mac measurements](native-mac.txt)
 
-For dense execution use `plan.native(method='dense')`. The [automatic planner and persistent cache](LAYOUTS.md) also support sparse CPU elimination. Choose this path when many inputs share a dense search layout. A compiled session can accept updated tables and return the optimum, the number of assignments attaining it and the first such assignment in Cartesian product order. All three results include the effect of duplicate domain entries.
+For dense execution use `plan.native(method='dense')`. The [automatic planner and persistent cache](LAYOUTS.md) also support sparse CPU elimination. For repeated edits, see [incremental sparse execution](INCREMENTAL.md). Choose this path when many inputs share a dense search layout. A compiled session can accept updated tables and return the optimum, the number of assignments attaining it and the first such assignment in Cartesian product order. All three results include the effect of duplicate domain entries.
 
 ## A small working example
 

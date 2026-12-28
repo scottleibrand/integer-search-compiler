@@ -23,7 +23,7 @@ def main():
         env['ISC_CACHE_DIR']=str(Path(td)/'cache')
         shutil.copytree(root, d, ignore=shutil.ignore_patterns('.git', '.lake', '*.txt', '__pycache__'))
         for path in ('test.py', 'finite_test.py', 'native_test.py', 'cache_test.py',
-                     'sparse_test.py', 'period_demo.py', 'batch_cli_test.py', 'loops/batch_test.py',
+                     'sparse_test.py', 'incremental_test.py', 'period_demo.py', 'batch_cli_test.py', 'loops/batch_test.py',
                      'loops/test.py', 'kernels/test.py', 'kernels/family_test.py'):
             print('Checking', path, flush=True)
             cmd = [sys.executable, '-E', '-s', '-B', path]

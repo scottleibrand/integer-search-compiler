@@ -38,7 +38,7 @@ def program(shape, scoring):
     Kind 0 is a gate, 1 a score, 2 the table emitted by an earlier step.
     The last instruction joins constants and disconnected component results.
     """
-    pending = [(int(score),offset,axes) for axes,offset,score in shape.layout()
+    pending = [(int(score),idx,axes) for idx,(axes,_,score) in enumerate(shape.layout())
                if scoring or not score]
     indices, inputs, instructions = [], [], []
 
@@ -70,5 +70,9 @@ def program(shape, scoring):
 
 
 def emit(shape):
-    return (shape.setup(0,0) + f'constexpr uint limbs={limbs(shape)};\n' +
+    # Direct inputs are referenced by term index. Adjacent offsets bound each
+    # range for exact comparisons on a rebind, including constant factors.
+    starts = [offset for _,offset,_ in shape.layout()] + [shape.words]
+    locations = f"constexpr std::array<uint,{len(starts)}> offsets={{{','.join(map(str,starts))}}};\n"
+    return (locations + shape.setup(0,0) + f'constexpr uint limbs={limbs(shape)};\n' +
             program(shape,False) + program(shape,True))

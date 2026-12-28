@@ -16,7 +16,7 @@ import families
 import jobs
 
 
-def check(d, job, frames, rounds):
+def check(d, job, frames, rounds, rows=False):
     source = d/'aachen'/'tariffs'
     reference = runpy.run_path(str(source/'check.py'))
     queries = [q for name in ('prices', 'tight')
@@ -26,7 +26,7 @@ def check(d, job, frames, rounds):
     out = array('I', (d/'charge'/'expected.bin').read_bytes())
     start = perf_counter()
     fam = families.compile_job(job, a)
-    build(fam, d, cpu=True)
+    build(fam, d, cpu=True, rows=rows)
     print('analysis_and_build_s', round(perf_counter()-start, 4), flush=True)
     # Edit prices in the original chronological order. Recompute the affected
     # optimum by the pinned Python solver before packing that edit in reverse.
@@ -48,8 +48,12 @@ def check(d, job, frames, rounds):
     print('frames', frames, 'changed_optima', changes, 'checked_answers', frames*len(out), flush=True)
     assert changes > 0
     samples = {'run': [], 'full': []}
+    if rows:
+        samples['rows'] = []
+    modes = list(samples)
     for k in range(rounds):
-        for mode in (['run','full'] if k%2==0 else ['full','run']):
+        shift = k%len(modes)
+        for mode in modes[shift:]+modes[:shift]:
             start = perf_counter()
             with (d/'series.bin').open('rb') as f:
                 result = subprocess.run(['./adaptive',mode,'0'], stdin=f, cwd=d, check=True, capture_output=True)
@@ -59,6 +63,9 @@ def check(d, job, frames, rounds):
             samples[mode].append(elapsed)
             print('process_ms', k, mode, round(elapsed,4), result.stderr.decode().strip())
     reuse, full = (median(samples[k]) for k in ['run', 'full'])
+    if rows:
+        row = median(samples['rows'])
+        print('rows_ms', round(row,4), 'reuse/rows', round(reuse/row,3), 'full/rows', round(full/row,3))
     print('median_ms', 'reuse', round(reuse,4), 'full', round(full,4), 'ratio', round(full/reuse,3))
 
 
@@ -69,9 +76,10 @@ if __name__ == '__main__':
     ap.add_argument('--repo', type=Path, required=True)
     ap.add_argument('--frames', type=int, default=192)
     ap.add_argument('--rounds', type=int, default=10)
+    ap.add_argument('--rows', action='store_true')
     args = ap.parse_args()
     with TemporaryDirectory() as td:
         d = Path(td)
         fixtures.extract(args.repo.resolve(), d)
         job = next(x for x in fixtures.fixture(d,d) if x[1] is jobs.charge)
-        check(d, job, args.frames, args.rounds)
+        check(d, job, args.frames, args.rounds, args.rows)

@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <numeric>
 #include <stdexcept>
 #include <vector>
@@ -137,6 +138,71 @@ static bool readFrame(Words& w){
     if(n!=w.size()*4)throw runtime_error("partial input");
     return true;
 }
+#ifdef ISC_ROWS
+// A row depends on input intervals and on strictly earlier rows of its case.
+// Recompute conservatively, stopping propagation at identical complete rows.
+static bool affected(uint row,const uint* a,const uint* prev,const uint* changed){
+    for(uint k=rowOffsets[row];k<rowOffsets[row+1];++k){
+        const uint* dep=rowReads+3*k;
+        uint lo=dep[1],hi=dep[2];
+        if(dep[0]){
+            if(std::find(changed+lo,changed+hi,1u)!=changed+hi)return true;
+        }else if(!std::equal(a+lo,a+hi,prev+lo))return true;
+    }
+    return false;
+}
+
+static int runRows(){
+    Workers pool;
+    // Every first-frame case fills all rows in dependency order before reuse.
+    constexpr size_t cells=size_t(CASES)*STEPS*WIDTH;
+    std::unique_ptr<uint[]> history(new uint[cells]);
+    Words input(WORDS),prev(WORDS),jobs,answer(CASES);
+    Words touched(CASES);
+    uint64_t frames=0,cases=0,total=0;
+    while(readFrame(input)){
+        if(!accepts(input.data(),input.size()))throw range_error("input outside compiled family");
+        jobs.clear();
+        for(uint i=0;i<CASES;++i)
+            if(!frames || !same_group(i,input.data(),prev.data()))jobs.push_back(i);
+        uint count=uint(jobs.size()),workers=min(worker_count(),count);
+        pool.apply(workers,[&](size_t worker){
+            Words changed(STEPS),next(WIDTH);
+            for(size_t j=count*worker/workers;j<count*(worker+1)/workers;++j){
+                uint i=jobs[j];
+                auto s=history.get()+size_t(i)*STEPS*WIDTH;
+                touched[i]=0;
+                for(uint t=0;t<STEPS;++t){
+                    changed[t]=0;
+                    if(frames && !affected(i*STEPS+t,input.data(),prev.data(),changed.data()))continue;
+                    ++touched[i];
+                    auto dest=s+t*WIDTH;
+                    if(!frames){
+                        row_segments<STEPS>(i,input.data(),t,s,dest);
+                        continue;
+                    }
+                    row_segments<STEPS>(i,input.data(),t,s,next.data());
+                    if(!std::equal(next.begin(),next.end(),dest)){
+                        std::copy(next.begin(),next.end(),dest);
+                        changed[t]=1;
+                    }
+                }
+                answer[i]=s[STEPS*WIDTH-1];
+            }
+        });
+        for(uint i:jobs)total+=touched[i];
+        cases+=count;
+        prev.swap(input);
+        if(fwrite(answer.data(),4,CASES,stdout)!=CASES || fflush(stdout))throw runtime_error("output error");
+        ++frames;
+    }
+    if(!frames)throw invalid_argument("no test frames");
+    cerr<<"workers "<<worker_count()<<" rows "<<total<<" of "<<cases*STEPS
+        <<" affected-case rows, history_bytes "<<cells*4<<"\n";
+    return 0;
+}
+#endif
+
 static bool readInput(istream& f, Words& w){
     if(f.peek()==EOF){
         if(f.bad())throw runtime_error("input error");
@@ -188,6 +254,9 @@ static Mode train(Engine& e,const vector<Words>& examples){
 
 static int execute(int argc,char** argv){
     if(argc!=3)throw invalid_argument("usage: adaptive run|audit|full number_of_training_frames < frames.bin");
+#ifdef ISC_ROWS
+    if(string(argv[1])=="rows" && string(argv[2])=="0")return runRows();
+#endif
     bool audit=string(argv[1])=="audit", full=string(argv[1])=="full";
     if(!audit && !full && string(argv[1])!="run")throw invalid_argument("mode");
     int n=stoi(argv[2]);

@@ -45,7 +45,7 @@ def check_runtime(d, args):
     (d/'choose.py').write_text(getsource(choose))
     cmd = [sys.executable, '-B', str(root.parent/'emit.py'), 'choose.py', 'bin',
            '--cases', '100', '--words', '1000', '--steps', '11', '--width', '6',
-           '--bounds', 'schema.json']
+           '--bounds', 'schema.json', '--rows']
     if args.cpu_only:
         cmd.append('--cpu-only')
     subprocess.run(cmd, cwd=d, check=True)
@@ -85,13 +85,14 @@ def check_runtime(d, args):
     # audit compares every CPU candidate independently against checked results.
     disabled = invoke('audit', 12, b''.join(frames), ISC_DISABLE_METAL='1', ISC_WORKERS='4')
     assert b'workers 4 eligible cpu split reuse\n' in disabled.stderr, disabled.stderr
-    for mode in ('run', 'full'):
+    for mode in ('run', 'full', 'rows'):
         single = invoke(mode, 0, b''.join(frames), ISC_WORKERS='1', ISC_DISABLE_METAL='1')
         multi = invoke(mode, 0, b''.join(frames), ISC_WORKERS='4', ISC_DISABLE_METAL='1')
         assert single.stdout == multi.stdout == b''.join(expected)
     print('Automatic backend:', 'CPU + Metal' if has_metal else 'CPU')
     print('Hidden-device audit retained plain, split and reuse paths. One and four workers agree.')
     for bad in (frames[0][:-1], array('I', [MAX]+[0]*999).tobytes()):
+        assert not invoke('rows', 0, bad, False).stdout
         for n in (0, 12):
             result = invoke('run', n, b''.join(frames[:n])+bad, False)
             assert not result.stdout

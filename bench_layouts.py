@@ -53,7 +53,7 @@ def child(name,data,device):
     start=perf_counter_ns()
     with plan.native(device=device,workers=6) as search:
         loaded=perf_counter_ns()
-        result=search.minimum()
+        result=search.minimum(incremental=False)
         elapsed=(perf_counter_ns()-loaded)/1e6
         print(json.dumps(dict(**search.cache_info,load_ms=(loaded-start)/1e6,
                               answer_ms=elapsed,**search.stats,
@@ -61,7 +61,7 @@ def child(name,data,device):
         times=[]
         for _ in range(31):
             t=perf_counter_ns()
-            answer=search.minimum()
+            answer=search.minimum(incremental=False)
             times.append((perf_counter_ns()-t)/1e6)
             assert answer==result
         print(json.dumps(dict(solve_ms=median(times))),flush=True)
