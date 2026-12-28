@@ -1,0 +1,116 @@
+{
+  "veripy": "02022bb6db471998577fe79131f416c51c86bbb1",
+  "lean": "4.33.1",
+  "basedpyright": "1.39.9",
+  "python": "3.12.14",
+  "stock": {
+    "status": "ok",
+    "functions": [
+      "delayed"
+    ],
+    "emitted_sha256": "1acc3ea3cf623c36d6a7e3678da0f4122c1066361d981a4a7aa87e3fa651ec44",
+    "axioms": [
+      "'source' depends on axioms: [propext, Quot.sound]",
+      "'guarded_ok' depends on axioms: [propext, Quot.sound]",
+      "'sorted_ok' depends on axioms: [propext, Quot.sound]",
+      "'delayed_spec' depends on axioms: [propext, Classical.choice, Quot.sound]"
+    ],
+    "failures": []
+  },
+  "patched": {
+    "both": {
+      "status": "ok",
+      "functions": [
+        "delayed"
+      ],
+      "emitted_sha256": "1acc3ea3cf623c36d6a7e3678da0f4122c1066361d981a4a7aa87e3fa651ec44",
+      "axioms": [
+        "'source' depends on axioms: [propext, Quot.sound]",
+        "'guarded_ok' depends on axioms: [propext, Quot.sound]",
+        "'sorted_ok' depends on axioms: [propext, Quot.sound]",
+        "'delayed_spec' depends on axioms: [propext, Classical.choice, Quot.sound]"
+      ],
+      "failures": []
+    },
+    "empty": {
+      "status": "ok",
+      "functions": [],
+      "emitted_sha256": "eff712f4983d82a469c505d3f356ecc8537cbc74f90a795b3d433ec29675c523",
+      "axioms": [],
+      "failures": []
+    },
+    "partial": {
+      "status": "ok",
+      "functions": [
+        "delayed"
+      ],
+      "emitted_sha256": "d0e08b4a7b14ddf6b2508ea75d3c1865c988524941e94d217ad2461e226f4952",
+      "axioms": [
+        "'source' depends on axioms: [propext, Quot.sound]",
+        "'guarded_ok' depends on axioms: [propext, Quot.sound]",
+        "'delayed_spec' depends on axioms: [propext, Classical.choice, Quot.sound]"
+      ],
+      "failures": []
+    },
+    "repaired": {
+      "status": "ok",
+      "functions": [
+        "delayed"
+      ],
+      "emitted_sha256": "caff01f1bc15fca3adbe69e12f409a2acdd8c20f07c5a4c05733fbbf47f868b2",
+      "axioms": [
+        "'source' depends on axioms: [propext, Classical.choice, Quot.sound]",
+        "'guarded_ok' depends on axioms: [propext, Classical.choice, Quot.sound]",
+        "'sorted_ok' depends on axioms: [propext, Classical.choice, Quot.sound]",
+        "'delayed_spec' depends on axioms: [propext, Classical.choice, Quot.sound]"
+      ],
+      "failures": []
+    },
+    "required": {
+      "status": "spec-error",
+      "functions": [
+        "bump"
+      ],
+      "emitted_sha256": null,
+      "axioms": null,
+      "failures": [
+        [
+          "spec",
+          "source",
+          "delayed"
+        ]
+      ]
+    },
+    "stale": {
+      "status": "failed",
+      "functions": [
+        "delayed"
+      ],
+      "emitted_sha256": "b64089d5edd55f76a163ade6c75dcbd0459e24601d850e1a949a5da815801c28",
+      "axioms": [
+        "'source' depends on axioms: [propext, sorryAx]",
+        "'guarded_ok' depends on axioms: [propext, sorryAx, Quot.sound]",
+        "'sorted_ok' depends on axioms: [propext, sorryAx, Quot.sound]",
+        "'delayed_spec' depends on axioms: [propext, Classical.choice, Quot.sound]"
+      ],
+      "failures": [
+        [
+          "unknown",
+          "sidecar",
+          null
+        ]
+      ]
+    },
+    "unrelated": {
+      "status": "ok",
+      "functions": [
+        "bump"
+      ],
+      "emitted_sha256": "f6c61d48c331b97b14affd84690054ba081f7d017e2b3574fe3b834206a69300",
+      "axioms": [
+        "'bump_spec' does not depend on any axioms"
+      ],
+      "failures": []
+    }
+  }
+}

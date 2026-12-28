@@ -1,0 +1,67 @@
+--- a/delayed.proofs.lean
++++ b/delayed.proofs.lean
+@@ -112,20 +112,20 @@
+ abbrev M := Except VeriPy.Error
+
+ def step (k x y : Int) (s : State) : M (ForInStep State) :=
+-  if k ≥ y+x then pure (.yield (s.1+1, s.2+1))
++  if k > y+x then pure (.yield (s.1+1, s.2+1))
+   else pure (.yield (s.1, s.2+1))
+
+ theorem inner (k x : Int) (ys : List Int) (a b : Int) :
+     forIn ys (a,b) (step k x) =
+-      Except.ok (a + (row k ys x : Int), b + (ys.length : Int)) := by
++      Except.ok (a + (row (k-1) ys x : Int), b + (ys.length : Int)) := by
+   induction ys generalizing a b with
+   | nil => simp [row]; rfl
+   | cons y ys ih =>
+     rw [List.forIn_cons]
+-    by_cases h : x+y ≤ k
+-    · simp [step, Int.add_comm y x, h, row] at ih ⊢
++    by_cases h : x+y ≤ k-1
++    · simp [step, show (k > y+x) ↔ x+y ≤ k-1 by omega, h, row] at ih ⊢
+       rw [ih]; simp [Int.add_assoc, Int.add_comm, Int.add_left_comm]
+-    · simp [step, Int.add_comm y x, h, row] at ih ⊢
++    · simp [step, show (k > y+x) ↔ x+y ≤ k-1 by omega, h, row] at ih ⊢
+       rw [ih]; simp [Int.add_comm, Int.add_left_comm]
+
+ def visit (k : Int) (ys : List Int) (x : Int) (s : State) : M (ForInStep State) := do
+@@ -134,17 +134,17 @@
+
+ theorem outer (k : Int) (xs ys : List Int) (a b : Int) :
+     forIn xs (a,b) (visit k ys) =
+-      Except.ok (a + (count k xs ys : Int), b + (xs.length : Int)) := by
++      Except.ok (a + (count (k-1) xs ys : Int), b + (xs.length : Int)) := by
+   induction xs generalizing a b with
+   | nil => simp [count]; rfl
+   | cons x xs ih =>
+     rw [List.forIn_cons]
+     simp [visit, inner, count] at ih ⊢
+-    change forIn xs (a + ↑(row k ys x), b+1) (visit k ys) = _
++    change forIn xs (a + ↑(row (k-1) ys x), b+1) (visit k ys) = _
+     rw [ih]; simp [Int.add_assoc, Int.add_comm, Int.add_left_comm]
+
+ theorem source (xs ys : List Int) (limit : Int) :
+-    delayed xs ys limit = Except.ok (count (limit-7) xs ys : Int) := by
++    delayed xs ys limit = Except.ok (count (limit-7-1) xs ys : Int) := by
+   change (do let z ← forIn xs ((0 : Int), (0 : Int)) (visit (limit-7) ys)
+              pure z.1 : M Int) = _
+   rw [outer]
+@@ -162,7 +162,7 @@
+
+ def constantAttempt (xs ys : List Int) (limit : Int) : Option Int :=
+   let v := xs.headD 0
+-  if xs.all (· == v) then some ↑(xs.length * row (limit-7) ys v)
++  if xs.all (· == v) then some ↑(xs.length * row (limit-7-1) ys v)
+   else none
+
+ theorem accepted (xs ys : List Int) (limit value : Int)
+@@ -190,7 +190,7 @@
+   | some z => exact accepted xs ys limit z h
+
+ def sortedCount (xs ys : List Int) (limit : Int) : M Int :=
+-  .ok (fast #[xs, ys, [limit-7]])
++  .ok (fast #[xs, ys, [limit-7-1]])
+
+ theorem sorted_ok (xs ys : List Int) (limit : Int) :
+     sortedCount xs ys limit = delayed xs ys limit := by

@@ -1,0 +1,183 @@
+diff --git a/docs/AGENT-INTERFACE.md b/docs/AGENT-INTERFACE.md
+index 56c664e..4514548 100644
+--- a/docs/AGENT-INTERFACE.md
++++ b/docs/AGENT-INTERFACE.md
+@@ -20,4 +20,17 @@ if api.conformance(path)["conformant"]:          # cheap gate, no prover
+ ```
+
++For a job that must cover a particular function, pass
++`required_functions=("convert",)` to `api.verify`, or use
++`veripy verify module.py --json result.json --require-function convert`.
++Repeat the flag to require several names. Every input file must declare
++a specification for every required name. A missing target produces a
++`spec-error` with a `spec` failure naming the function, even if another
++function still has a valid contract. The CLI exits with status 2.
++
++By default, verification checks the specifications it finds. A module with
++no specifications can have status `ok` and an empty `functions` list.
++Requiring a name does not filter other functions or check the strength
++of its contract. Review the actual clauses when changing a specification.
++
+ This example uses the default Dafny conformance path. API proof operations do
+ not implicitly run the CLI typing gate. Hosts must request and record any
+diff --git a/tests/verification/test_agentio.py b/tests/verification/test_agentio.py
+index a0850df..7c8f95a 100644
+--- a/tests/verification/test_agentio.py
++++ b/tests/verification/test_agentio.py
+@@ -549,2 +549,45 @@ def test_unsupported_type_and_call_get_distinct_rules(tmp_path):
+     assert call_payload["status"] == "encode-error"
+     assert call_payload["failures"][0]["rule"] is not None
++
++
++@pytest.mark.parametrize("backend", ["lean", "dafny"])
++@pytest.mark.parametrize("other", ["", GOOD])
++def test_required_target_missing_contract(tmp_path, backend, other):
++    from veripy import api
++
++    src = tmp_path / "mod.py"
++    src.write_text(other + "def target(x: int) -> int:\n    return x\n")
++    result = api.verify(src, tmp_path / "out", backend=backend,
++                        required_functions=("target",))
++    assert result["status"] == "spec-error"
++    assert result["functions"] == (["bump"] if other else [])
++    failure, = result["failures"]
++    assert failure["function"] == "target"
++    assert failure["kind"] == "spec"
++    assert result["stub"] is None
++
++
++def test_require_function_cli(tmp_path):
++    src = tmp_path / "mod.py"
++    src.write_text(GOOD)
++    report = tmp_path / "result.json"
++    args = ["verify", str(src), "--no-types", "--backend", "lean",
++            "--require-function", "bump", "--require-function", "lost",
++            "-o", str(tmp_path / "out")]
++    with pytest.raises(SystemExit) as exc:
++        main(args)
++    assert exc.value.code == 2
++    assert main([*args, "--json", str(report)]) == 2
++    result, = json.loads(report.read_text())
++    assert result["status"] == "spec-error"
++    assert [e["function"] for e in result["failures"]] == ["lost"]
++
++
++@pytest.mark.requires_prover("lean")
++def test_required_target_present(tmp_path):
++    src = tmp_path / "mod.py"
++    src.write_text(GOOD)
++    result = verify_structured(src, tmp_path / "out", backend="lean",
++                               required_functions=("bump",))
++    assert result["status"] == "ok"
++    assert result["functions"] == ["bump"]
+diff --git a/veripy/api.py b/veripy/api.py
+index aa0b807..be771a9 100644
+--- a/veripy/api.py
++++ b/veripy/api.py
+@@ -116,7 +116,11 @@ def conformance(path: Path | str) -> dict[str, Any]:
+ def verify(path: Path | str, workdir: Path | str, *, time_limit: int = 30,
+            keep_artifacts: bool = False,
+-           backend: str = "dafny") -> dict[str, Any]:
++           backend: str = "dafny",
++           required_functions: tuple[str, ...] = ()) -> dict[str, Any]:
+     """Prove the module, returning the structured outcome.
+
++    Each name in required_functions must have an attached specification.
++    This does not limit verification to those names.
++
+     The payload is `veripy-failures/1` (docs/AGENT-INTERFACE.md): a
+     `status`, per-failure records with a published `kind` and both
+@@ -128,5 +132,5 @@ def verify(path: Path | str, workdir: Path | str, *, time_limit: int = 30,
+                              time_limit=time_limit,
+                              keep_artifacts=keep_artifacts,
+-                             backend=backend)
++                             backend=backend, required_functions=required_functions)
+
+
+diff --git a/veripy/cli.py b/veripy/cli.py
+index 78a852c..57f34e8 100644
+--- a/veripy/cli.py
++++ b/veripy/cli.py
+@@ -748,4 +748,8 @@ def main(argv: list[str] | None = None) -> int:
+     p_verify.add_argument("files", nargs="+", type=Path)
+     p_verify.add_argument("-o", "--outdir", type=Path, default=Path("build/dafny"))
++    p_verify.add_argument(
++        "--require-function", action="append", default=[], metavar="NAME",
++        help="require a specification for NAME in each input file (repeatable, --json only)",
++    )
+     p_verify.add_argument("--time-limit", type=int, default=30)
+     p_verify.add_argument("--no-types", action="store_true", help="skip the basedpyright type gate")
+@@ -833,4 +837,6 @@ def main(argv: list[str] | None = None) -> int:
+         return cmd_hunt(args.files, args.outdir, args.per_condition_timeout)
+     if args.command == "verify":
++        if args.require_function and args.json_out is None:
++            parser.error("--require-function requires --json")
+         if args.json_out is not None:
+             from veripy.verification.runner import dump, verify_structured_many
+@@ -880,5 +886,6 @@ def main(argv: list[str] | None = None) -> int:
+                 args.files, args.outdir, time_limit=args.time_limit,
+                 hunt_counterexamples=args.hunt_counterexamples,
+-                keep_artifacts=True, backend=args.backend)
++                keep_artifacts=True, backend=args.backend,
++                required_functions=tuple(args.require_function))
+             try:
+                 dump(payloads, args.json_out)
+diff --git a/veripy/verification/runner.py b/veripy/verification/runner.py
+index a276c53..b90b742 100644
+--- a/veripy/verification/runner.py
++++ b/veripy/verification/runner.py
+@@ -92,5 +92,6 @@ def verify_structured(path: Path, outdir: Path, time_limit: int = 30,
+                       hunt_counterexamples: bool = False,
+                       keep_artifacts: bool = False,
+-                      backend: str = "dafny") -> dict[str, Any]:
++                      backend: str = "dafny", *,
++                      required_functions: tuple[str, ...] = ()) -> dict[str, Any]:
+     """Encode + verify one module; return the structured outcome. Never
+     raises for expected failure modes — every outcome is a payload.
+@@ -140,5 +141,5 @@ def verify_structured(path: Path, outdir: Path, time_limit: int = 30,
+         # content — it cannot be named before the stub exists.
+         return _verify_into(path, outdir, workdir, payload, time_limit,
+-                            hunt_counterexamples, keep_artifacts, be)
++                            hunt_counterexamples, keep_artifacts, be, required_functions)
+     finally:
+         if workdir is not None and not keep_artifacts:
+@@ -185,5 +186,6 @@ def _verify_into(path: Path, outdir: Path, workdir: Path | None,
+                  payload: dict[str, Any], time_limit: int,
+                  hunt_counterexamples: bool,
+-                 keep_artifacts: bool, be: ProofBackend) -> dict[str, Any]:
++                 keep_artifacts: bool, be: ProofBackend,
++                 required_functions: tuple[str, ...]) -> dict[str, Any]:
+     try:
+         source = path.read_text()
+@@ -216,4 +218,15 @@ def _verify_into(path: Path, outdir: Path, workdir: Path | None,
+         ]
+         return payload
++    # Use the same parse as the encoder. A successful proof of another
++    # function must not hide a missing contract on an expected target.
++    missing = sorted(set(required_functions).difference(payload["functions"]))
++    if missing:
++        payload["status"] = "spec-error"
++        payload["failures"] = [
++            _record("spec", function=name,
++                    message=f"required function {name!r} has no specification in this module")
++            for name in missing
++        ]
++        return payload
+     try:
+         sidecar = be.load_sidecar(path)
+@@ -315,5 +328,6 @@ def verify_structured_many(paths: list[Path], outdir: Path, time_limit: int = 30
+                            hunt_counterexamples: bool = False,
+                            keep_artifacts: bool = False,
+-                           backend: str = "dafny") -> list[dict[str, Any]]:
++                           backend: str = "dafny", *,
++                           required_functions: tuple[str, ...] = ()) -> list[dict[str, Any]]:
+     """Same-stem inputs no longer need special handling: `verify_structured`
+     stages each invocation privately, so stub paths are unique by
+@@ -323,5 +337,6 @@ def verify_structured_many(paths: list[Path], outdir: Path, time_limit: int = 30
+         verify_structured(p, outdir, time_limit=time_limit,
+                           hunt_counterexamples=hunt_counterexamples,
+-                          keep_artifacts=keep_artifacts, backend=backend)
++                          keep_artifacts=keep_artifacts, backend=backend,
++                          required_functions=required_functions)
+         for p in paths
+     ]

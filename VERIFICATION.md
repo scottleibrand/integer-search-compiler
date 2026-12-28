@@ -6,6 +6,14 @@ For example, a [batch](finite/BATCH.md) can turn 78 separate optimization proble
 
 See [the ecosystem review and two-solver replay](VERIFIED-OPTIMIZATION.md) for how a caller can reuse a proof across independently written implementations.
 
+## Python through VeriPy
+
+The [standalone VeriPy example](examples/veripy/README.md) checks a
+guarded shortcut and a sorting algorithm against the same generated
+Python loop model. It includes a changed comparison that invalidates the
+proof and a repair. The translator remains trusted. A separate proposed
+CLI patch checks whether a named function still has a specification.
+
 ## Exact two-sample rank queries
 
 [RankExact](isc/RankExact.lean) exposes the executable Lean functions and
