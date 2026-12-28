@@ -53,7 +53,7 @@ class Search(unittest.TestCase):
         self.assertEqual(propose(s, 0)["status"], "unknown")
         s["apart"] += [["api2","job"]]
         r = propose(s)
-        self.assertEqual((r["status"], r["solver_status"]), ("unknown", "INFEASIBLE"))
+        self.assertEqual((r["status"], r["solver_status"]), ("infeasible_unverified", "INFEASIBLE"))
 
     def test_scale_in(self):
         hosts = {f"h{i}":{"cpu":2} for i in range(40)}

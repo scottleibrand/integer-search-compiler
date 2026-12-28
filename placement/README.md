@@ -23,16 +23,73 @@ It says nothing about other possible plans. Use `read(path)` to reject duplicate
 * Optional service_caps apply per host. Missing services have no cap. Each apart
   pair forbids colocation. Offline hosts cannot receive VMs. The plan names
   exactly retire additional distinct online hosts to remove (default zero).
-* Assign every VM exactly once. Peak is the maximum load/capacity over all
+* Assign every required VM exactly once, except for removed pool members.
+  By default peak is the maximum load/capacity over all
   resource-host pairs. Zero capacity permits zero usage only, contributing zero.
+  A positive starting load on a zero-capacity resource must leave even under
+  `no_worse`. Otherwise its utilization has no finite value.
+* `"existing_violations": "no_worse"` (default `"forbid"`) tolerates hosts that
+  start over a capacity or service cap. Such a host may keep or lose what it has,
+  but receives nothing that uses that resource or service, even if departures
+  bring it back under. This also rules out leaving and returning to the same
+  over-limit host with a demand for that resource or service. An apart pair
+  that already shares a host may stay there, but may not reunite after separating.
+  The receipt lists each starting violation and its final value.
+* `"forbidden_assignments": [{"p":"b","q":"a"}]` rejects final assignments where
+  every listed VM is on its listed host. Each row excludes one combination.
+  These exclusions do not restrict intermediate steps.
+* `"move_cost"` on a VM is a nonnegative integer, default 1. `"max_moves"` on the
+  snapshot limits the number of moved VMs. Placing a new VM is not a move.
+* `"departure_credit": {"cpu": 0}` keeps a departing VM's load of that resource on
+  the host it leaves, and counts arrivals in full. The default is 1. Limits, peak
+  and reported loads all use this figure. Retiring a host clears it. In a sequence, a VM that
+  leaves and returns counts twice. Detours also leave load at intermediate
+  hosts, and the receipt counts that load. This option cannot be combined with `pools`.
+* `"objective": {"peak_resources": ["cpu"], "peak_over": "changed_hosts"}` limits
+  which utilizations the peak covers. The default is every resource on
+  `"all_hosts"`. A changed host gains or loses a VM, or holds a pool member whose
+  demand changes. The receipt then adds `overall_peak`.
+* A new VM may be `"optional": true` with an integer `"priority"` (default 0).
+  Placing one VM beats placing any number with lower priority, and placing VMs
+  comes before saving moves. Set `max_moves` to 0 to leave existing VMs alone.
+  The receipt lists `unplaced`. `blocked` checks one extra arrival per declared
+  eligible host. An alternative or time-limited plan can omit a VM that fits.
+* `"pools": {"web": {"remove": 2, "redistribute": "equal"}}` removes that many placed
+  VMs of service `web`. The pool's total demand, new members included, is split equally among
+  the members that stay. The plan lists `removed`. Removal is not a move.
+  Other splits are not supported, nor are `steps` with pools.
 * The receipt contains exact rational strings and SHA-256 identifiers for sorted
   compact Python JSON. Recompute it for comparison. It is unsigned. Keep inputs
   and outputs private, including host IDs in errors and receipts.
 
-This Python checker evaluates the final state only. It does not check migration
-order, transient headroom, live inventory changes, failure domains beyond the
+## Order of moves
+
+`check` alone covers the final state. `check_sequence(snapshot, steps)` also tests
+every arrival, with the source still holding the VM until the destination has it.
+
+```python
+steps = [{"vm": "p", "to": "b"}, {"swap": ["q", "r"]}]
+```
+
+A step is a move, a placement of a new VM, or a declared swap, whose two VMs change
+places at once. Limits are tested on the hosts that receive a VM. The end state
+must pass `check`. A plan with a `steps` key gets the same test from `check`.
+`order(snapshot, plan)` finds steps that move each VM once, directly, or returns
+None if no such order exists. It does not try swaps or a stop on a third host.
+
+With a supplied plan, `--executable` requires explicit steps. The receipt's
+`moves` and optional `cost` compare the starting and final hosts.
+`sequence_moves` and `sequence_cost` count every relocation in the steps,
+including detours and both legs of swaps. The first placement of a new VM is
+free. A move limit applies to the entire sequence. Swaps assume the platform
+can exchange the VMs atomically. Ordinary live migration may need extra space.
+
+The checker does not cover live inventory changes, failure domains beyond the
 specified rules, or the accuracy of demand estimates. Use for offline evaluation.
-There are no cluster or network calls. OpenAI Codex wrote this prototype and tests.
+There are no cluster or network calls. OpenAI Codex wrote the initial prototype
+and tests. Claude Code extended the model and solver in
+[PR #3](https://github.com/scottleibrand/integer-search-compiler/pull/3).
+OpenAI Codex reviewed the changes and added further checks.
 
 ## Search and private replay
 
@@ -56,21 +113,74 @@ Report aggregate counts of previously missed feasible plans, invalid proposals,
 unknowns, wall time, moves and peak changes. Confirm operational constraints
 with the planner owner before drawing conclusions from a replay.
 
-The backend jointly chooses removals and destinations. It minimizes moves
-first, then the maximum utilization over **all** modeled resources. For a
-CPU-only objective with other hard limits the model will need an extension.
-Resource ratios use a common exact denominator D. The score is
-moves × (D + 1) + D × peak. Excessive denominators or invalid CP-SAT
-models raise an error instead of silently rounding. The solver is single
-worker. Setup consumes budget but is not interruptible. The remaining
-time goes to CP-SAT. Import, checking and proof generation are outside
-the search limit. Use an external process deadline for hard limits.
+| Option of `propose` (CLI) | Effect |
+| --- | --- |
+| `workers=N` (`--workers`) | CP-SAT threads, default 1 |
+| `peak_scale=N` (`--peak-scale`) | compare utilization in steps of 1/N, rounded up per VM |
+| `executable=True` (`--executable`) | return `plan["steps"]`, and skip plans without a direct order |
+
+`propose_many(snapshot, limit=20)` yields distinct assignments. `seconds`
+applies to each one. They are in objective order when each search reaches
+`OPTIMAL`. A time-limited search can miss a better plan.
+
+`explain(snapshot)` (CLI `--explain`) tries to raise as few capacities, service caps
+and move limits as possible to place the required VMs. It never relaxes eligibility,
+apart pairs, retirement, forbidden assignments or limits protected by `no_worse`.
+Optional VMs may be omitted even when they fit. The receipt checks the plan against
+the revised snapshot and lists any unplaced VMs. A service cap is one limit shared
+across hosts. The `fewest` flag is a solver claim.
+
+Among minimum-count repairs the solver tries to minimize the sum of relative
+increases. A zero limit uses one integer model unit as the denominator. The
+`relative_mode` field reports `exact` when the common scale fits, `millionths`
+when each ratio is rounded up to one part per million, or `skipped` when the
+tie break cannot run. `relative_optimal` applies only to that mode. An increase
+with no finite decimal expansion rounds up to nine decimal places. For replay,
+add the reported increment exactly to the original limit. The receipt uses
+decimal strings for the revised capacities and hashes that revised snapshot.
+
+The backend jointly chooses removals and destinations. It places the most optional VMs,
+then minimizes total move cost (the number of moves by default), then the peak,
+in separate passes.
+
+Limits are always exact. Utilization uses an exact common denominator if one fits
+CP-SAT, else steps of 1/1,000,000. `peak_exact` says which. With rounding,
+each VM contributes less than one extra step on each resource. At `OPTIMAL`,
+the chosen peak can exceed the best peak at the same move cost by at most
+(number of VMs)/`peak_scale`. The receipt's peak is exact either way.
+`solver_bounds` can include a weighted unplaced score, a cost bound and a
+peak bound in solver units, each conditional on preceding goals.
+`order_timeouts` counts inconclusive order searches
+among the assignments skipped in `rejected_without_order`. In that case
+the result cannot claim optimality and omits any bounds from later searches.
+The previous top-level `score`, `scale` and `solver_lower_bound` fields are
+replaced by `solver_bounds`, `peak_scale` and `peak_exact`.
+
+Search first keeps every VM that can stay, so only new and displaced VMs are
+variables. If that fails it frees the VMs on hosts over a limit and on
+the emptiest hosts, then all VMs. An answer from the first step already has the
+least move cost. Later answers may be reported as FEASIBLE when time runs out.
+
+Setup consumes budget but is not interruptible. The remaining time goes to CP-SAT.
+Import, checking and proof generation are outside the search limit. Use an
+external process deadline for hard limits.
+
+Seconds with one worker and a 5-second limit on a Linux cloud guest, synthetic
+hosts with two resources and 40 capped services:
+
+| Case | 600 VMs, 60 hosts | 1,200 VMs, 60 hosts |
+| --- | --- | --- |
+| One new VM, nothing needs to move | 0.5, optimal | 0.6, optimal |
+| Some hosts start over a service cap | 5, least moves proved | 5, least moves proved |
+| New VM fits only after a move | 5, least moves proved | 5, least moves proved |
+| Retire 2 hosts | 5, least moves proved | 5, least moves proved |
 
 | Status | Meaning |
 | --- | --- |
-| feasible | A witness passed the independent Python check. Compare score to the solver's floating-point lower bound when present. Solver status and bound are advisory. |
+| feasible | A witness passed the independent Python check. Solver status and bounds are advisory. OPTIMAL covers every goal, up to rounding if `peak_exact` is false. |
 | infeasible | A direct shortage was found. For VMs restricted to a pool, even keeping the largest possible capacities or maximum service slots is insufficient. |
-| unknown | No checked answer. This includes solver-only INFEASIBLE without a supported shortage explanation. |
+| infeasible_unverified | CP-SAT proved that no plan exists, but no direct shortage explains it and nothing independent checked the claim. `reason` is "no executable order" if plans exist and none has a direct order. |
+| unknown | Time ran out before an answer. Try longer. |
 
 The shortage scan checks the full online pool and each distinct eligibility
 list. It misses some combinations and does not claim a smallest relaxation.
@@ -92,7 +202,13 @@ lean Shortage.lean
 The [Lean checker](isc_placement/Placement.lean) proves the Boolean decision
 agrees with eligibility, retirement, separation and limit predicates, and
 checks the exact move count and peak via cross multiplication and a tight
-witness. It also proves the integer objective respects lexicographic order.
+witness. It also proves the integer priority identity, the move-cost complement,
+and exactness when each utilization fits the scale. For rounded peaks it proves
+the error bound above, conditional on the rounded ordering of the plans.
+It covers the VMs that end up placed, with Python trusted to share out pool demand and
+select the measured hosts. It does not check `max_moves`, `move_cost`,
+`forbidden_assignments`, `steps`, or which VMs were left out, and
+replay refuses a plan that keeps an existing violation.
 Plan replay uses kernel reduction over numeric data and one destination per
 VM. Shortage replay proves that the supplied total cannot fit the supplied
 vector of upper bounds. Python is trusted to extract the pool, translate
@@ -104,6 +220,14 @@ unverified. Generated Lean files contain private numeric inventory data.
 
 The test suite compares solver results with exhaustive assignment and
 retirement enumeration using the Python checker on 60 seeded small cases.
+[test_options.py](test_options.py) does the same for every option above, with a
+separate statement of the rules and every order of the moves.
 It also exercises a synthetic 40-host, five-removal case with one VM on
 each host, timeout handling, conflicting policies and falsified proof input.
 Run with both extras (OR-Tools and Lean on PATH) to avoid skipped tests.
+
+For a longer randomized comparison from the same directory, run
+`python -c 'from test_options import run, Random; print(run(Random(20261228), 13887))'`.
+The final-state oracle restates the constraints independently. The move-order
+comparison enumerates permutations and calls the same step checker as the
+SDK. Use Python with assertions enabled.
