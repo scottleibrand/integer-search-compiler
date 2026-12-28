@@ -1,6 +1,8 @@
 # Checking two faster implementations against one VeriPy translation
 
-[Annotated source](delayed.py) · [Lean proofs](delayed.proofs.lean) · [Audit](audit.json) · [Replay](replay.py) · [Independent CLI patch](require-function.diff) · [Issue draft](UPSTREAM.md)
+[Annotated source](delayed.py) · [Lean proofs](delayed.proofs.lean) · [Audit](audit.json) · [Replay](replay.py) · [Independent CLI patch](require-function.diff) · [Upstream proposals](UPSTREAM.md)
+
+OpenAI Codex conducted the investigation, implemented the example and patch, wrote the proofs and tests, and ran the checks.
 
 ## Result
 
