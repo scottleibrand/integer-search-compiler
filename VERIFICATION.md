@@ -1,8 +1,18 @@
 # What the Lean checker certifies
 
-The compiler can emit Lean source alongside a plan. The checker verifies mathematical rules and checks concrete choices made by the planner against those rules. The input to this process is the extracted problem, such as a list of local factors, a scan specification or an interval trace. Compilation and execution remain available without Lean.
+The core compiler can emit Lean source alongside a plan. The checker verifies mathematical rules and checks concrete choices made by the planner against those rules. The input to this process is the extracted problem, such as a list of local factors, a scan specification or an interval trace. Core compiler plans can run without Lean.
 
 For example, a [batch](finite/BATCH.md) can turn 78 separate optimization problems into one pass over 864,000 assignments. The checker can validate the rearrangement by examining the local tables and small lists of adjustments. It does not have to enumerate 864,000 assignments or trust a performance heuristic.
+
+## Guarded SDK checks
+
+The [SDK](SDK.md) supports three kinds of checks. Choose the one that matches the code you run.
+
+* **Guarded rules.** The [worker](SDK.md#trust-and-failure-modes) executes Lean definitions checked against a mathematical model. The proof applies when the guard holds. The Python matcher, its normalization of source code, argument conversion and communication with the worker remain trusted. Building a fresh worker requires Lean.
+* **Application and answer checks.** A [site receipt](SDK.md#check-proposals-batch-calls-and-pin-the-application) detects changes in code, bindings and worker identity. The revision label is supplied by the caller. Separately, the [rank cutoff checker](isc/rules/rank_limit/Check.lean) can validate a proposed first crossing without trusting the proposer.
+* **Native implementations.** The [statistics adapters](examples/sites/README.md) combine algebraic proofs with comparisons against reference implementations. The [x86-64 experiment](pilot/README.md) checks one carry loop against a machine model. Its scope excludes production dispatch and other kernels.
+
+The rest of this guide covers **core compiler plans**. For plugin proofs, worker caching and fallback behavior, see the [SDK guide](SDK.md).
 
 ## Check your own plan
 

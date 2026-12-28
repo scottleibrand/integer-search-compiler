@@ -1,6 +1,6 @@
 # Guarded optimization SDK for agents
 
-[Agent instructions](skills/guarded-integer-optimization/SKILL.md) · [Tests](sdk_test.py) · [Example proof receipt](examples/guarded/receipt.json)
+[Project overview](README.md) · [Agent instructions](skills/guarded-integer-optimization/SKILL.md) · [Tests](sdk_test.py) · [Example proof receipt](examples/guarded/receipt.json)
 
 Start with a measured hot function. Keep the original callable. If it matches
 a supported template, the SDK builds a worker from the same Lean definitions
