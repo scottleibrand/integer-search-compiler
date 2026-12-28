@@ -30,6 +30,33 @@ int main(){
             assert(i==count++ && (bits|(uint32_t(pass)<<31))==expected[i]);
         });
     assert(count==n);
+    // The direct eval_mask loop is the pre-scheduling implementation. Test
+    // every callback, including the masks of candidates that fail the gate.
+    auto compare=[&](unsigned length,uint64_t start,uint64_t step,bool damage){
+        vector<uint64_t> values(length);
+        vector<uint32_t> flags(length);
+        for(unsigned i=0;i<length;i++){
+            values[i]=start+i*step;
+            flags[i]=valid[i%n];
+        }
+        if(damage) values.back()^=1;
+        unsigned seen=0;
+        cpu_scan(length,values.data(),flags.data(),t.data(),inv.data(),lut.data(),
+            [&](unsigned i,unsigned bits,bool pass){
+                auto ref=eval_mask(values[i],t.data(),inv.data(),lut.data());
+                assert(i==seen++ && bits==ref && pass==(popcount(ref & flags[i])>=scan_need));
+            });
+        assert(seen==length);
+    };
+    for(unsigned len:{0,1,2,31,32,255,256,257,2047,2048,8192,8193,16391})
+        compare(len,0,1,false);
+    compare(4101,~uint64_t(0),-15,false);
+    compare(4101,1,0,false);
+    compare(4101,2,25*49,false);
+    compare(4101,7,9,true);
+    compare(4101,~uint64_t(2047),1,false); // unsigned wrap must break the run
+    compare(4101,1,0x9e3779b97f4a7c15ULL,false);
+
 #ifdef ISC_METAL
     @autoreleasepool {
         auto d=metal_device();

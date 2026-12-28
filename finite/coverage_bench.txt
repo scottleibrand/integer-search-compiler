@@ -1,0 +1,12 @@
+64 labeled peak 3214 ms 1.299 1.058 1.031 median 1.058
+64 compressed peak 147 ms 1.538 1.501 1.49 median 1.501
+110 labeled peak 3234 ms 0.996 1.006 0.987 median 0.996
+110 compressed peak 147 ms 1.55 1.48 1.52 median 1.52
+111 labeled state budget exceeded
+111 compressed peak 147 ms 1.711 1.413 1.805 median 1.711
+137 labeled state budget exceeded
+137 compressed peak 3234 ms 32.74 31.573 36.054 median 32.74
+160 labeled state budget exceeded
+160 compressed peak 126467 ms 1755.189 1714.439 1626.713 median 1714.439
+165 labeled state budget exceeded
+165 compressed state budget exceeded

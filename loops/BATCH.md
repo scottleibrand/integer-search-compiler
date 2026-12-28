@@ -34,4 +34,4 @@ python3 -B loops/batch_test.py --backend cuda
 python3 -B loops/batch_test.py --backend hip
 ~~~
 
-The CLI check compares all 1,225 indices in a small period, including a restricted mask. The differential suite checks 5,155 input and mask pairs across five scan families against Python. It repeats the first batch to cross a buffer boundary, for 70,108 records per backend. Cases include 64-bit endpoints, collisions, an empty lookup prefix and a partial final batch. A truncated input must fail. A passing emulator check leaves vendor compilation, memory transfers and device execution untested.
+The CLI check compares all 1,225 indices in a small period, including a restricted mask. The differential suite checks 7,217 input and mask pairs across seven scan families against Python. It repeats the first batch to cross a buffer boundary, for 72,170 records per backend. Cases include 64-bit endpoints, collisions, an empty lookup prefix and a partial final batch. A truncated input must fail. A passing emulator check leaves vendor compilation, memory transfers and device execution untested.

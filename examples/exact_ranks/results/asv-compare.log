@@ -1,0 +1,25 @@
+ASV 0.6.6
+n=20, automatic p=0.00112930548, exact p=2/1771
+
+All benchmarks:
+
+| Change   | Before [before]    | After [after]    |   Ratio | Benchmark (Parameter)   |
+|----------|--------------------|------------------|---------|-------------------------|
+| +        | 1.00±0.01s         | 2.09±0.05s       |    2.09 | time_x                  |
+worsened=True, improved=False
+n=21, automatic p=0.0059677992, exact p=1/1012
+
+All benchmarks:
+
+| Change   | Before [before]    | After [after]    | Ratio   | Benchmark (Parameter)   |
+|----------|--------------------|------------------|---------|-------------------------|
+|          | 1.00±0.01s         | 2.10±0.05s       | ~2.10   | time_x                  |
+worsened=False, improved=False
+n=100, automatic p=0.0032637169, exact p=2/176851
+
+All benchmarks:
+
+| Change   | Before [before]    | After [after]    | Ratio   | Benchmark (Parameter)   |
+|----------|--------------------|------------------|---------|-------------------------|
+|          | 1.00±0.01s         | 2.50±0.2s        | ~2.50   | time_x                  |
+worsened=False, improved=False

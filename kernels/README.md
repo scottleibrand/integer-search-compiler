@@ -2,6 +2,8 @@
 
 [Bounded input families and streaming](FAMILIES.md) · [Measurements](RESULTS.md) · [Four example functions](jobs.py) · [Compiler](compiler.py) · [CPU optimization](segments.py) · [Benchmark runner](runner.mm)
 
+[Resource-constrained paths on a sparse DAG](FRONTIER.md) · [Ordered-run benchmark](frontier_bench.py)
+
 The common question is which work can be shared across inputs or across successive decisions. The [prime-power scan](../loops/README.md) can cache divisibility by residue. Three other searches can assign one independent case to each worker. The battery optimizer shares a table of previous decisions across many possible charge levels. The same Python frontend in this folder handles both independent cases and tables. A [single command](../emit.py) also routes bounded generator loops to the earlier divisibility compiler.
 
 Here is a minimal staged example. Each step offers the larger of waiting and taking a reward at the cost of one unit of capacity.

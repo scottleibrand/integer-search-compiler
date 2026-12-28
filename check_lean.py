@@ -7,7 +7,8 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent
 STD = ['kernels/Family','kernels/Bounds','finite/Coverage','finite/Incremental','finite/Grid','finite/Batch','finite/Scatter','finite/Optimum',
-       'finite/Elimination','finite/Dependencies','finite/Grouping','finite/Packed']
+       'finite/Elimination','finite/Dependencies','finite/Grouping','finite/Packed','finite/Ranges','finite/Cnf',
+       'loops/Reciprocal','loops/Variable','finite/Pairs','finite/RankTail','finite/Word']
 
 
 def runner(lean, env):
@@ -59,7 +60,7 @@ def check(lean, mathlib=None, tests=False, repo=None):
         paths = [str(tmp),*mathlib_paths(mathlib)]
         env = {**os.environ,'LEAN_PATH':os.pathsep.join(paths),'ISC_CACHE_DIR':str(tmp/'cache')}
         run = runner(lean, env)
-        for name in STD+(['Projection','loops/Scan','finite/Period'] if mathlib else []):
+        for name in STD+(['Parametric','Products','Likelihood','Projection','loops/Scan','finite/Period'] if mathlib else []):
             print('Checking',name,flush=True)
             run(name+'.lean',tmp/(name+'.olean'))
         if not mathlib:
@@ -92,6 +93,21 @@ def examples(mathlib):
     if mathlib:
         from loops.lowering import parse
         from views import Program
+        from products import ProductProgram
+        from equal_shares import EqualShares
+        from parametric import Segment
+        profile = EqualShares(3,{'A':3,'B':2},{'A':[0,1],'B':[1,2]})
+        first = next(profile.paths(0,12,record=True))
+        yield 'Prices',first.certificate(),False
+        yield 'BadPrice',Segment(first.lo,12,first.output,first.guards).certificate(),True
+        powers = ProductProgram('x**n-y**n')(x=10**12+1, y=10**12, n=10**12)
+        yield 'Products',powers.certificate(),False
+        yield 'BadPower',powers.certificate().replace('total negativeTerms < total positiveTerms',
+            'total positiveTerms < total negativeTerms'),True
+        cut = ProductProgram('(501/500)**k*(499/500)**(n-k)-1').search('k',0,832498446,n=832498445)
+        for i,proof in enumerate(cut.certificates()):
+            yield f'Cutoff{i}',proof,False
+        yield 'ExactTie',ProductProgram('9**500-3**1000')().certificate(),False
         text = (ROOT/'loops/search.py').read_text()
         scan = parse(text).plan([3,5,7,11,257,263])
         yield 'Scan',scan.certificate(),False

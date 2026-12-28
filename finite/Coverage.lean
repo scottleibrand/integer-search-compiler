@@ -83,3 +83,71 @@ theorem exact (rs : List (Nat × Nat)) (f : Nat → Nat) (bs : List Bool) :
 
 #print axioms exact
 end Coverage
+
+namespace Coverage
+
+/- Split a partial union into labeled positions and anonymous positions. A
+   future row consists of weighted choices on the labeled part and one common
+   weight w for each singleton in the anonymous part. The empty choice can
+   be encoded by the identity transition on the labeled part. -/
+variable {α : Type}
+
+def tagged (actions : List (Nat × (α → α))) (f : α → List Bool → Nat)
+    (a : α) (bs : List Bool) :=
+  (actions.map fun (n,t) => n * f (t a) bs).sum
+
+theorem tagged_eq (actions : List (Nat × (α → α))) (f : α → List Bool → Nat)
+    (a : α) (x y : List Bool) (eq : ∀ z, f z x = f z y) :
+    tagged actions f a x = tagged actions f a y := by
+  simp [tagged,eq]
+
+/-- If all other continuations see only the anonymous count, one more
+    weighted row has the same property. Applies with arbitrary live state. -/
+theorem anonymous_step (actions : List (Nat × (α → α))) (w : Nat)
+    (f : α → Nat → Nat) (a : α) (x y : List Bool)
+    (len : x.length = y.length) (eq : x.count true = y.count true) :
+    tagged actions (fun b bs => f b (bs.count true)) a x +
+      w * picks (fun bs => f a (bs.count true)) x =
+    tagged actions (fun b bs => f b (bs.count true)) a y +
+      w * picks (fun bs => f a (bs.count true)) y := by
+  rw [collapse x (f a), collapse y (f a), remaining x, remaining y, len, eq]
+  exact congrArg (· + _) (tagged_eq _ _ _ x y (by simp [eq]))
+
+/-- When the next live set shrinks, reclassify the identical newly retired
+    positions in both representatives. -/
+theorem retire (fresh x y : List Bool)
+    (len : x.length = y.length) (eq : x.count true = y.count true) :
+    (fresh ++ x).length = (fresh ++ y).length ∧
+      (fresh ++ x).count true = (fresh ++ y).count true := by
+  simp [List.count_append,len,eq]
+
+#print axioms anonymous_step
+#print axioms retire
+end Coverage
+
+namespace Coverage
+
+/-- At each label, the first bit records the fixed union, the second
+    the union of all other choices. Deleting the fixed labels leaves
+    exactly the additional hits in this assignment. -/
+theorem partitionHits (xs : List (Bool × Bool)) :
+    (xs.map fun x => x.1 || x.2).count true =
+    (xs.map Prod.fst).count true +
+    (xs.map fun x => !x.1 && x.2).count true := by
+  induction xs with
+  | nil => simp
+  | cons p xs ih =>
+    obtain ⟨a,b⟩ := p
+    cases a <;> cases b <;> simp <;> omega
+
+/-- For any remaining calculation on a projected mask, grouping original
+    choices with that projection preserves their weighted contribution. -/
+theorem projectWeights (w : Nat) (ws : List Nat) (rest : Nat) :
+    (ws.map (fun n => w * (n * rest))).sum = w * (ws.sum * rest) := by
+  induction ws with
+  | nil => simp
+  | cons a xs ih => simp [ih, Nat.add_mul, Nat.mul_add]
+
+#print axioms partitionHits
+#print axioms projectWeights
+end Coverage

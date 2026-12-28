@@ -1,6 +1,9 @@
 """One finite integer map / recurrence frontend with C++ and Metal backends."""
 import ast,inspect,textwrap
-from segments import segmented
+if __package__:
+    from .segments import segmented
+else:
+    from segments import segmented
 from dataclasses import dataclass
 
 @dataclass(frozen=True)
@@ -124,6 +127,18 @@ class Lower:
             raise ValueError('job signature or return')
         return '\n'.join(self.body(f.body))
 
+_CHECKS='''
+static uint idx(uint i,uint n){if(i>=n)throw std::range_error("index");return i;}
+static uint tight(uint64_t x){if(x>UINT32_MAX)throw std::range_error("overflow");return uint(x);}
+static uint checked_add(uint x,uint y){return tight(uint64_t(x)+y);}
+static uint checked_sub(uint x,uint y){return tight(uint64_t(x)-y);}
+static uint checked_mul(uint x,uint y){return tight(uint64_t(x)*y);}
+static uint shr(uint x,uint y){return x>>idx(y,32);}
+static uint shl(uint x,uint y){return tight(uint64_t(x)<<idx(y,32));}
+static uint divide(uint x,uint y){if(!y)throw std::range_error("div");return x/y;}
+static uint rem(uint x,uint y){if(!y)throw std::range_error("rem");return x%y;}
+'''
+
 def emit(fn,grid,split=True):
     return emit_source(inspect.getsource(fn),grid,split)
 
@@ -138,17 +153,7 @@ def emit_source(src,grid,split=True):
 #define WORDS {g.words}u
 #define STRIDE (WIDTH*DEPTH)
 """
-    cpu=const+'''
-static uint idx(uint i,uint n){if(i>=n)throw std::range_error("index");return i;}
-static uint tight(uint64_t x){if(x>UINT32_MAX)throw std::range_error("overflow");return uint(x);}
-static uint checked_add(uint x,uint y){return tight(uint64_t(x)+y);}
-static uint checked_sub(uint x,uint y){return tight(uint64_t(x)-y);}
-static uint checked_mul(uint x,uint y){return tight(uint64_t(x)*y);}
-static uint shr(uint x,uint y){return x>>idx(y,32);}
-static uint shl(uint x,uint y){return tight(uint64_t(x)<<idx(y,32));}
-static uint divide(uint x,uint y){if(!y)throw std::range_error("div");return x/y;}
-static uint rem(uint x,uint y){if(!y)throw std::range_error("rem");return x%y;}
-static uint maxLag=0;
+    cpu=const+_CHECKS+'''static uint maxLag=0;
 static uint past(const uint* s,uint t,uint r,uint c){
     if(r>=t || t-r>=DEPTH)throw std::range_error("history bound");
     maxLag=std::max(maxLag,t-r);

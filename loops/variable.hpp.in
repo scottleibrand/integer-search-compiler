@@ -1,0 +1,183 @@
+// Generated, CPU only. Each group is an ordered array of prime powers.
+#pragma once
+#include <algorithm>
+#include <bit>
+#include <cstdint>
+#include <stdexcept>
+#include <type_traits>
+#include <vector>
+#if $vector && defined(__AVX512IFMA__) && defined(__AVX2__) && !defined(ISC_DISABLE_IFMA)
+#include <immintrin.h>
+#endif
+
+namespace isc_variable {
+class Plan {
+    using U=uint64_t;
+    using I=uint32_t;
+    using W=__uint128_t;
+    using Cell=std::conditional_t<$index,uint8_t,I>;
+    static constexpr U scale=$scale, bias=$bias, table_limit=$limit, tight=$tight;
+    static constexpr U targets[]={$targets};
+    static constexpr I first_bit=$shift, bits=$bits, mask=$mask, need=$need;
+    static constexpr I sizes[]={$sizes};
+    static constexpr U moduli[]={$moduli};
+    struct Row { U q,recip,origin,fold; I offset; };
+    struct Group {
+        std::vector<Row> rows;
+        I tables=0,corrected=0;
+    };
+    std::vector<Group> groups;
+    // Three leading bytes keep the first byte gather entirely in bounds.
+    std::vector<Cell> lut;
+    I eval(const Group& g,I n,U x) const {
+        I h=0;
+        for(I i=0;i<n;++i){
+            const auto& t=g.rows[i];
+            U z=x-U((W(x)*t.recip)>>64)*t.q;
+            if(z>=t.q) z-=t.q;
+            U r;
+            if constexpr(scale==1 || scale==2){
+                r=scale*z+t.origin;
+                if(r>=t.q) r-=t.q;
+                if constexpr(scale==2) if(r>=t.q) r-=t.q;
+            }else r=U((W(scale)*z+t.origin)%t.q);
+            if(i<g.tables){
+                const auto code=lut[t.offset+r];
+                if constexpr($index) h|=I(1)<<code;
+                else h|=code;
+            }else if(std::has_single_bit(r)) h|=I(r>>first_bit);
+        }
+        return h&mask;
+    }
+
+#if $vector && defined(__AVX512IFMA__) && defined(__AVX2__) && !defined(ISC_DISABLE_IFMA)
+    // The low 52 bits of each lane suffice even when a square exceeds 2^32.
+    // A correction is mandatory for tables and for small gaps to a target.
+    template<int mode>
+    void rows(const Group& g,I begin,I end,const __m512i* high,const __m512i* low,
+              __m512i* powers,__m256i* acc) const {
+        const auto keep=_mm512_set1_epi64((U(1)<<52)-1);
+        for(I i=begin;i<end;++i){
+            const Row& t=g.rows[i];
+            auto fold=_mm512_set1_epi64(t.fold);
+            auto orig=_mm512_set1_epi64(t.origin);
+            auto inv=_mm512_set1_epi64((t.recip>>12)+(mode==2));
+            auto neg=_mm512_set1_epi64(-int64_t(t.q));
+            for(int j=0;j<4;++j){
+                auto v=_mm512_madd52lo_epu64(_mm512_add_epi64(low[j],orig),high[j],fold);
+                auto a=_mm512_madd52hi_epu64(_mm512_setzero_si512(),v,inv);
+                auto z=_mm512_and_si512(_mm512_madd52lo_epu64(v,a,neg),keep);
+                if constexpr(mode!=2)
+                    z=_mm512_min_epu64(z,_mm512_add_epi64(z,neg));
+                if constexpr(mode==0){
+                    auto ix=_mm256_add_epi32(_mm512_cvtepi64_epi32(z),_mm256_set1_epi32(t.offset));
+                    if constexpr($index){
+                        auto code=_mm256_srli_epi32(_mm256_i32gather_epi32(
+                          reinterpret_cast<const int*>(lut.data()),_mm256_sub_epi32(ix,_mm256_set1_epi32(3)),1),24);
+                        acc[j]=_mm256_or_si256(acc[j],_mm256_sllv_epi32(_mm256_set1_epi32(1),code));
+                    }else acc[j]=_mm256_or_si256(acc[j],_mm256_i32gather_epi32(
+                        reinterpret_cast<const int*>(lut.data()),ix,4));
+                }else{
+                    auto ok=_mm512_testn_epi64_mask(z,_mm512_sub_epi64(z,_mm512_set1_epi64(1)));
+                    powers[j]=_mm512_mask_or_epi64(powers[j],ok,powers[j],z);
+                }
+            }
+        }
+    }
+    void block(const Group& g,I n,const U* xs,I* out) const {
+        __m512i low[4],high[4],powers[4];
+        __m256i acc[4];
+        for(int j=0;j<4;++j){
+            auto x=_mm512_loadu_si512(xs+8*j);
+            high[j]=_mm512_srli_epi64(x,bits);
+            auto l=_mm512_and_si512(x,_mm512_set1_epi64((U(1)<<bits)-1));
+            low[j]=_mm512_madd52lo_epu64(_mm512_setzero_si512(),l,_mm512_set1_epi64(scale));
+            acc[j]=_mm256_setzero_si256();
+            powers[j]=_mm512_setzero_si512();
+        }
+        const I t=std::min(n,g.tables),c=std::min(n,g.corrected);
+        rows<0>(g,0,t,high,low,powers,acc);
+        rows<1>(g,t,c,high,low,powers,acc);
+        rows<2>(g,c,n,high,low,powers,acc);
+        for(int j=0;j<4;++j){
+            auto tail=_mm512_cvtepi64_epi32(_mm512_srli_epi64(powers[j],first_bit));
+            auto value=_mm256_and_si256(_mm256_or_si256(tail,acc[j]),_mm256_set1_epi32(mask));
+            _mm256_storeu_si256(reinterpret_cast<__m256i*>(out+8*j),value);
+        }
+    }
+#endif
+public:
+    // Mathematical x = high_word * 2^64 + base_low + xs[i]. No word wrap.
+    explicit Plan(U high_word=0,U base_low=0):lut(3,0) {
+        size_t at=0;
+        for(I size:sizes){
+            auto& g=groups.emplace_back();
+            g.rows.reserve(size);
+            for(I i=0;i<size;++i){
+                const U q=moduli[at++];
+                // Products below 2^72 and 2^96, even when the full affine
+                // expression or its argument would exceed 128 bits.
+                const W shifted_bias=W(scale)*base_low+bias;
+                const U origin=U(((W(scale)<<64)%q*(high_word%q)+shifted_bias)%q);
+                const U fold=U((W(scale)<<bits)%q);
+                const I off=I(lut.size());
+                // All moduli are odd and >1, hence never divide 2^64.
+                g.rows.push_back({q,~U(0)/q,origin,fold,off});
+                if(q<=table_limit){
+                    ++g.tables;
+                    lut.resize(off+q,$index?31:0);
+                    for(I j=0;j<sizeof(targets)/sizeof(U);++j){
+                        auto& v=lut[off+targets[j]%q];
+                        if constexpr($index) v=Cell(j);
+                        else v|=I(1)<<j;
+                    }
+                }
+                if(q<=table_limit || q<=tight) ++g.corrected;
+            }
+        }
+    }
+
+    // Select once for a homogeneous run, including a possible clipped or empty prefix.
+    template<class Emit>
+    void run(I group,I stop,I count,const U* xs,const I* valid,Emit emit) const {
+        const auto& g=groups.at(group);
+        const I n=std::min<I>(stop,g.rows.size());
+        I pos=0;
+#if $vector && defined(__AVX512IFMA__) && defined(__AVX2__) && !defined(ISC_DISABLE_IFMA)
+        if(n>=8){
+            while(count-pos>=8){
+                const I width=std::min<I>(32,count-pos);
+                I h[32];
+                if(width==32) block(g,n,xs+pos,h);
+                else{
+                    U pad[32]={};
+                    std::copy_n(xs+pos,width,pad);
+                    block(g,n,pad,h);
+                }
+                for(I j=0;j<width;++j) emit(pos+j,h[j],std::popcount(h[j]&valid[pos+j])>=need);
+                pos+=width;
+            }
+        }
+#endif
+        for(;pos<count;++pos){
+            const I h=eval(g,n,xs[pos]);
+            emit(pos,h,std::popcount(h&valid[pos])>=need);
+        }
+    }
+
+    // Group adjacent equal selections without reordering callbacks.
+    template<class Emit>
+    void scan(I count,const U* xs,const I* valid,const I* group,const I* stop,Emit emit) const {
+        if(count && (($groups && !group) || ($prefix && !stop)))
+            throw std::invalid_argument("missing scan selectors");
+        for(I i=0;i<count;){
+            const I id=$groups?group[i]:0;
+            const I limit=$prefix?stop[i]:~I(0);
+            I j=i+1;
+            while(j<count && (!$groups || group[j]==id) && (!$prefix || stop[j]==limit))++j;
+            run(id,limit,j-i,xs+i,valid+i,[&](I t,I h,bool pass){emit(i+t,h,pass);});
+            i=j;
+        }
+    }
+};
+} // namespace isc_variable

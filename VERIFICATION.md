@@ -21,6 +21,7 @@ Run `lean -DwarningAsError=true BatchProof.lean` independently. A shared plan's 
 * For a finite search or an open native session, pass the object to `verify`. The default checks scored execution. Use `scoring=False` for feasibility, counts or the first feasible witness. For native sessions use the same `merge` setting as execution. Recheck after an edit, a rebind or a change of reduction.
 * For a mixed batch, `verify` checks shared groups and separate plans. Use `batch.certificates()` to save all files. The checker shares the model source across separate native plans, preserves each distinct set of obligations in its own namespace, and skips byte-identical copies within a chunk. An all-shared certificate covers both score directions and feasibility.
 * For a bounded recurrence, verify the result of [`certify`](kernels/bounds.py) or use `emit.py --bounds ... --lean /path/to/lean`. Large traces split into several files. Keep all of them. Checked emission requires input bounds, which can be singleton intervals for fixed inputs.
+* For [products](PRODUCTS.md), pass a bound plan or threshold result and the same Mathlib option as for scalar projections. The proof checks the residual integer sides after cancellation. General search certificates check the growth comparisons and boundary signs separately. The [likelihood example](Likelihood.lean) also proves the entire threshold for the specified problem.
 * For a scalar `Program` or a divisibility scan, pass `mathlib="/path/to/mathlib"` as well. On scan plans add `period=True` to include the full-period calculation and use the same `valid` mask as the computation. The command below checks a scan before writing output.
 
 ~~~sh
@@ -31,6 +32,8 @@ python3 -B emit.py loops/search.py out/scan --upper 1600 --lean /path/to/lean --
 
 | Transformation | What Lean establishes | Evidence specific to a plan |
 |---|---|---|
+| [Affine paths](Parametric.lean) | Integer ranges, capped payments, challenger bounds, price reuse, Add1 stopping and first-hit grids | All recorded affine conditions over a segment, assuming complete extraction |
+| [Rational products](Products.lean) | Signed powers, factorial gaps, outward rounding, power and sum bounds, monotonicity and strict thresholds | Residual product inequalities, including growth and boundary queries |
 | [Integer projections](Projection.lean) | Reduction through signed arithmetic, positive constant division, absolute value, low-bit masks, capped valuations and exact demands | Expression trees, merged input requirements and prime conditions for each query |
 | [Divisibility scans](loops/Scan.lean) | Modular dot products, reciprocal reduction, power-of-two suffixes and bitwise union | Byte weights, bounds, reciprocals, bias, every live lookup bit including collisions, and direct suffix assumptions |
 | [Complete periods](finite/Period.lean) and [coverage](finite/Coverage.lean) | Unique simultaneous residue, affine root classes and multiplicities, row commutation and the compressed regular-row recurrence | Pairwise coprimality, root or absence for each active target, weights and totals |

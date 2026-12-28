@@ -6,7 +6,15 @@ Suppose you have 26 bus timetables and one trip price changes. Which schedules d
 
 When all the questions are available at once, [compile them together](finite/BATCH.md). The compiler recognized three groups of related radar searches and answered 163 questions in three passes. On the largest group, prepared execution took 4.66 ms for 78 answers versus 36.54 ms for repeated dense solves. First-time planning and compilation added 1.18 seconds. The compiler kept four other research workloads separate.
 
+[Map decision ranges](PATHS.md) using exact affine inequalities. The approval budgeting model groups voters by balance and reuses price bounds to find every change in a funding slate.
+
+[Exact product searches](PRODUCTS.md) accept fractions, stored binary floats, factored inputs and combinatorial expressions. For a binomial likelihood comparison the compiler locates a strict threshold across 832 million counts in two probes. A separate Lean proof checks every count through the boundary argument.
+
 [Lean verification](VERIFICATION.md) covers mathematical transformations and checks concrete plans. The guide lists the assumptions for each solver and how to check your own searches.
+
+## Count exact tails without enumerating the sample space
+
+[Rank-test benchmarks](examples/exact_ranks/) cover SciPy and ASV, including an independently checked 1% threshold for eight ranks against a billion. [Dice examples](examples/dice/) show the same [range-sum compiler](finite/SUMS.md) on independent choices. For a single short tail, [count_box_le](finite/SUMS.md#a-single-ordered-sum-query) stops at the requested cutoff. [Lean checks the recurrence and truncation](finite/RankTail.lean). Use the exact-rank example for untied observations only.
 
 ## Quick start
 
@@ -101,3 +109,5 @@ Closest precedents include [arithmetic congruence analysis](https://www.tandfonl
 ## License and attribution
 
 [MIT](LICENSE). Developed with OpenAI Codex. External research data and programs used for optional benchmark replays retain their own licenses.
+
+[Candidate-dependent prime lists](loops/VARIABLE.md) · [Splitting large union counts](finite/README.md#keeping-an-exact-union-count-within-memory)

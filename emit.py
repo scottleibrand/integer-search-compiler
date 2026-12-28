@@ -23,6 +23,8 @@ def main():
     parser.add_argument('--width',type=int,default=1)
     parser.add_argument('--depth',type=int)
     parser.add_argument('--lower',type=int,default=5)
+    parser.add_argument('--window',action='store_true',help='CPU header accepting offsets from a two-word origin')
+    parser.add_argument('--prime-groups',type=Path,help='JSON array of ordered prime lists for a grouped scan')
     parser.add_argument('--upper',type=int,default=1600)
     parser.add_argument('--period', action='store_true', help='write an exact full-cycle histogram for a divisibility scan')
     parser.add_argument('--valid', type=lambda s:int(s,0), help='fixed mask for --period (default all shifts)')
@@ -44,11 +46,30 @@ def main():
     src=ast.unparse(node)
     if any(isinstance(x,ast.Yield) for x in ast.walk(node)):
         if args.bounds:parser.error('bounds are for maps and recurrences')
-        if not 3<=args.lower<=args.upper<=100000:parser.error('invalid prime bounds')
-        plan=parse(src).plan([x for x in range(args.lower,args.upper+1) if prime(x)])
+        spec=parse(src)
+        grouped=spec.selection in ('groups','group_prefix')
+        if grouped != bool(args.prime_groups):
+            parser.error('--prime-groups is required exactly for grouped prime scans')
+        if args.period and (args.window or spec.selection!='fixed'):
+            parser.error('--period requires a fixed prime list without --window')
+        if grouped:
+            if (args.lower,args.upper)!=(5,1600):parser.error('prime range conflicts with --prime-groups')
+            groups=json.loads(args.prime_groups.read_text())
+            if not isinstance(groups,list) or not all(isinstance(g,list) for g in groups):
+                parser.error('expected an array of arrays of primes')
+            plan=spec.plan(groups)
+        else:
+            if not 3<=args.lower<=args.upper<=1000000:parser.error('invalid prime bounds')
+            make=spec.window if args.window else spec.plan
+            plan=make([x for x in range(args.lower,args.upper+1) if prime(x)])
+        if args.window or spec.selection!='fixed':
+            if args.lean:parser.error("no source certificate for variable scans")
+            plan.write(args.out)
+            print('variable CPU scan',spec.selection,len(plan.groups),'groups')
+            return
         if args.lean:
             if not args.mathlib:
-                parser.error('checked divisibility scans require --mathlib')
+                parser.error("checked divisibility scans require --mathlib")
             verify(plan,lean=args.lean,mathlib=args.mathlib,period=args.period,valid=args.valid)
         if args.period:
             from decimal import Decimal
@@ -70,7 +91,7 @@ def main():
         plan.write(args.out)
         print('divisibility loop',len(plan.rows),'moduli')
     else:
-        if args.period:parser.error('--period requires a divisibility scan')
+        if args.period or args.prime_groups or args.window:parser.error('expected a divisibility scan')
         if args.cases is None or args.words is None:parser.error('provide --cases and --words')
         if args.bounds:
             from bounds import certify

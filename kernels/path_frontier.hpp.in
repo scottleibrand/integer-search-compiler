@@ -1,0 +1,120 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstddef>
+#include <limits>
+#include <span>
+#include <stdexcept>
+#include <vector>
+
+namespace isc_path {
+using uint = std::uint32_t;
+using std::uint64_t;
+using std::size_t;
+using std::min;
+using std::max;
+/*CHECKS*/
+static uint step(uint v_i, const uint* v_a) {
+/*STEP*/
+}
+
+struct Node {
+    uint cost;
+    std::vector<size_t> parents;
+};
+
+constexpr size_t root = std::numeric_limits<size_t>::max();
+
+struct Label {
+    uint resource;
+    double score;
+    size_t parent, index;
+};
+
+using Row = std::vector<Label>;
+struct Result {
+    std::vector<Row> rows;
+    size_t merged = 0, sorted = 0;
+};
+
+// Consume in increasing resource order. Keep the first maximum per tie,
+// then only strict improvements. Parent and index reconstruct the witness.
+static void retain(Row& row, const Label& x) {
+    if (!row.empty()) {
+        if (x.score <= row.back().score) return;
+        if (x.resource == row.back().resource) {
+            row.back() = x;
+            return;
+        }
+    }
+    row.push_back(x);
+}
+
+struct Run { size_t pos, end; };
+
+static void reduce(Row& row, Row& work, std::vector<Run>& runs,
+                   bool ordered, Result& result) {
+    // Bound the cost of scanning run heads. A disordered transition,
+    // or many nonempty parents, always has the stable-sort path.
+    if (!ordered || runs.size() > 8) {
+        ++result.sorted;
+        std::stable_sort(work.begin(), work.end(), [](auto& x, auto& y) {
+            return x.resource < y.resource;
+        });
+        for (const Label& x : work) retain(row, x);
+        return;
+    }
+    ++result.merged;
+    // Earlier runs win ties, exactly as for stable_sort.
+    for (;;) {
+        Run* best = nullptr;
+        for (Run& r : runs)
+            if (r.pos < r.end && (!best || work[r.pos].resource < work[best->pos].resource))
+                best = &r;
+        if (!best) break;
+        retain(row, work[best->pos++]);
+    }
+}
+
+// Nodes are topologically ordered. Each path can start at any node.
+// The operation is defined on the retained rows. To use it for global
+// path optimization the resource transition must preserve dominance.
+static Result solve(std::span<const Node> graph, std::span<const double> rewards,
+                    uint cap, bool auto_merge = true) {
+    if (graph.size() != rewards.size() || graph.size() > UINT32_MAX)
+        throw std::invalid_argument("graph dimensions");
+    Result result;
+    result.rows.resize(graph.size());
+    Row work;
+    std::vector<Run> runs;
+    for (size_t i = 0; i < graph.size(); ++i) {
+        const Node& node = graph[i];
+        work.clear();
+        runs.clear();
+        bool ordered = auto_merge;
+        auto extend = [&](uint used, double score, size_t p, size_t k) {
+            const uint words[] = {used, node.cost};
+            uint next = step(uint(i), words);
+            double total = p == root ? rewards[i] : score + rewards[i];
+            if (!std::isfinite(total)) throw std::range_error("nonfinite score");
+            if (next <= cap) work.push_back({next, total, p, k});
+        };
+        extend(0, 0, root, 0);
+        if (!work.empty()) runs.push_back({0, 1});
+        for (size_t p : node.parents) {
+            if (p >= i) throw std::invalid_argument("parent must precede node");
+            size_t start = work.size();
+            const Row& source = result.rows[p];
+            for (size_t k = 0; k < source.size(); ++k)
+                extend(source[k].resource, source[k].score, p, k);
+            if (start == work.size()) continue;
+            for (size_t k = start+1; ordered && k < work.size(); ++k)
+                ordered = work[k-1].resource <= work[k].resource;
+            runs.push_back({start, work.size()});
+        }
+        reduce(result.rows[i], work, runs, ordered, result);
+    }
+    return result;
+}
+} // namespace isc_path

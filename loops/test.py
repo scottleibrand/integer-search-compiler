@@ -15,6 +15,10 @@ def cases():
     yield 'routeA',source,primes,2,1,2,[2**j for j in range(1,17)],6
     yield 'extended',source.replace('range(16)','range(18)'),[3]+primes[:110],2,1,2,[2**j for j in range(1,19)],6
     yield 'no_lut',source,primes[-40:],2,1,2,[2**j for j in range(1,17)],6
+    # Include both vectorized table formats, arithmetic collisions, q|scale,
+    # the allowed 2**32 literal and a power-of-two suffix close to a square.
+    yield 'mixed',source,[3]+primes,2,1,2,[2**j for j in range(1,17)],6
+    yield 'constant',(source.replace('2*x + 1','25*x + 2').replace('2**(j+1)','4294967296')),primes[:18],25,2,2,[2**32]*16,6
     yield 'offset',(source.replace('2*x + 1','3*x + 37').replace('2**(j+1)','(3*j + 7)')
         .replace('p**2','p**3').replace('>= 6','>= 3')), [3,5,7,11,13,17,19],3,37,3,[3*j+7 for j in range(16)],3
     yield 'collision',(source.replace('2*x + 1','x').replace('range(16)','range(10)')
@@ -27,6 +31,13 @@ def test(folder,metal,cpu_only):
         plan=parse(src).plan(ps)
         plan.write(folder)
         xs=[0,1,2**63-1,2**63,2**64-1,2**64-2,2196376850869726373//2]
+        # Construct exact targets and residues just before a wrap, including
+        # ones near the unsigned 64-bit ceiling where random tests rarely hit.
+        for p in ps:
+            q=p**k
+            if a%p==0:continue
+            for r in (shifts[-1],q-1,0):
+                xs.append(2**64-1-((a*(2**64-1)+b-r)*pow(a,-1,q))%q)
         xs+= [rng.getrandbits(64) for _ in range(n-len(xs))]
         valid=[0xffffffff]*8+[rng.getrandbits(len(shifts)) for _ in range(n-8)]
         expected=[]

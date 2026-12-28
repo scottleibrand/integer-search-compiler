@@ -132,7 +132,49 @@ def covers(rng):
                 assert row[x] > 0
                 m |= x
             assert m.bit_count() == j
-    expect(BudgetError,lambda: union_counts([{1:1,2:2}],3,1))
+    # Different singleton weights with no future distinctions now fit one state.
+    assert union_counts([{1:1,2:2}],3,1).counts == (0,3,0)
+    expect(BudgetError,lambda: union_counts([{1:1,2:2,3:1}],3,1))
+    # Unequal singleton weights and holes in the label set must be visible
+    # until their last distinguishing row, even above native mask widths.
+    for _ in range(100):
+        bits = [1<<j for j in rng.sample(range(256),rng.randrange(2,7))]
+        rows = []
+        for _ in range(rng.randrange(1,5)):
+            row = {b:1 for b in bits}
+            row[0] = rng.randint(1,4)
+            row[rng.choice(bits)] = rng.randrange(1,4)
+            if rng.randrange(2):
+                a,b = rng.sample(bits,2)
+                row[a|b] = rng.randrange(1,4)
+            if rng.randrange(2):
+                del row[rng.choice(bits)]
+            rows.append(row)
+        direct = Counter()
+        for xs in product(*rows):
+            m = 0
+            for x in xs:
+                m |= x
+            direct[m.bit_count()] += prod(row[x] for row,x in zip(rows,xs))
+        for order,limit in product((rows,rows[::-1]),(1,7,25)):
+            got = union_counts(iter(order),sum(bits),max_parts=limit)
+            assert got.counts == tuple(direct[j] for j in range(len(bits)+1))
+            for j,choices in enumerate(got.choices):
+                if choices is None:
+                    assert direct[j]==0
+                else:
+                    mask = 0
+                    for row,m in zip(order,choices,strict=True):
+                        assert m in row
+                        mask |= m
+                    assert mask.bit_count()==j
+    expect(ValueError,lambda: union_counts([],1<<256))
+    for bad in (0,-1,1.5,True):
+        expect(ValueError,lambda: union_counts([],1,max_parts=bad))
+    example = [{1:1,2:2,3:1}]
+    expect(BudgetError,lambda: union_counts(example,3,1,max_parts=2))
+    assert union_counts(example,3,1,max_parts=3).counts == (0,3,1)
+    print('100 mixed singleton and collision systems in both orders passed')
     # A non-unit slope, repeated shifts and bit restrictions exercise collision handling.
     for _ in range(80):
         shifts = tuple(rng.randrange(50) for _ in range(rng.randint(1,7)))
@@ -142,7 +184,8 @@ def covers(rng):
         def hits(x):
             return sum(any((spec.scale*x+spec.bias-t)%q == 0 for q in plan.qs)
                        for i,t in enumerate(shifts) if valid>>i&1)
-        result = plan.period(valid)
+        result = plan.period(valid, max_parts=12)
+        assert result.counts==plan.period(valid).counts
         direct = Counter(hits(x) for x in range(prod(plan.qs)))
         assert result.counts == tuple(direct[i] for i in range(valid.bit_count()+1))
         assert result.passing == sum(n for j,n in direct.items() if j>=spec.need)

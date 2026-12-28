@@ -5,6 +5,10 @@ from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from views import tree,prime
+if __package__:
+    from .schedules import ifma, progression
+else:
+    from schedules import ifma, progression
 
 def affine(t):
     op=t[0]
@@ -38,11 +42,22 @@ class Scan:
     shifts:tuple
     power:int
     need:int
+    selection:str="fixed"
 
     @property
     def mask(self):return (1<<len(self.shifts))-1
 
+    def window(self,primes):
+        """Use local uint64 offsets from an arbitrary two-word starting index."""
+        if __package__:
+            from .variable import VariablePlan
+        else:
+            from variable import VariablePlan
+        return VariablePlan(self,primes)
+
     def plan(self,primes):
+        if self.selection!="fixed":
+            return self.window(primes)
         if not primes or any(not prime(p) or p==2 for p in primes):
             raise ValueError('expected nonempty odd prime domain')
         return Plan(self,tuple(p**self.power for p in primes))
@@ -52,7 +67,24 @@ def parse(src):
     t=ast.parse(src)
     if ast.get_docstring(t) is not None:t.body.pop(0)
     try:
-        body=t.body[0].body[0].body
+        outer=t.body[0].body[0]
+        body=outer.body
+        # Recognize only these exact, side-effect-free list selectors. Both
+        # the selector and the candidate tuple must match the same signature.
+        selector=ast.dump(body[1].iter)
+        selection="fixed"
+        for spelling,variables,mode in (
+            ("primes[:stop]","x,valid,stop","prefix"),
+            ("primes[group]","x,valid,group","groups"),
+            ("primes[group][:stop]","x,valid,group,stop","group_prefix")):
+            if selector==ast.dump(ast.parse(spelling,mode="eval").body):
+                target=ast.parse(variables+"=record").body[0].targets[0]
+                if ast.dump(outer.target)!=ast.dump(target):
+                    raise ValueError("candidate fields do not match prime selection")
+                outer.target=ast.parse("x,valid=record").body[0].targets[0]
+                body[1].iter=ast.Name("primes",ast.Load())
+                selection=mode
+                break
         loop=body[1].body[0]
         count=loop.iter.args[0]
         mod=loop.body[0].test.left
@@ -87,7 +119,7 @@ def scan(candidates, primes):
             yield x,mask
 ''')
     if ast.dump(t)!=ast.dump(skeleton):raise ValueError('unsupported loop shape or effects')
-    return Scan(a,b,shifts,exp.value,need.value)
+    return Scan(a,b,shifts,exp.value,need.value,selection)
 
 class Plan:
     """Compile modular tests to a lookup prefix and a power-of-two suffix."""
@@ -127,10 +159,10 @@ class Plan:
             self.rows.append((q,(1<<32)//q,*w,off if i<self.split else 0,bias))
         if len(qs)*48>65536:raise ValueError('constant buffer too large')
 
-    def period(self, valid=None, *, budget=200_000):
+    def period(self, valid=None, *, budget=200_000, max_parts=1):
         """Exact counts and witnesses over one complete residue period."""
         from finite.coverage import period_summary
-        return period_summary(self, valid, budget)
+        return period_summary(self, valid, budget, max_parts=max_parts)
 
     def certificates(self, *, period=False, valid=None):
         yield self.certificate()
@@ -202,6 +234,8 @@ class Plan:
 
     def cpu(self):
         s=self.spec
+        vector, vector_call = ifma(self)
+        regular, regular_call = progression(self)
         # No floating-point reciprocal. x is uint64, q is odd, and q<2^31.
         # The floor reciprocal can underestimate the quotient by at most one.
         norm=f'uint32_t r={s.scale}u*z+{s.bias}u;'
@@ -223,6 +257,7 @@ class Plan:
 #pragma once
 #include <bit>
 #include <stdint.h>
+inline constexpr int scan_need={s.need};
 inline constexpr uint32_t scan_moduli={len(self.rows)}u;
 inline constexpr uint32_t scan_cells={max(1,len(self.lookup))}u;
 using Cell={"uint8_t" if self.index else "uint32_t"};
@@ -234,12 +269,26 @@ inline uint32_t eval_mask(uint64_t x,const Entry* t,const uint64_t* recip,const 
   {loop(self.split,len(self.rows),self.bit_code())}
   return mask & {s.mask}u;
 }}
+inline constexpr uint32_t scan_block_size=8192;
+{vector}{regular}
+template<class Emit>
+void scan_block(uint32_t n,const uint64_t* xs,const uint32_t* valid,const Entry* t,
+              const uint64_t* recip,const Cell* lut,Emit emit){{{regular_call}
+  uint32_t i=0;{vector_call}
+  for(;i<n;i++){{
+    uint32_t h=eval_mask(xs[i],t,recip,lut);
+    emit(i,h,std::popcount(h & valid[i])>={s.need});
+  }}
+}}
+// An irregular block does not disable sieving elsewhere in the batch.
 template<class Emit>
 void cpu_scan(uint32_t n,const uint64_t* xs,const uint32_t* valid,const Entry* t,
               const uint64_t* recip,const Cell* lut,Emit emit){{
-  for(uint32_t i=0;i<n;i++){{
-    uint32_t h=eval_mask(xs[i],t,recip,lut);
-    emit(i,h,std::popcount(h & valid[i])>={s.need});
+  for(uint32_t base=0;base<n;){{
+    const auto len=n-base<scan_block_size?n-base:scan_block_size;
+    scan_block(len,xs+base,valid+base,t,recip,lut,
+               [&](uint32_t i,uint32_t h,bool pass){{ emit(base+i,h,pass); }});
+    base+=len;
   }}
 }}
 '''

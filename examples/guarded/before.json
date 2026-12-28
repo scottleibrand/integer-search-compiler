@@ -1,0 +1,314 @@
+{
+  "host": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.12.14",
+  "report": {
+    "lean": "Lean (version 4.35.0, x86_64-unknown-linux-gnu, commit eb6cafb7290e8bd5f2937522d8d804f58f02bafc, Release)",
+    "sha256": "260bf852b23213d29af13cf4f67873cdefd8d1fffee72c9d19dd5a224f5afed8",
+    "plugins": [
+      "affine",
+      "threshold",
+      "pairs",
+      "ranks"
+    ],
+    "proofs": [
+      "'RankTail.certified' depends on axioms: [propext, Classical.choice, Quot.sound]",
+      "'RankTail.upper' depends on axioms: [propext, Classical.choice, Quot.sound]",
+      "'Opt0.checked' depends on axioms: [propext, Classical.choice, Quot.sound]",
+      "'Opt1.checked' depends on axioms: [propext, Classical.choice, Quot.sound]",
+      "'Opt2.checked' depends on axioms: [propext, Quot.sound]",
+      "'Opt3.checked' depends on axioms: [propext, Classical.choice, Quot.sound]"
+    ]
+  },
+  "runs": [
+    {
+      "plugin": "affine",
+      "median_ns": {
+        "original": 129943015,
+        "optimized": 462649,
+        "control": 2644
+      },
+      "samples_ns": {
+        "original": [
+          129943015,
+          138144637,
+          121937554,
+          132437913,
+          121451761
+        ],
+        "optimized": [
+          564672,
+          88724,
+          5638601,
+          61503,
+          462649
+        ],
+        "control": [
+          2765,
+          631,
+          2795,
+          480,
+          2644
+        ]
+      },
+      "build_seconds": 5.776162302994635,
+      "speedup_vs_source": 280.86738542610055,
+      "break_even_calls": null,
+      "expected_net_seconds": -5.822162802994635,
+      "expected_calls": 100
+    },
+    {
+      "plugin": "threshold",
+      "median_ns": {
+        "original": 93039966,
+        "optimized": 300854,
+        "control": 2764
+      },
+      "samples_ns": {
+        "original": [
+          98409200,
+          100668611,
+          93039966,
+          89824732,
+          92097854
+        ],
+        "optimized": [
+          334365,
+          55003,
+          300854,
+          91959,
+          319772
+        ],
+        "control": [
+          4057,
+          631,
+          2814,
+          831,
+          2764
+        ]
+      },
+      "build_seconds": 5.776162302994635,
+      "speedup_vs_source": 309.2528801345503,
+      "break_even_calls": null,
+      "expected_net_seconds": -5.805971302994635,
+      "expected_calls": 100
+    },
+    {
+      "plugin": "pairs",
+      "median_ns": {
+        "original": 348735927,
+        "optimized": 3978030,
+        "control": 979809
+      },
+      "samples_ns": {
+        "original": [
+          350881579,
+          348735927,
+          350232311,
+          328987985,
+          330544024
+        ],
+        "optimized": [
+          13773199,
+          3399060,
+          5317076,
+          3529667,
+          3978030
+        ],
+        "control": [
+          1044466,
+          766317,
+          979809,
+          812286,
+          1082514
+        ]
+      },
+      "build_seconds": 5.776162302994635,
+      "speedup_vs_source": 87.6654844231944,
+      "break_even_calls": null,
+      "expected_net_seconds": -6.075984402994635,
+      "expected_calls": 100
+    },
+    {
+      "plugin": "ranks",
+      "median_ns": {
+        "original": 60996958,
+        "optimized": 393709,
+        "control": 71548
+      },
+      "samples_ns": {
+        "original": [
+          64105836,
+          60996958,
+          59147967,
+          60098332,
+          70415274
+        ],
+        "optimized": [
+          16489853,
+          207586,
+          393709,
+          251202,
+          1604520
+        ],
+        "control": [
+          4121156,
+          24668,
+          71548,
+          13951,
+          72911
+        ]
+      },
+      "build_seconds": 5.776162302994635,
+      "speedup_vs_source": 154.9290415001943,
+      "break_even_calls": null,
+      "expected_net_seconds": -5.808378402994635,
+      "expected_calls": 100
+    }
+  ],
+  "large": [
+    {
+      "args": [
+        8,
+        2500,
+        5118
+      ],
+      "count": 286717974416995698972,
+      "samples_ns": {
+        "lean": [
+          1066091,
+          822280,
+          988884,
+          746375,
+          1050478,
+          890154,
+          1405787,
+          898546,
+          858625
+        ],
+        "python": [
+          3359368,
+          3208779,
+          4026793,
+          3297133,
+          3381421,
+          3744524,
+          4260829,
+          3749161,
+          4159826
+        ],
+        "native": [
+          46401,
+          40031,
+          69887,
+          43617,
+          37507,
+          37157,
+          89586,
+          51448,
+          115416
+        ]
+      },
+      "median_ns": {
+        "lean": 898546,
+        "python": 3744524,
+        "native": 46401
+      }
+    },
+    {
+      "args": [
+        8,
+        17000,
+        3000
+      ],
+      "count": 4239021258179515899,
+      "samples_ns": {
+        "lean": [
+          271313,
+          214156,
+          203309,
+          232353,
+          204752,
+          407840,
+          221027,
+          202408,
+          299966
+        ],
+        "python": [
+          1735408,
+          1813637,
+          1388091,
+          1490326,
+          1936394,
+          1446118,
+          2011048,
+          1812265,
+          1624240
+        ],
+        "native": [
+          177259,
+          27211,
+          23766,
+          22094,
+          21753,
+          21853,
+          21703,
+          21543,
+          107633
+        ]
+      },
+      "median_ns": {
+        "lean": 221027,
+        "python": 1735408,
+        "native": 22094
+      }
+    },
+    {
+      "args": [
+        8,
+        1000000000,
+        3000
+      ],
+      "count": 4239021258179515899,
+      "samples_ns": {
+        "lean": [
+          378125,
+          323392,
+          531428,
+          226794,
+          240476,
+          210300,
+          269980,
+          215177,
+          203870
+        ],
+        "python": [
+          1876623,
+          1809181,
+          1518539,
+          1638842,
+          1879278,
+          1663900,
+          1620073,
+          1439078,
+          1334449
+        ],
+        "native": [
+          1472209,
+          1750031,
+          1866398,
+          1927150,
+          1579442,
+          1655437,
+          1817764,
+          1576638,
+          1530267
+        ]
+      },
+      "median_ns": {
+        "lean": 240476,
+        "python": 1638842,
+        "native": 1655437
+      }
+    }
+  ]
+}

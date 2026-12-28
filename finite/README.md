@@ -2,7 +2,9 @@
 
 Write a score and a condition on a tuple. Ask for a count, a witness or an optimum. The planner looks for input distinctions it can discard while still answering that question. It accepts a small, trusted subset of Python.
 
-[Related searches](BATCH.md) · [Incremental edits](INCREMENTAL.md) · [Lean certificates](../VERIFICATION.md)
+[Boolean configuration counting and guarded ports](CNF.md)
+
+[Range counts](RANGES.md) · [Related searches](BATCH.md) · [Incremental edits](INCREMENTAL.md) · [Lean certificates](../VERIFICATION.md)
 
 Save this in a file in the repository root. The frontend reads the function source.
 
@@ -44,6 +46,8 @@ The [eliminator](solve.py) then compares the complete slices for each value of a
 After grouping, the solver repeatedly chooses the variable with the smallest immediate join. Costs add, counts of independent subproblems multiply and ties add. Saved choices reconstruct a witness in reverse. A dense dependency graph can still require the entire Cartesian product. Set `merge=False` to measure or avoid the grouping step.
 
 ### Additive limits and ordered results
+
+[Exact sums over ranges](SUMS.md) can bypass the split for counting or existence under one arithmetic-progression limit. The direct range API also handles ordered ranks without materializing large domains.
 
 For constraints such as `sum(cost[i][x[i]] for i in range(n)) <= cap`, the [packed solver](bitsets.py) looks for a balanced cut where each summand belongs to one side. Simple predicates may cross the cut. For each prefix it stores a bit per suffix. A sorted sweep of the two sets of subtotals produces all compatible suffixes for each cap. Intersecting those masks gives the feasible pairs. Enumerating the set bits preserves input order.
 
@@ -102,8 +106,39 @@ python3 -B emit.py loops/search.py out/full --period
 python3 -B period_demo.py
 ~~~
 
-For each modulus, solve the linear congruences and assign weights to the possible hit masks. This accounts for collisions and slopes that share a factor with the modulus. Distinct prime powers allow independent choices by the Chinese remainder theorem. Compute unions for exceptional moduli first, keeping full labels. When every remaining modulus offers the empty mask with weight e and every single bit with common weight w, only the number j of marked labels matters. Of k choices, j keep the count at j and k−j increase it by one. The two transition weights are **e + jw** and **(k−j)w**. Store one representative per occupied state and combine its local residues to recover a witness.
+For each modulus, solve the linear congruences and assign weights to the possible hit masks. This accounts for collisions and slopes that share a factor with the modulus. Distinct prime powers allow independent choices by the Chinese remainder theorem. Compute unions for exceptional moduli first, retaining the labels that later rows can distinguish. When every remaining modulus offers the empty mask with weight e and every single bit with common weight w, only the number j of marked labels matters. Of k choices, j keep the count at j and k−j increase it by one. The two transition weights are **e + jw** and **(k−j)w**. Store one representative per occupied state and combine its local residues to recover a witness.
 
 For [the bundled scan](../loops/search.py), the 249 primes from 5 through 1,600 give a 1,346-digit product. The counter used at most 17 histogram states. [The demo](../period_demo.py) checks all bins by an independent binomial identity and all 17 witnesses by direct evaluation. This computes the exact full-period distribution of the selected sieve. The actual 65-bit search has interval boundaries and candidate-specific masks, so it still requires a separate search.
 
 [Coverage.exact](Coverage.lean) proves equality between labeled choices and the compressed recurrence for any sequence of regular rows and any terminal payoff depending on cardinality. Run Lean 4.35 with `lean -DwarningAsError=true finite/Coverage.lean`. [Period certificates](../VERIFICATION.md) add root classes, weights and coprimality checks. Exceptional row assembly, reconstruction and emitted code rely on executable tests. [The test suite](../finite_test.py) includes 100 random graphs, 100 inequality systems, 100 weighted mask products and 80 small complete periods with direct enumeration.
+
+### Retire labels when the remaining rows treat them identically
+
+The Python function `union_counts(rows, valid)` also accepts arbitrary weighted mask choices up to 256 labels. The emitted native scan still permits at most 30 shifts. The default 200,000-state budget still applies to intermediate exceptional-row tables.
+
+Each row distinguishes every label touched by a multi-bit mask. Among the remaining labels, keep those whose singleton weight differs from the most common weight, including zero for missing choices. Visit the most distinguishing rows first. Compute the union of distinguished labels for each remaining suffix.
+
+After a row, the key consists of the whole union's population count and the identities of covered labels still distinguished in the suffix. Two states with that key differ only by a permutation of other labels. Every later row is invariant under that permutation, including multiplicities. Hence all continuation histograms agree. Save an actual representative with a chain of choices for reconstruction. Singleton choices of equal weight outside the next distinguished set can also be summed in two groups according to whether they add one bit or zero.
+
+[Lean](Coverage.lean) checks the one-row reduction on anonymous positions with arbitrary transitions on the live state and the rule for retiring identical positions. The Python implementation, sorting, mask analysis and reconstruction rely on differential tests. A poor order can still be expensive.
+
+Run `python3 -B coverage_bench.py` at the project root. The [raw comparison](coverage_bench.txt) uses repeated powers of two modulo prime squares. The control stores every labeled union and computes counts alone. Both algorithms include all weights. Three rounds alternate order with the rows already prepared.
+
+| Positions | Labeled peak | Compressed peak | Compressed median |
+|---:|---:|---:|---:|
+| 64 | 3,214 | 147 | 1.50 ms |
+| 110 | 3,234 | 147 | 1.52 ms |
+| 111 | over budget | 147 | 1.71 ms |
+| 137 | over budget | 3,234 | 32.74 ms |
+| 160 | over budget | 126,467 | 1.71 s |
+| 165 | over budget | over budget | — |
+
+On the two smallest cases the counts-only control was faster at about 1 ms. The benefit here is the range of tractable exact calculations. These results cover this particular prime list on Linux x86-64 with Python 3.12. They say nothing about a first occurrence in a short interval.
+
+## Keeping an exact union count within memory
+
+`union_counts(rows, valid, budget=200_000, max_parts=1)` limits distinct dictionary keys in each exceptional transition. Each key retains the live labels and total hits. The previous layer and witness chains can coexist with the new layer. This is neither a byte limit nor a cap on all work. Exhaustion raises BudgetError without reporting a truncated answer.
+
+Set `max_parts` above one to fix the cheapest exceptional rows first while the product of their numbers of choices fits. For example, 7 and 21 choices need 147 parts. Each part projects the remaining rows onto unfilled positions, adds weights for equivalent masks, and retains an original representative. The result restores the fixed hits, multiplies by the fixed weights and sums all parts. Peak states measures the largest part's largest layer. Counts are unchanged, witnesses can differ. The same options are available on `plan.period(...)`. This is an opt-in time/memory tradeoff. If even one part exceeds the state budget, the call still fails. The algebra for projecting masks and combining weights is in [Coverage.lean](Coverage.lean).
+
+For counts alone, [connected pair corrections](PAIRS.md) can avoid enumerating disconnected combinations of repeated hits.

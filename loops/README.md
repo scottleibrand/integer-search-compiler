@@ -1,6 +1,6 @@
 # Compile a divisibility search loop
 
-[Source loop](search.py) · [Lowering and code generation](lowering.py) · [Measurements](RESULTS.md) · [Reproduction guide](reproduce.md) · [Batch scan backends](BATCH.md) · [Full-period counts](../finite/README.md#a-different-reduction-for-whole-periods)
+[CPU schedules and benchmarks](CPU.md) · [Source loop](search.py) · [Lowering and code generation](lowering.py) · [Measurements](RESULTS.md) · [Reproduction guide](reproduce.md) · [Batch scan backends](BATCH.md) · [Full-period counts](../finite/README.md#a-different-reduction-for-whole-periods)
 
 The input is a restricted Python generator. For each candidate it checks which shifts leave a multiple of at least one selected prime power. It counts the marked positions allowed by that candidate and returns the survivors. This is the actual direct filter of the 65-bit route A search ([bundled source](route/low65.cpp)). The same calculation also verifies candidates from long progressions using all positions as the allowed set.
 
@@ -24,7 +24,7 @@ The emitter writes a C++ header, a Metal source file and a data file for the req
 1. Match the complete loop, checking the operator, iteration order, reduction, validity mask, threshold and outputs. No user code runs at compile time. The frontend accepts a positive affine coefficient, nonnegative bias, up to 30 shifts computed from the loop index and literals, and a prime exponent from one to four. It rejects unsupported shapes, modified side effects, inconsistent domains and unbounded table layouts.
 2. For each q = p^k, compute the residue of the affine expression once. Every shift with the same residue hits. If two shifts coincide modulo q, cache their OR. If none coincide, use one byte per residue with index 31 as the no-hit sentinel. The result is masked back to the number of shifts.
 3. If the shifts are consecutive powers of two and q exceeds the largest shift, a power-of-two test on the residue returns the bit directly. The first 52 of 249 moduli in this search use tables. The other 197 need no table. The tables occupy 995,764 bytes.
-4. C++ uses the high half of an unsigned 128-bit product with a precomputed reciprocal to reduce the 64-bit index before applying the affine expression. Metal uses the eight bytes of that index and the weights a·256^j mod q. A compile-time bound on the largest dot product plus bias ensures exact unsigned 32-bit arithmetic. Both reductions use a floor reciprocal. The provisional quotient can be at most one too low, so one correction suffices.
+4. Scalar C++ uses the high half of an unsigned 128-bit product with a precomputed reciprocal to reduce the 64-bit index before applying the affine expression. Metal uses the eight bytes of that index and the weights a·256^j mod q. A compile-time bound on the largest dot product plus bias ensures exact unsigned 32-bit arithmetic. Both reductions use a floor reciprocal. The provisional quotient can be at most one too low, so one correction suffices.
 5. Metal emits an independent-thread kernel and a cooperative SIMD-group kernel. Dispatch and CPU task partitioning remain host responsibilities. Both generated schedules can replace just the direct filter or both filter sites.
 
 ## Scope and checks
