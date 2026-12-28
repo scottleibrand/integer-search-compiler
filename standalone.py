@@ -12,18 +12,21 @@ root = Path(__file__).resolve().parent
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--lean', type=Path, help='also check the Std-only family and coverage proofs')
+    parser.add_argument('--lean', type=Path, help='also rebuild all Std-only proofs')
+    parser.add_argument('--mathlib', type=Path, help='prebuilt Mathlib tree for scalar proofs with --lean')
     backend=parser.add_mutually_exclusive_group()
     backend.add_argument('--metal', action='store_true', help='require the Metal scan on macOS')
     backend.add_argument('--cpu-only', action='store_true', help='build without Metal')
     args = parser.parse_args()
+    if args.mathlib and not args.lean:
+        parser.error("--mathlib requires --lean")
     env = {k:v for k,v in os.environ.items() if k not in ('PYTHONPATH', 'LEAN_PATH')}
     with TemporaryDirectory() as td:
         d = Path(td)/'compiler'
         env['ISC_CACHE_DIR']=str(Path(td)/'cache')
         shutil.copytree(root, d, ignore=shutil.ignore_patterns('.git', '.lake', '*.txt', '__pycache__'))
         for path in ('test.py', 'finite_test.py', 'native_test.py', 'cache_test.py',
-                     'sparse_test.py', 'incremental_test.py', 'period_demo.py', 'batch_cli_test.py', 'loops/batch_test.py',
+                     'sparse_test.py', 'incremental_test.py', 'batch_search_test.py', 'period_demo.py', 'batch_cli_test.py', 'loops/batch_test.py',
                      'loops/test.py', 'kernels/test.py', 'kernels/family_test.py'):
             print('Checking', path, flush=True)
             cmd = [sys.executable, '-E', '-s', '-B', path]
@@ -43,8 +46,10 @@ def main():
         if args.metal and 'mask audit 8 passed' not in result.stdout:
             raise RuntimeError('missing Metal route audit')
         if args.lean:
-            for proof in ('kernels/Family.lean', 'finite/Coverage.lean'):
-                subprocess.run([args.lean.resolve(), '-DwarningAsError=true', proof], cwd=d, check=True, env=env)
+            proof_cmd = [sys.executable,'-E','-s','-B','check_lean.py','--lean',str(args.lean.resolve())]
+            if args.mathlib:
+                proof_cmd.extend(['--mathlib',str(args.mathlib.resolve())])
+            subprocess.run(proof_cmd, cwd=d, check=True, env=env)
         for path in ('emit.py', 'loops/batch.py', 'loops/bench.py', 'kernels/run.py', 'kernels/stream.py'):
             subprocess.run([sys.executable, '-E', '-s', '-B', path, '--help'],
                            cwd=d, check=True, env=env, stdout=subprocess.DEVNULL)

@@ -11,7 +11,7 @@ import json
 import platform
 import runpy
 
-from finite import Answer, compile_search
+from finite import Answer, compile_search, compile_batch
 from bench_native import controls, fixtures
 
 
@@ -187,6 +187,21 @@ def run(name,plan,edits,answers,onepass=None,*,directory,args):
                                                            device='cpu',cache=directory,workers=args.workers))
         if onepass:
             variants["onepass"]=onepass
+        if args.batch:
+            start=perf_counter_ns()
+            plans=[plan]
+            for patch in edits:
+                plans.append(plans[-1].with_scores(patch))
+            snapshots=perf_counter_ns()
+            batch=compile_batch(plans,workers=args.workers,cache=directory)
+            end=perf_counter_ns()
+            print('batch',batch.stats,'snapshots_ms',(snapshots-start)/1e6,'build_ms',(end-snapshots)/1e6,flush=True)
+            assert batch.minimum()==tuple(answers)
+            if all(g['method']=='shared' for g in batch.stats):
+                variants['compiled']=batch.minimum
+                if args.certificates:
+                    args.certificates.mkdir(exist_ok=True,parents=True)
+                    (args.certificates/(name+'.lean')).write_text(batch.certificate())
         times={label:[] for label in variants}
         labels=list(variants)
         for trial in range(-1,args.rounds):
@@ -194,9 +209,9 @@ def run(name,plan,edits,answers,onepass=None,*,directory,args):
                 label=labels[(trial+1+j)%len(labels)]
                 session=variants[label]
                 reuse=label=='incremental'
-                if label=='onepass':
+                if label in ('onepass','compiled'):
                     t=perf_counter_ns()
-                    results=onepass()
+                    results=session()
                 else:
                     session.bind(plan)
                     # Clear prior messages without altering the initial input.
@@ -239,8 +254,12 @@ if __name__=='__main__':
           'aachen_code':lambda d:aachen(d,'code'),'aachen_table':lambda d:aachen(d,'table'),
           'radar':lambda d:radar(d,args.workers),
           'pin0':lambda d:pinned_radar(d,0,args.workers),'pin1':lambda d:pinned_radar(d,1,args.workers)}
+    ap.add_argument('--batch',action='store_true',help='also compile related queries together')
+    ap.add_argument('--certificates',type=Path,help='emit standalone Lean proofs for shared batches')
     ap.add_argument('--only',nargs='+',choices=jobs)
     args=ap.parse_args()
+    if args.certificates and not args.batch:
+        ap.error('--certificates needs --batch')
     if not 1<=args.workers<=64:
         ap.error('expected 1..64 workers')
     if args.rounds<3:

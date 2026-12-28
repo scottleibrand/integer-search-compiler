@@ -34,3 +34,17 @@ static uint partition(const Cost* a, uint axis, uint* out, bool merge, uint mode
         for(uint i=0;i<n;++i)out[2*i]=i;
     return count;
 }
+
+// Certification reads the representatives and multiplicities from the same
+// routine as the solver, including the score-free feasibility reduction.
+extern "C" __attribute__((visibility("default")))
+int export_groups(const Cost* a,uint mode,uint merge,uint* out){
+    try{
+        uint at=dims;
+        for(uint i=0;i<dims;++i){
+            out[i]=partition(a,i,out+at,merge,mode);
+            at+=2*sizes[i];
+        }
+        return 0;
+    }catch(...){return 1;}
+}

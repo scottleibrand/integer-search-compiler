@@ -130,6 +130,20 @@ class Analysis:
         self.lag = 0
         self.budget = 5_000_000
         self.rows = None
+        self.facts = None
+
+    def fact(self, op, x, y, result, ordered=False):
+        if self.facts is not None:
+            op = {'mult':'mul','floordiv':'div','mod':'rem','lshift':'shl','rshift':'shr',
+                  'bitand':'band','bitor':'bor','bitxor':'xor','lte':'le','gte':'ge',
+                  'noteq':'ne','min':'low','max':'high'}.get(op,op)
+            if op in ('bor','xor'):
+                op = f'(.{op} {max(x[1],y[1]).bit_length()})'
+            else:
+                op = '.'+op
+            ordered = str(op=='.sub' and ordered).lower()
+            self.facts.add(f'check {op} {x[0]} {x[1]} {y[0]} {y[1]} {ordered} {result}')
+        return result
 
     def expr(self, n, env):
         def e(v):
@@ -152,21 +166,25 @@ class Analysis:
             l, r = n.left, n.right
             ordered = (isinstance(l, ast.Name) and isinstance(r, ast.Name)
                        and (l.id, r.id) in env.ge)
-            return arithmetic(type(n.op), e(l), e(r), ordered)
+            x, y = e(l), e(r)
+            return self.fact(type(n.op).__name__.lower(), x, y, arithmetic(type(n.op), x, y, ordered), ordered)
         if isinstance(n, ast.Compare):
-            return truth(type(n.ops[0]), e(n.left), e(n.comparators[0]))
+            x, y = e(n.left), e(n.comparators[0])
+            return self.fact(type(n.ops[0]).__name__.lower(), x, y, truth(type(n.ops[0]), x, y))
         if isinstance(n, ast.Call):
             x, y = map(e, n.args)
             if n.func.id == 'prior':
                 if y[1] >= self.g.width:
                     raise Unproved('earlier column outside grid')
+                if self.facts is not None:
+                    self.facts.add(f'decide ({y[1]} < {self.g.width})')
                 result = select(self.history, x)  # contains strictly earlier rows only
                 self.lag = max(self.lag, len(self.history)-x[0])
                 if self.rows is not None:
                     self.rows[-1].add((1, x[0], x[1]+1))
                 return result
             f = {'min': min, 'max': max}[n.func.id]
-            return f(x[0], y[0]), f(x[1], y[1])
+            return self.fact(n.func.id, x, y, (f(x[0], y[0]), f(x[1], y[1])))
         raise Unproved(ast.dump(n))
 
     def block(self, items, env):
@@ -241,6 +259,44 @@ class Family:
     limits: tuple
     reads: tuple
     outputs: tuple
+
+    def certificate(self):
+        """One file. For large analyses use certificates() to bound Lean memory."""
+        return next(self.certificates(None))
+
+    def certificates(self, chunk=16384):
+        """Replay the analyzer and distribute all obligations across Lean files."""
+        if chunk is not None and (type(chunk) is not int or chunk<=0):
+            raise ValueError('expected a positive chunk size')
+        from pathlib import Path
+        g = self.grid
+        proof = [Path(__file__).with_name('Bounds.lean').read_text(), 'open WordBounds',
+                 'set_option maxRecDepth 8192', 'set_option maxHeartbeats 8000000']
+        a = Analysis(g, self.limits)
+        a.facts = set()
+        a.rows = []
+        body = ast.parse(self.source).body[0].body
+        batch = 1 if g.steps > 1 else g.cases
+        for j,group in enumerate(self.reads):
+            proof.append(f'def group{j} : List Span := {list(group)}')
+            a.group(body,j*batch,(j+1)*batch)
+            for t,row in enumerate(a.rows):
+                for prior,lo,hi in row:
+                    # Absolute input reads do not depend on the current row.
+                    now = t if prior else 0
+                    a.facts.add(f'reads {g.words} {now} {g.depth} group{j} '
+                                f'({str(bool(prior)).lower()}, {lo}, {hi})')
+            a.rows.clear()
+        facts = sorted(a.facts)
+        chunk = chunk or max(1,len(facts))
+        for start in range(0,max(1,len(facts)),chunk):
+            part = proof.copy()
+            stop = min(start+chunk,len(facts))
+            part.append(f'-- Obligations [{start}, {stop}) of {len(facts)}')
+            for i in range(start,stop,64):
+                items = ', '.join(facts[i:min(i+64,stop)])
+                part.append(f'theorem bounds{i} : [{items}].all id = true := by decide +kernel')
+            yield '\n'.join(part)+'\n'
 
     def row_dependencies(self):
         # The normal rolling buffer needs only the largest lag. For optional

@@ -54,6 +54,35 @@ class Search:
         answer, self.stats = eliminate(self.domains, scores, self.gates, maximum, self.budget, self.backend, self.merge)
         return answer
 
+    def certificate(self, *, scoring=True):
+        """Standalone Lean plan checks for this Python snapshot."""
+        from .proofs import python_certificate
+        return python_certificate(self, bool(scoring))
+
+    def with_scores(self, changes):
+        """Return a new snapshot with dictionary edits, leaving this plan intact."""
+        from copy import copy
+        from .frontend import Factor
+        if self._keys is None or type(changes) is not dict:
+            raise ValueError('declare score_table and pass a dictionary of changes')
+        edits = {key:index(value) for key,value in changes.items()}
+        missing = set(edits)
+        scores = []
+        for f,keys in zip(self.scores,self._keys,strict=True):
+            touched = edits.keys() & keys
+            missing.difference_update(touched)
+            if touched:
+                values = tuple(edits.get(k,v) for k,v in zip(keys,f.values,strict=True))
+                f = Factor(f.axes, values, f.representation)
+            scores.append(f)
+        if missing:
+            raise KeyError(next(iter(missing)))
+        other = copy(self)
+        other.scores = tuple(scores)
+        other.terms = other.scores + self.terms[len(scores):]
+        other._masks, other.stats = None, {}
+        return other
+
     def native(self, *, device='auto', workers=None, cache=True, method='auto'):
         """Compile a sparse or dense C++20 search, optionally using Metal for dense loops."""
         from .compiled import Native
@@ -98,3 +127,9 @@ class Search:
 
 
 compile_search = Search
+
+
+def compile_batch(plans, *, workers=None, cache=True, method='auto'):
+    """Group compatible search snapshots and compile shared CPU traversals."""
+    from .batch import Batch
+    return Batch(plans, workers=workers, cache=cache, method=method)

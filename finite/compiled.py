@@ -182,6 +182,14 @@ class Native:
     def devices(self):
         return ('cpu','metal') if self._gpu and self._fits else ('cpu',)
 
+    def certificate(self, *, scoring=True, merge=None):
+        """Lean certificate for the current numeric snapshot and reduction."""
+        from .proofs import native_certificate
+        with self._lock:
+            if not self._release.alive:
+                raise RuntimeError('closed native session')
+            return native_certificate(self, bool(scoring), self._merge if merge is None else bool(merge))
+
     def _call(self, mode, merge, device, incremental=False):
         width = self._limbs
         out = (C.c_int64*(8+3*width if width else 4))()

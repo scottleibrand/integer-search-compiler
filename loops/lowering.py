@@ -132,6 +132,42 @@ class Plan:
         from finite.coverage import period_summary
         return period_summary(self, valid, budget)
 
+    def period_certificate(self):
+        """Certify independence of the period and the union row reductions."""
+        root=Path(__file__).resolve().parent.parent/'finite'
+        pre=(root/'Period.lean').read_text()
+        coverage=(root/'Coverage.lean').read_text().removeprefix('import Std')
+        return (pre+coverage+'\nset_option maxRecDepth 8192\nset_option maxHeartbeats 8000000\n'
+                f'theorem independent_period : Period.independent {list(self.qs)} = true '
+                ':= by decide +kernel\n')
+
+    def certificate(self):
+        """Validate emitted dot weights, bounds, reciprocal and all live lookup bits."""
+        s=self.spec
+        code=[Path(__file__).with_name('Scan.lean').read_text(),'open ScanProof',
+              'set_option maxRecDepth 8192', 'set_option maxHeartbeats 4000000',
+              f'def targets : List ℕ := {list(s.shifts)}']
+        for i,row in enumerate(self.rows):
+            q,inv,*w,off,bias=row
+            code.append(f'theorem row{i} : validRow {s.scale} {s.bias} {q} {inv} {bias} '
+                        f'{w} = true := by decide +kernel')
+            if i<self.split:
+                pairs=[]
+                for r,v in enumerate(self.lookup[off:off+q]):
+                    if self.index:
+                        if v<31:
+                            pairs.append((v,r))
+                    else:
+                        while v:
+                            low=v&-v
+                            pairs.append((low.bit_length()-1,r))
+                            v-=low
+                code.append(f'theorem table{i} : lookupOK {q} targets {pairs} = true := by decide +kernel')
+            else:
+                code.append(f'theorem powers{i} : targets.zipIdx.all (fun a => '
+                            f'decide (a.1 = 2^({self.start}+a.2) ∧ a.1 < {q})) = true := by decide +kernel')
+        return '\n'.join(code)+'\n'
+
     def lookup_code(self):
         return ('1u<<lut[t[k].offset+r]' if self.index else 'lut[t[k].offset+r]')
 

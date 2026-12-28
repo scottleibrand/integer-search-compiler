@@ -1,0 +1,60 @@
+Darwin arm64 3.13.12 5f2c287da05faae72e0ac2b982b825dd97e15c3c 6 workers 15 rounds
+workload feedback4 assignments 16384 frames 20 changed_answers 19 edited_keys 256 last Answer(value=1, count=2400, witness=(0, 0, 1, 1, 2, 1, 3))
+batch [{'method': 'separate', 'queries': 20, 'reason': 'little projected reuse'}] snapshots_ms 2.862792 build_ms 4.119791
+after_first full_join_cells 182896 actual 145776 reused_tables 4 of 133 skipped_fraction 0.20296
+full median_ms 3.12188 samples 4.25367 2.98558 4.0985 3.87079 3.21217 3.35021 3.92721 2.79671 2.81658 2.82213 2.822 3.12188 2.84187 3.03071 3.22375
+incremental median_ms 2.65317 samples 2.83637 2.60646 2.7085 2.61146 2.51979 2.88796 2.72879 2.60496 2.71417 2.53346 2.91154 2.34429 2.37087 3.88433 2.65317
+dense median_ms 1.25367 samples 1.32304 1.40063 1.49558 1.42133 1.25367 1.20179 1.24717 1.22063 1.26129 1.15192 1.39046 1.31612 1.07504 1.19833 1.12563
+full/incremental 1.1767 dense/incremental 0.4725
+workload feedback5 assignments 78125 frames 20 changed_answers 19 edited_keys 395 last Answer(value=0, count=2760, witness=(0, 1, 2, 0, 3, 0, 4))
+batch [{'method': 'separate', 'queries': 20, 'reason': 'little projected reuse'}] snapshots_ms 6.200916 build_ms 1.687209
+after_first full_join_cells 787965 actual 615465 reused_tables 4 of 133 skipped_fraction 0.21892
+full median_ms 11.53337 samples 10.34425 10.32954 10.84925 19.55725 10.69917 11.33242 13.04379 12.46337 12.74221 14.141 12.24446 17.03021 11.29821 11.35425 11.53337
+incremental median_ms 9.83612 samples 7.90496 8.14717 9.12963 16.05192 8.9155 11.41117 11.21971 10.5805 10.14567 9.45087 10.00108 9.83612 10.61313 8.69063 8.551
+dense median_ms 2.95254 samples 2.67617 2.75004 5.71692 6.23046 2.97733 2.95254 3.86421 2.949 3.83842 3.19379 4.33171 2.69621 2.68625 2.89783 2.89779
+full/incremental 1.1726 dense/incremental 0.3002
+workload aachen_code assignments 390625 frames 69 changed_answers 68 edited_keys 2655 last Answer(value=-13087, count=6, witness=(-10, -10, -10, -10, -5, 0, 5, 5))
+batch [{'method': 'separate', 'queries': 69, 'reason': 'prefer sparse elimination'}] snapshots_ms 2.0085 build_ms 0.619
+after_first full_join_cells 5321 actual 5306 reused_tables 3 of 544 skipped_fraction 0.00282
+full median_ms 1.40717 samples 1.56608 1.51867 1.39538 1.40717 2.55621 2.14417 1.44229 1.56383 1.39075 1.39946 1.4065 1.87763 1.39225 1.3795 1.38242
+incremental median_ms 1.44429 samples 1.43117 1.51358 2.84479 1.42329 1.81838 1.44429 1.47075 1.43304 1.41992 1.53838 2.10663 1.42037 1.42413 1.49933 1.39233
+dense median_ms 2.49167 samples 2.93321 2.49167 2.60158 2.61233 2.73108 2.36125 2.18067 4.11317 2.49 3.01546 1.95825 2.08087 2.58671 1.94037 2.04733
+full/incremental 0.9743 dense/incremental 1.7252
+workload aachen_table assignments 390625 frames 29 changed_answers 28 edited_keys 1075 last Answer(value=-13218, count=1, witness=(-10, -10, -10, -10, 0, -5, 5, 5))
+batch [{'method': 'separate', 'queries': 29, 'reason': 'prefer sparse elimination'}] snapshots_ms 0.56525 build_ms 0.275667
+after_first full_join_cells 2196 actual 2191 reused_tables 1 of 224 skipped_fraction 0.00228
+full median_ms 0.59758 samples 0.60975 0.60475 0.58 0.59062 0.64717 0.58613 0.60737 0.59692 0.58008 0.59758 0.66642 0.59746 0.77679 0.60625 0.58904
+incremental median_ms 0.60742 samples 0.59696 0.60488 0.59617 0.60742 0.71379 0.59183 0.69029 0.59379 0.58675 0.62383 0.68142 0.75779 0.59221 0.91067 0.62133
+dense median_ms 1.24654 samples 1.18396 1.44721 1.18583 1.18279 1.24058 1.34975 1.70125 1.16396 1.3575 1.25871 1.46821 1.24654 1.15075 1.2355 1.31333
+full/incremental 0.9838 dense/incremental 2.0522
+scale 384 records 177 nonzero labelled charges 1656
+workload radar assignments 864000 frames 21 changed_answers 20 edited_keys 1338 last Answer(value=0, count=164966, witness=(1, 2, 5, 9, 17))
+batch [{'method': 'shared', 'candidates': 864000, 'queries': 21, 'bins': 2372, 'scopes': ((), (0, 1), (0, 2), (0, 3), (0, 4), (1, 2), (1, 3), (1, 4), (2, 3), (2, 4), (3, 4)), 'cache': 'built'}] snapshots_ms 2.323125 build_ms 1239.804417
+after_first full_join_cells 4010440 actual 3609816 reused_tables 6 of 100 skipped_fraction 0.0999
+full median_ms 24.09367 samples 35.27796 32.26775 26.546 20.93787 19.40808 20.70533 26.268 24.09367 24.8155 21.40596 21.65675 18.85008 42.95317 20.98075 24.09642
+incremental median_ms 20.26508 samples 20.26508 22.64033 25.78317 20.2645 22.41804 22.89779 19.54367 20.35208 21.21967 17.49054 17.26617 16.64238 12.64283 19.66233 20.642
+dense median_ms 7.495 samples 7.19467 14.27367 6.95437 8.48475 8.48304 7.495 9.11696 7.71408 7.70154 6.70725 6.81142 5.6255 5.69142 10.67204 6.823
+compiled median_ms 6.39513 samples 5.70817 10.10583 8.32071 5.17004 6.61192 5.87617 5.68387 6.09758 7.33488 5.13204 6.39513 5.14433 6.74283 6.40092 6.43133
+full/incremental 1.1889 dense/incremental 0.3698
+scale 384 records 177 nonzero labelled charges 1656
+row choices with a zero-cost completion 63 of 63
+workload pin0 assignments 316368 frames 64 changed_answers 63 edited_keys 220 last Answer(value=0, count=290, witness=(2, 12, 17, 17, 15))
+batch [{'method': 'shared', 'candidates': 316368, 'queries': 64, 'bins': 64, 'scopes': ((), (0,), (1,), (2,), (3,), (4,)), 'cache': 'built'}] snapshots_ms 2.653334 build_ms 1134.937791
+after_first full_join_cells 21741993 actual 4864808 reused_tables 125 of 315 skipped_fraction 0.77625
+full median_ms 108.91483 samples 129.82304 157.708 150.08488 159.20029 103.01712 107.76892 110.55067 91.62329 97.76379 106.08988 108.91483 95.81233 105.151 111.84067 136.94563
+incremental median_ms 28.70379 samples 27.65183 48.97517 25.66458 29.66654 30.78454 36.27004 23.50917 25.30396 22.72108 46.73467 26.67475 28.6265 28.70379 60.25221 36.27592
+dense median_ms 33.65425 samples 32.34425 80.31833 45.09554 33.65425 43.93246 78.59371 32.35471 27.41608 30.48813 29.32437 34.76267 31.03237 29.74925 47.29679 38.69962
+onepass median_ms 1.35542 samples 1.14371 1.8105 6.41167 1.35804 2.98829 2.55367 2.03958 1.05025 1.35542 1.00704 0.81463 1.03092 0.86483 1.13717 1.43687
+compiled median_ms 1.63088 samples 1.64483 1.61271 3.59271 2.24471 2.23492 3.40042 1.65833 1.59329 1.63088 1.64283 1.60771 1.38254 1.22625 1.57992 1.32483
+full/incremental 3.7944 dense/incremental 1.1725
+scale 384 records 177 nonzero labelled charges 1656
+row choices with a zero-cost completion 77 of 77
+workload pin1 assignments 864000 frames 78 changed_answers 77 edited_keys 274 last Answer(value=0, count=15572, witness=(1, 2, 5, 9, 31))
+batch [{'method': 'shared', 'candidates': 864000, 'queries': 78, 'bins': 78, 'scopes': ((), (0,), (1,), (2,), (3,), (4,)), 'cache': 'built'}] snapshots_ms 4.5365 build_ms 1179.154958
+after_first full_join_cells 15945932 actual 8124146 reused_tables 117 of 385 skipped_fraction 0.49052
+full median_ms 116.36817 samples 87.98 115.15196 95.05038 126.29033 89.58437 93.15887 108.91075 102.55121 155.52537 175.65046 253.03438 166.31708 129.3155 171.76633 116.36817
+incremental median_ms 56.26958 samples 43.64887 45.88217 45.18896 48.44717 42.05621 48.02675 49.85896 56.26958 77.52492 81.82179 57.04033 97.58258 84.30479 75.02712 61.45258
+dense median_ms 36.54004 samples 23.74125 48.95692 29.24312 29.56542 86.59467 33.51329 36.54004 34.74988 47.97342 57.51129 33.00008 54.30117 109.32467 37.03125 33.60713
+onepass median_ms 2.97646 samples 2.85913 3.56537 3.51829 2.59542 2.55633 2.73671 2.89496 2.97646 4.21842 2.60654 2.54729 4.518 4.56792 5.10262 3.47838
+compiled median_ms 4.65667 samples 4.73937 4.18679 3.551 3.98167 5.43425 5.27313 4.00758 4.65738 4.17108 4.62375 4.78675 4.85992 5.60833 4.65667 4.61725
+full/incremental 2.068 dense/incremental 0.6494

@@ -97,18 +97,60 @@ class Program:
             if op=='abs':return wrap(f'abs({lower(t[1],("exact",))})')
             raise AssertionError(op)
         results=[]
+        self.roots=[]
         for fn,src,*params in queries:
             if not (fn=='exact' and not params or fn=='mod' and len(params)==1 and
                     type(params[0]) is int and params[0]>0 or fn=='vp' and len(params)==2 and
                     prime(params[0]) and type(params[1]) is int and 0<=params[1]<=1024):
                 raise ValueError('bad query')
-            results.append(lower(tree(src),(fn,*params)))
+            node=tree(src)
+            self.roots.append((node,fn,*params))
+            results.append(lower(node,(fn,*params)))
         args=','.join(f'a{i}' for i in range(len(self.inputs)))
         self.source='\n'.join([f'def run({args}):',*code,'    return ('+''.join(v+',' for v in results)+')'])
         env={'__builtins__':{},'pow':pow,'abs':abs,'min':min,'_v':vp}
         # Only generated identifiers, operators and integer literals reach exec.
         exec(self.source,env)
         self.run=lru_cache(maxsize=cache)(env['run']) if cache else env['run']
+    def certificate(self):
+        """Check all scalar demands for arbitrary mathematical integer inputs."""
+        from pathlib import Path
+        def expr(node):
+            op=node[0]
+            if op in ('x','y'):
+                return f'(.arg {int(op=="y")})'
+            if op=='lit':
+                return f'(.lit ({node[1]}))'
+            a=expr(node[1])
+            if op=='abs':
+                return f'(.absolute {a})'
+            b=node[2]
+            if op=='&':
+                return f'(.bits {a} {b.bit_length()} {b})'
+            if op=='**':
+                return f'(.power {a} {b})'
+            if op in ('//','%'):
+                name='floor' if op=='//' else 'rem'
+                return f'(.{name} {a} {b} (by decide))'
+            name={'+':'plus','-':'minus','*':'times'}[op]
+            return f'(.{name} {a} {expr(b)})'
+        code=[Path(__file__).with_name('Projection.lean').read_text(),'open Projection',
+              f"def modes : ℕ → ℤ := fun i => if i=0 then {self.needs.get('x',1)} else {self.needs.get('y',1)}"]
+        for i,(node,kind,*params) in enumerate(self.roots):
+            code.append(f'def query{i} : Projection.Expr := {expr(node)}')
+            if kind=='vp':
+                p,k=params
+                code += [f'theorem query_ok{i} (a : ℕ → ℤ) : direct a modes {p} {k} query{i} = '
+                         f'capped {p} {k} (value a query{i}) := by',
+                         f'  let _ : Fact (Nat.Prime {p}) := ⟨by decide +kernel⟩',
+                         f'  exact vp_correct a modes {p} {k} query{i} (by decide +kernel)']
+            else:
+                m=params[0] if params else 0
+                code += [f'theorem query_ok{i} (a : ℕ → ℤ) : project (loaded a modes) query{i} {m} = '
+                         f'value a query{i} % {m} :=',
+                         f'  Projection.certified a modes query{i} {m} (by decide) (by decide +kernel)']
+        return '\n'.join(code)+'\n'
+
     def __call__(self,x,y=0):
         args=[]
         for name,mode,*rest in self.inputs:

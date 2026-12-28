@@ -52,16 +52,23 @@ constexpr std::array<uint,dims> sizes={{{','.join(map(str,self.sizes))}}};
 constexpr std::array<Slice,{len(slices)}> slices={{{{{','.join(slices)}}}}};
 """
 
-    def block(self, cut, metal):
+    def block(self, cut, metal, bins=None):
         # At each nesting depth, check newly available predicates, add each
         # newly known term once and propagate the original rank and weight.
         qualifier = 'device ' if metal else ''
         lines = [f'inline Result block(uint id, {qualifier}const Cost* a, {qualifier}const uint* d, uint mode) {{',
                  '    Result out = {0,0,0};']
+        if bins is not None:
+            # The shared pass uses original digits, even if the base score
+            # cannot distinguish two values that a later query can separate.
+            lines = ['inline void scatter(uint id, const Cost* a, uint mode, Result* out) {']
+        def size(i):
+            return f'd[{i}]' if bins is None else f'{self.sizes[i]}u'
+
         for i in reversed(range(cut)):
-            lines.append(f'    const uint c{i} = id % d[{i}];')
+            lines.append(f'    const uint c{i} = id % {size(i)};')
             if i:
-                lines.append(f'    id /= d[{i}];')
+                lines.append(f'    id /= {size(i)};')
         level = 1
 
         def emit(s):
@@ -72,10 +79,13 @@ constexpr std::array<Slice,{len(slices)}> slices={{{{{','.join(slices)}}}}};
             if i:
                 j = i-1
                 if j >= cut:
-                    emit(f'for (uint c{j}=0; c{j}<d[{j}]; ++c{j}) {{')
+                    emit(f'for (uint c{j}=0; c{j}<{size(j)}; ++c{j}) {{')
                     level += 1
-                emit(f'const uint x{j}=d[{offset}+2*c{j}];')
-                emit(f'const Count w{i}=w{j}*d[{offset}+2*c{j}+1];')
+                if bins is None:
+                    emit(f'const uint x{j}=d[{offset}+2*c{j}];')
+                    emit(f'const Count w{i}=w{j}*d[{offset}+2*c{j}+1];')
+                else:
+                    emit(f'const uint x{j}=c{j};')
                 emit(f'const Count r{i}=r{j}*{self.sizes[j]}u+x{j};')
                 offset += 2*self.sizes[j]
             else:
@@ -89,19 +99,29 @@ constexpr std::array<Slice,{len(slices)}> slices={{{{{','.join(slices)}}}}};
                     addr += f'+{self.size(axes[k+1:])}u*x{axis}'
                 (terms if score else gates).append(f'a[{addr}]')
             if gates:
-                action = 'continue' if i > cut else 'return out'
+                action = 'continue' if i > cut else ('return out' if bins is None else 'return')
                 emit(f"if (!({' && '.join(gates)})) {action};")
             val = f's{i-1}' if i else '0'
             if terms:
                 val += ' + (mode ? ('+' + '.join(terms)+') : 0)'
             emit(f'const Cost s{i}={val};')
         n = len(self.sizes)
-        emit(f'Result z = {{s{n},w{n},r{n}}};')
-        emit('out = combine(out,z,mode);')
+        if bins is None:
+            emit(f'Result z = {{s{n},w{n},r{n}}};')
+            emit('out = combine(out,z,mode);')
+        else:
+            emit(f'Result z = {{s{n},1,r{n}}};')
+            for k, (scope, start) in enumerate(bins.items()):
+                addr = f'{start}u'
+                for j, axis in enumerate(scope):
+                    addr += f'+{self.size(scope[j+1:])}u*x{axis}'
+                emit(f'Result& b{k}=out[{addr}];')
+                emit(f'b{k}=combine(b{k},z,mode);')
         while level>1:
             level -= 1
             emit('}')
-        emit('return out;')
+        if bins is None:
+            emit('return out;')
         lines.append('}')
         return '\n'.join(lines)+'\n'
 
