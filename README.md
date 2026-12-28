@@ -19,7 +19,7 @@ python3 -m isc scan examples/guarded/hot.py
 python3 -m isc catalog
 ~~~
 
-To look inside methods and larger functions, add [`--opportunities`](SDK.md#find-opportunities-inside-methods). The scanner separates leads for manual review from functions that match a guarded rule. See [two examples in SageMath](examples/sage/README.md).
+To look inside methods and larger functions, add [`--opportunities`](SDK.md#find-opportunities-inside-methods). The scanner separates leads for manual review from functions that match a guarded rule. See [two examples in SageMath](examples/sage/README.md) and [grouped classifier thresholds](examples/sweep/README.md).
 
 The [example function](examples/guarded/hot.py) checks months one at a time until `slope * month + offset >= target`. With positive slope the SDK can calculate the first month directly. A negative slope sends the call back to the original loop.
 

@@ -90,13 +90,21 @@ revision. matches_receipt checks current code, bindings, toolchain,
 templates, executable and SDK identity, excluding timing, cache-hit status
 and the revision label. The label is metadata, not a verified VCS claim.
 
-[Real application trials](examples/sites/README.md) include two explicit
-adapters. Static scan reports them separately. Use `isc.Site(function)`
+[Rank statistics](examples/sites/README.md) and [binary classifier
+thresholds](examples/sweep/README.md) have explicit adapters. Static scan
+reports them separately. Use `isc.Site(function)`
 only on reviewed matches. The signed-rank adapter can prepare multiple
 sizes with `site.prepare(sizes)` and release them with `site.prepare([])`.
 These are experimentally checked implementations with algebraic proofs,
 outside the automatic Lean worker. See also the separate
 [modeled assembly experiment](pilot/README.md).
+
+For binary scores, `isc.technique('thresholds')(y, scores)` computes
+ascending, tied confusion counts once for any number of objectives.
+`isc.technique('maximin')(y, scores)` selects the cutoff maximizing the
+worse of recall and specificity, then balanced accuracy, then preferring
+the lowest cutoff. Both return None outside the [input contract](examples/sweep/README.md).
+For the exact scikit-learn loop, `isc.Site` supplies automatic fallback.
 
 ## Sharing intermediate results
 

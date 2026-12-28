@@ -11,8 +11,9 @@ import textwrap
 
 from . import build, matcher
 
-# Canonical AST signatures of published functions. See examples/sites for pins.
+# Canonical AST signatures. See examples/sites and examples/sweep.
 KEYS = {
+    '2041dc89ea143da5cb1fa4b3706260a3def677c0a8726cb92d857d3e5eb8099a':'maximin_threshold',
     '9d89de45ce68e5628f50d4fcf83e848b641bd9d94647911d94ef50904c0ee276':'wins_ties',
     'b57c87d04edc7b2a9fe4a200584e774fd9149bb751400fa5a5c54cbc954f6c58':'signed_rank',
 }
@@ -95,6 +96,20 @@ class Site:
         self.source_hash=build.digest(src.encode())
         self.stats=Counter()
         self._rows={}
+        if self.name=='maximin_threshold':
+            import numpy as np
+            from sklearn.metrics import confusion_matrix
+            from .sweep import maximin_threshold
+            self.select=maximin_threshold
+            unique=np.unique
+            current=self.current
+
+            def unchanged():
+                env=fn.__globals__
+                return (current() and env.get('np') is np and np.unique is unique
+                        and env.get('confusion_matrix') is confusion_matrix
+                        and env.get('float',fn.__builtins__.get('float')) is float)
+            self.current=unchanged
         if self.name=='signed_rank':
             import numpy as np
             self.np=np
@@ -104,6 +119,8 @@ class Site:
     def try_fast(self,*args):
         if len(args)!=len(self.params) or not self.current():
             return None
+        if self.name=='maximin_threshold':
+            return self.select(*args)
         if self.name=='signed_rank':
             np=self.np
             if (self.original.__globals__.get('np') is not np or
@@ -134,11 +151,13 @@ class Site:
         if not self.current():
             raise ValueError('stale site')
         path=Path(inspect.getsourcefile(self.original))
+        kernel={'signed_rank':'signed.cpp','maximin_threshold':'sweep.py'}.get(self.name)
         return dict(name=self.name, revision=revision, source=self.source_hash,
                     file=build.digest(path.read_bytes()), parameters=self.params,
                     adapter=build.digest(Path(__file__).read_bytes()),
-                    kernel=build.digest(Path(__file__).with_name('signed.cpp').read_bytes())
-                        if self.name=='signed_rank' else None,
+                    kernel=build.digest(Path(__file__).with_name(kernel).read_bytes()) if kernel else None,
+                    **({'lemma':build.digest(Path(__file__).with_name('Sweep.lean').read_bytes())}
+                       if self.name=='maximin_threshold' else {}),
                     assurance='differential tests and algebraic lemmas only',
                     rollback='use original callable')
 

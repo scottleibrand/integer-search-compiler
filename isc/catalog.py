@@ -3,6 +3,8 @@ from importlib import import_module
 
 # Name, callable, selection clue, guide. All paths relative to the checkout.
 ROWS = [
+    ('thresholds', 'isc.sweep.threshold_rows', 'all binary confusion counts by observed cutoff', 'examples/sweep/README.md'),
+    ('maximin', 'isc.sweep.maximin_threshold', 'maximize the weaker of recall and specificity', 'examples/sweep/README.md'),
     ('views', 'views.Program', 'residues, capped prime exponents, projected integer expressions', 'README.md'),
     ('specialize', 'views.specialize', 'select and cache projections from samples', 'README.md'),
     ('products', 'products.ProductProgram', 'exact rational signs, powers and monotone cutoffs', 'PRODUCTS.md'),
