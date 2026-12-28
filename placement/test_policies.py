@@ -170,6 +170,16 @@ class Solve(unittest.TestCase):
             s["vms"][v] = vm(3, optional=True)
         self.assertIn("n", propose(s)["plan"]["assign"])
 
+    def test_unplaced_explanations(self):
+        s = dict(hosts=hosts(a=10), vms=dict(x=vm(1, optional=True)))
+        _, alternative = propose_many(s, limit=2)
+        self.assertEqual(alternative["blocked"], {"x": {"a": "fits this plan"}})
+        s = dict(hosts=hosts(a=1, b=2, c=3), vms=dict(x=vm(1, optional=True), old=vm(2, "a")),
+                 offline=["b"], existing_violations="no_worse", forbidden_assignments=[dict(x="c")])
+        r = propose(s)
+        self.assertEqual(r["blocked"]["x"], dict(a="existing violation (no_worse)", b="offline",
+                                                c="forbidden assignment"))
+
     def test_pool(self):
         s = dict(hosts=hosts(**{f"h{i}": 20 for i in range(6)}), pools={"web": dict(remove=2, redistribute="equal")},
                  vms={f"w{i}": vm(10, f"h{i}", service="web") for i in range(6)})

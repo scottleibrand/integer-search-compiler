@@ -182,10 +182,13 @@ class Model:
         return (a, b, h) not in self.together
 
 
-def changed(m, assign):
+def changed(m, assign, loads=None):
     """Hosts that gain or lose a VM, or hold a pool member whose demand changes."""
     result = {h for v, h in assign.items() if h != m.current[v] or m.demand[v] != m.before[v]}
     result |= {h for v, h in m.current.items() if h != assign.get(v)}
+    if loads is not None:
+        # A detour can leave measured load behind with no final change of VMs.
+        result.update(h for h in loads if any(loads[h][r] != m.start[h][r] for r in m.sticky))
     return sorted(result & set(m.hosts))
 
 
@@ -226,10 +229,18 @@ def check(snapshot, plan):
     for row in m.forbidden:
         require(any(a.get(v) != h for v, h in row.items()), "forbidden assignment")
     require(m.max_moves is None or moves <= m.max_moves, "too many moves")
+    if "steps" in plan:
+        end, moved, spent = _run_steps(m, plan["steps"], retired)
+        require(end.at == a, "steps do not reach the assignment")
+        for h in loads:
+            if h not in retired:
+                for r in m.sticky:
+                    loads[h][r] = end.load[h][r]
+
     def highest(hosts, resources):
         return max((loads[h][r] / m.capacity[h][r] for h in hosts for r in resources
                     if m.capacity[h][r]), default=Fraction(0))
-    peak = highest(changed(m, a) if m.changed_only else loads, m.peak_resources)
+    peak = highest(changed(m, a, loads) if m.changed_only else loads, m.peak_resources)
     result = dict(schema=1, status="feasible", snapshot_sha256=digest(snapshot),
                 plan_sha256=digest(plan), moves=moves, peak=str(peak),
                 loads={h: {r: str(x) for r, x in row.items()} for h, row in loads.items()})
@@ -249,8 +260,6 @@ def check(snapshot, plan):
              for h, s in sorted(m.over_service)] +
             [dict(host=h, apart=[v, u], end=a.get(v) == a.get(u) == h) for v, u, h in sorted(m.together)])
     if "steps" in plan:
-        end, moved, spent = _run_steps(m, plan["steps"], retired)
-        require(end == a, "steps do not reach the assignment")
         result.update(steps=len(plan["steps"]), sequence_moves=moved, sequence_cost=spent)
     return result
 
@@ -312,7 +321,7 @@ class State:
 
 def run_steps(m, steps, retired=()):
     """Apply steps in order, testing every limit at each arrival. Return the final assignment."""
-    return _run_steps(m, steps, retired)[0]
+    return _run_steps(m, steps, retired)[0].at
 
 
 def _run_steps(m, steps, retired):
@@ -343,7 +352,7 @@ def _run_steps(m, steps, retired):
         for v, h, _ in arrivals:
             state.put(v, h)
     require(m.max_moves is None or moves <= m.max_moves, "too many moves")
-    return state.at, moves, cost
+    return state, moves, cost
 
 
 def check_sequence(snapshot, steps, retired=()):
@@ -427,7 +436,7 @@ def order(snapshot, plan, budget=20_000):
 
 
 def blocked(snapshot, plan):
-    """For each unplaced VM, why each eligible host cannot take it once the plan is done."""
+    """Check one extra arrival against the plan as it stands, without moving other VMs."""
     m = Model(snapshot)
     state = State(m, plan["retired"])
     state.at, state.on = {}, {h: set() for h in m.hosts}
@@ -435,5 +444,22 @@ def blocked(snapshot, plan):
         state.put(v, h)
     state.load = {h: {r: Fraction(x) for r, x in row.items()}
                   for h, row in check(snapshot, plan)["loads"].items()}
-    return {v: {h: state.problem(v, h) or "excluded by another rule" for h in m.allowed[v]}
+
+    def reason(v, h):
+        if h in m.offline:
+            return "offline"
+        if h in state.retired:
+            return "retired"
+        if h not in m.allowed[v]:
+            return "existing violation (no_worse)"
+        problem = state.problem(v, h)
+        if problem:
+            return problem
+        for row in m.forbidden:
+            if row.get(v) == h and all(u == v or state.at.get(u) == dst for u, dst in row.items()):
+                return "forbidden assignment"
+        # Alternatives and time-limited searches can leave a VM out even when it fits.
+        return "fits this plan"
+
+    return {v: {h: reason(v, h) for h in sorted(snapshot["vms"][v].get("eligible", m.capacity))}
             for v in m.optional if v not in plan["assign"]}

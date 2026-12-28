@@ -15,6 +15,16 @@ DRAIN_RETURN = [dict(vm="p", to="b"), dict(vm="q", to="c"), dict(vm="p", to="a")
 
 
 class Sequence(unittest.TestCase):
+    def test_retained_load_on_detour(self):
+        s = fleet() | dict(departure_credit={"cpu": 0}, objective={"peak_over": "changed_hosts"})
+        del s["vms"]["q"]
+        r = check_sequence(s, ROUND_TRIP)
+        self.assertEqual((r["loads"]["a"]["cpu"], r["loads"]["b"]["cpu"]), ("2", "1"))
+        self.assertEqual((r["peak"], r["overall_peak"], r["sequence_moves"]), ("1", "1", 2))
+        s["hosts"]["a"]["cpu"] = 1
+        with self.assertRaisesRegex(ValueError, "step 2: .* cpu capacity"):
+            check_sequence(s, ROUND_TRIP)
+
     def test_overloaded_resource(self):
         s = fleet()
         s["hosts"]["a"]["cpu"] = 1
