@@ -175,6 +175,23 @@ def workloads(repo,tmp,mathlib):
                 if session.minimum()!=answers[0]:
                     raise AssertionError('radar grouping mismatch')
                 yield 'RadarGroups',session.certificate(),False
+    yield from fallback_examples(data)
+
+
+def fallback_examples(data):
+    from bench_incremental import feedback, aachen
+    from finite import compile_batch
+    for name,fixture,option in [('Feedback4',feedback,4),('Feedback5',feedback,5),
+                                ('AachenCode',aachen,'code'),('AachenTable',aachen,'table')]:
+        plan,edits,answers = fixture(data,option)
+        plans = [plan]
+        for edit in edits:
+            plans.append(plans[-1].with_scores(edit))
+        batch = compile_batch(plans,workers=2)
+        if batch.minimum()!=tuple(answers):
+            raise AssertionError(name+' answer mismatch')
+        for i,code in enumerate(batch.certificates()):
+            yield f'{name}_{i}',code,False
 
 
 if __name__=='__main__':

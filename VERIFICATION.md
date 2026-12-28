@@ -19,7 +19,7 @@ Path("BatchProof.lean").write_text(batch.certificate())
 Run `lean -DwarningAsError=true BatchProof.lean` independently. A shared plan's certificate embeds its tables. Treat the file as you would the input data. For trusted programs only, [verify](check_lean.py) generates the proof files in a temporary directory, checks each one, and returns their number. A missing checker, empty list, timeout or rejected obligation raises an error. Run it before relying on a plan. An ordinary call to `minimum()` does not trigger verification. Native and shared solvers break ties by original rank. The standalone Python elimination solver can return a different optimum in elimination order.
 
 * For a finite search or an open native session, pass the object to `verify`. The default checks scored execution. Use `scoring=False` for feasibility, counts or the first feasible witness. For native sessions use the same `merge` setting as execution. Recheck after an edit, a rebind or a change of reduction.
-* For a mixed batch, `verify` checks shared groups and separate plans. Use `batch.certificates()` to save all files. An all-shared certificate covers both score directions and feasibility.
+* For a mixed batch, `verify` checks shared groups and separate plans. Use `batch.certificates()` to save all files. The checker shares the model source across separate native plans, preserves each distinct set of obligations in its own namespace, and skips byte-identical copies within a chunk. An all-shared certificate covers both score directions and feasibility.
 * For a bounded recurrence, verify the result of [`certify`](kernels/bounds.py) or use `emit.py --bounds ... --lean /path/to/lean`. Large traces split into several files. Keep all of them. Checked emission requires input bounds, which can be singleton intervals for fixed inputs.
 * For a scalar `Program` or a divisibility scan, pass `mathlib="/path/to/mathlib"` as well. On scan plans add `period=True` to include the full-period calculation and use the same `valid` mask as the computation. The command below checks a scan before writing output.
 
@@ -58,5 +58,7 @@ Use Lean **4.35.0** and a built checkout of [Mathlib at 56a0058](https://github.
 python3 -B check_lean.py --lean /path/to/lean --examples
 python3 -B check_lean.py --lean /path/to/lean --mathlib /path/to/mathlib --examples --repo ../squarefree-remainders
 ~~~
+
+The full fixture replay includes all seven streams in the [batch benchmark](finite/BATCH.md). The 138 questions left separate use 86 distinct plan checks. Two sets of inputs can yield the same check when the data changes but the checked grouping and schedule stay the same. This says nothing about whether their numerical answers agree.
 
 The [replay log](verification-mac.txt) lists the checked models, emitted certificates, expected failures and reported axioms. Lean runs with warnings fatal, two threads and a 2,304 MiB limit per invocation. Concrete checks use kernel reduction. Invalid examples include a changed lookup bit, insufficient history, a wrong class size, a missing factor, an omitted projection axis and a corrupted cost adjustment. The runner requires Lean to reject each false check. Use [standalone.py](standalone.py) for differential execution tests and [the batch benchmark](finite/BATCH.md#measured-results) for timing measurements.

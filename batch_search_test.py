@@ -82,6 +82,25 @@ def mixed():
     print('Mixed groups preserve query order and per-query domain values')
 
 
+def bundled_proofs():
+    from finite.proofs import bundle_native, native_model
+    def score(x):
+        return x[0] % 2
+    p = compile_search([range(4)], score=score)
+    q = compile_search([range(4)])
+    batch = compile_batch([p,p,q], method='separate')
+    files = list(batch.certificates())
+    assert len(files)==1 and files[0].count('namespace Case')==2
+    assert 'namespace Case1' in files[0] and 'end Case1' in files[0]
+    assert next(batch.certificates(scoring=False)).count('namespace Case')==1
+    prefix = native_model()
+    sample = [prefix+'example : True := trivial',prefix+'example : 0 = 0 := rfl']
+    assert len(list(bundle_native(sample,limit=1)))==2
+    expect(ValueError,lambda:list(bundle_native(['bad prefix'])))
+    expect(ValueError,lambda:list(bundle_native([prefix])))
+    print('Distinct fallback certificates preserved across deduplication and chunk boundaries')
+
+
 def limits():
     def total(x):
         return sum(x[i] for i in range(3))<=3
@@ -109,4 +128,5 @@ if __name__=='__main__':
     series()
     edits()
     mixed()
+    bundled_proofs()
     limits()

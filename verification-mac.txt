@@ -128,3 +128,11 @@ Checking emitted RadarBatch0 92813 bytes
 Checking emitted RadarBatch1 113722 bytes
 Checking emitted RadarBatch2 75276 bytes
 Supplementary replay passed.
+
+Additional fallback certificates for the four streams handled by separate solves.
+Checking emitted Feedback4_0 73472 bytes 7 distinct plans
+Checking emitted Feedback5_0 112434 bytes 7 distinct plans
+Checking emitted AachenCode_0 123415 bytes 56 distinct plans
+Checking emitted AachenTable_0 74746 bytes 27 distinct plans
+Plans checked across separate streams 97 distinct across all 86
+All four streams passed.

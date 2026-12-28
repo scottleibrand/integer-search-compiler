@@ -223,14 +223,19 @@ class Batch:
         for indices,part in self.groups:
             if part:
                 yield self._shared_file([part])
-            else:
+            elif self.plans[indices[0]].limits:
                 for i in indices:
-                    plan = self.plans[i]
-                    if plan.limits:
-                        yield plan.certificate(scoring=scoring)
-                    else:
-                        with plan.native(device='cpu',workers=self.workers,cache=self.cache) as session:
-                            yield session.certificate(scoring=scoring)
+                    yield self.plans[i].certificate(scoring=scoring)
+            else:
+                from .proofs import bundle_native
+                yield from bundle_native(self._individual(indices,scoring))
+
+    def _individual(self, indices, scoring):
+        for i in indices:
+            plan = self.plans[i]
+            with plan.native(device='cpu',workers=self.workers,cache=self.cache) as session:
+                proof = session.certificate(scoring=scoring)
+            yield proof
 
     def certificate(self):
         """Return a standalone Lean file checking every shared structural split."""

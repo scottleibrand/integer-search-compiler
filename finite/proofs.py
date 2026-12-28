@@ -75,6 +75,34 @@ def grouping(shape, data, scoring, representatives):
     return '\n'.join(result)+'\n'
 
 
+def native_model():
+    return source('Batch','Elimination','Dependencies','Grouping','Incremental','Grid')
+
+
+def bundle_native(certificates, limit=300_000):
+    """Share identical model source and check byte-identical plans once per chunk."""
+    head = native_model()
+    current = {}
+    size = 0
+    for proof in certificates:
+        if not proof.startswith(head):
+            raise ValueError('unexpected native certificate prefix')
+        body = proof[len(head):]
+        if not body.strip():
+            raise ValueError('empty native certificate')
+        if body in current:
+            continue
+        if current and size+len(body)>limit:
+            yield head+''.join(current.values())
+            current = {}
+            size = 0
+        name = f'Case{len(current)}'
+        current[body] = f'namespace {name}\n{body}\nend {name}\n'
+        size += len(body)
+    if current:
+        yield head+''.join(current.values())
+
+
 def native_certificate(session, scoring, merge):
     shape = session._shape
     export = session._lib.export_groups
@@ -88,7 +116,7 @@ def native_certificate(session, scoring, merge):
     for i,n in enumerate(shape.sizes):
         groups.append([(layout[at+2*j],layout[at+2*j+1]) for j in range(layout[i])])
         at += 2*n
-    text = source('Batch','Elimination','Dependencies','Grouping','Incremental','Grid')
+    text = native_model()
     bits = 64*session._limbs if session.method=='sparse' else 63
     text += grid(shape.sizes,len(shape.sizes)-shape.prefix(64),bits)
     if session._gpu and session._fits:
