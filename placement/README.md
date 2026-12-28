@@ -123,11 +123,21 @@ with the planner owner before drawing conclusions from a replay.
 applies to each one. They are in objective order when each search reaches
 `OPTIMAL`. A time-limited search can miss a better plan.
 
-`explain(snapshot)` (CLI `--explain`) finds the fewest capacities, service caps and
-move limits to raise so that a plan exists, then the least total relative increase.
-Its plan is checked against the raised limits. That no fewer would do is the solver's
-claim, marked by `fewest`. It never relaxes eligibility, apart pairs, retirement,
-forbidden assignments or a host already excused by `no_worse`.
+`explain(snapshot)` (CLI `--explain`) tries to raise as few capacities, service caps
+and move limits as possible to place the required VMs. It never relaxes eligibility,
+apart pairs, retirement, forbidden assignments or limits protected by `no_worse`.
+Optional VMs may be omitted even when they fit. The receipt checks the plan against
+the revised snapshot and lists any unplaced VMs. A service cap is one limit shared
+across hosts. The `fewest` flag is a solver claim.
+
+Among minimum-count repairs the solver tries to minimize the sum of relative
+increases. A zero limit uses one integer model unit as the denominator. The
+`relative_mode` field reports `exact` when the common scale fits, `millionths`
+when each ratio is rounded up to one part per million, or `skipped` when the
+tie break cannot run. `relative_optimal` applies only to that mode. An increase
+with no finite decimal expansion rounds up to nine decimal places. For replay,
+add the reported increment exactly to the original limit. The receipt uses
+decimal strings for the revised capacities and hashes that revised snapshot.
 
 The backend jointly chooses removals and destinations. It places the most optional VMs,
 then minimizes total move cost (the number of moves by default), then the peak,
@@ -138,8 +148,9 @@ CP-SAT, else steps of 1/1,000,000. `peak_exact` says which. With rounding,
 each VM contributes less than one extra step on each resource. At `OPTIMAL`,
 the chosen peak can exceed the best peak at the same move cost by at most
 (number of VMs)/`peak_scale`. The receipt's peak is exact either way.
-`solver_bounds` may contain a cost lower bound and a bound on peak in solver
-units at minimum cost. `order_timeouts` counts inconclusive order searches
+`solver_bounds` can include a weighted unplaced score, a cost bound and a
+peak bound in solver units, each conditional on preceding goals.
+`order_timeouts` counts inconclusive order searches
 among the assignments skipped in `rejected_without_order`. In that case
 the result cannot claim optimality and omits any bounds from later searches.
 The previous top-level `score`, `scale` and `solver_lower_bound` fields are
