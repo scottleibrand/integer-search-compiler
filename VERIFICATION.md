@@ -4,6 +4,8 @@ The core compiler can emit Lean source alongside a plan. The checker verifies ma
 
 For example, a [batch](finite/BATCH.md) can turn 78 separate optimization problems into one pass over 864,000 assignments. The checker can validate the rearrangement by examining the local tables and small lists of adjustments. It does not have to enumerate 864,000 assignments or trust a performance heuristic.
 
+See [the ecosystem review and two-solver replay](VERIFIED-OPTIMIZATION.md) for how a caller can reuse a proof across independently written implementations.
+
 ## Exact two-sample rank queries
 
 [RankExact](isc/RankExact.lean) exposes the executable Lean functions and
