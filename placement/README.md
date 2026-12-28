@@ -229,12 +229,17 @@ checks the exact move count and peak via cross multiplication and a tight
 witness. It also proves the integer priority identity, the move-cost complement,
 and exactness when each utilization fits the scale. For rounded peaks it proves
 the error bound above, conditional on the rounded ordering of the plans.
-It covers the VMs that end up placed, with Python trusted to share out pool demand and
-select the measured hosts. It does not check `max_moves`, `move_cost`,
-`forbidden_assignments`, `steps`, or which VMs were left out, and
-replay refuses a plan that keeps an existing violation.
-Plan replay uses kernel reduction over numeric data and one destination per
-VM. Shortage replay proves that the supplied total cannot fit the supplied
+
+Plan replay includes every VM. Zero as a destination marks an omitted optional
+VM or a removed pool member. Lean checks those permissions, removal counts,
+equal shares, changed hosts, original violations, forbidden combinations,
+move limits and weighted costs. With explicit steps it replays the arrivals,
+including atomic swaps, retained loads and detour costs, and checks the final
+assignment. Without steps it checks only the final placement. It verifies the
+selected peak, not the additional `overall_peak` diagnostic. See
+[altered-plan tests](test_replay.py) for examples rejected by the kernel.
+
+Shortage replay proves that the supplied total cannot fit the supplied
 vector of upper bounds. Python is trusted to extract the pool, translate
 resource units, construct complete rows and service dimensions, assign IDs
 and attach hashes. Lean does not verify JSON parsing, CP-SAT, global
