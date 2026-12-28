@@ -1,0 +1,43 @@
+12 rejected specifications or domains passed
+routeA 1031 CPU + both Metal schedules masks and decisions passed
+extended 1031 CPU + both Metal schedules masks and decisions passed
+no_lut 1031 CPU + both Metal schedules masks and decisions passed
+mixed 1031 CPU + both Metal schedules masks and decisions passed
+constant 1031 CPU + both Metal schedules masks and decisions passed
+offset 1031 CPU + both Metal schedules masks and decisions passed
+collision 1031 CPU + both Metal schedules masks and decisions passed
+positive 11 moduli 11 tables 6395 cells
+generated setup ms 11.305
+Apple M1 Pro workers 10 cut 12 prime window 47 888 setup ms 0.524625 metal init ms 145.702
+counts 9730 2335200 1018706 10497042 9898564215616424245 2277973 1189998 1317 107 1
+time 0 0 30.0207
+time 0 1 24.8713
+time 0 2 17.5708
+time 0 3 17.5872
+time 0 4 14.1506
+time 0 5 17.2445
+time 0 6 17.7568
+time 0 7 13.607
+time 0 8 17.7775
+mask audit 1 passed
+mask audit 2 passed
+mask audit 3 passed
+mask audit 4 passed
+mask audit 5 passed
+mask audit 6 passed
+mask audit 7 passed
+mask audit 8 passed
+known witness recovered
+all counters, outputs and audited masks match
+generated setup ms 0.126375
+CPU workers 10 cut 12 prime window 47 888 setup ms 0.467375 metal init ms 0.000666012
+Metal unavailable, CPU modes 036 audits 36
+counts 9730 2335200 1018706 10497042 9898564215616424245 2277973 1189998 1317 107 1
+time 0 0 16.1114
+time 0 3 19.2187
+time 0 6 17.6001
+mask audit 3 passed
+mask audit 6 passed
+known witness recovered
+all counters, outputs and audited masks match
+route 249 moduli 52 tables 995764 cells

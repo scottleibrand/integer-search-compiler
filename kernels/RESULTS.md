@@ -38,3 +38,22 @@ The [fixture builder](fixtures.py) uses [pinned public source and data](https://
 * Battery runs compare every optimum with the published checker and recorded maximum. Preflight and warm-up also compare every retained table cell with the full hand-written table. The [independent regression](tests.txt) exercises a different recurrence on the CPU.
 
 These are executable checks for the specified inputs. No formal equivalence proof or claim about arbitrary programs follows.
+
+## Apple Clang replay of the GCC optimization
+
+The [segmented emitter](segments.py) offsets the destination before indexing and hoists a broadcast-only value out of the fill loop. This helps GCC recognize unit stride. On the M1 Pro, Apple Clang 21 already vectorized all four updates in both versions. Keep the change for GCC. The Mac measurements show no consistent gain from this particular edit.
+
+[Raw times and vectorizer diagnostics](apple-clang.txt) compare the old segmented emitter from 1a63d63 with the one in 28dad58, holding all other code at 28dad58. The 26 battery instances use 50 retained rows and ten workers. Each launch rotates six modes for 36 rounds. Launch order within pairs alternates. The following values are the generated CPU medians in milliseconds.
+
+| Emitter | Pair 1 | Pair 2 | Pair 3 | Pair 4 | Median of medians |
+|---|---:|---:|---:|---:|---:|
+| Before | 0.447 | 0.384 | 0.544 | 0.437 | 0.442 |
+| After | 0.365 | 0.427 | 0.446 | 0.450 | 0.437 |
+
+The tuned hand-written control in the four newer runs took a median of 1.715 ms. Every launch checked the full output and retained table cells. The full-history pass inferred 50 rows from 350, and the CPU fallback passed with Metal disabled. The log includes the other five independent fixtures as smoke checks.
+
+To repeat, use two clean checkouts of 28dad58 and replace only kernels/segments.py in the first with the contents of that file at 1a63d63. Run the following four times on each checkout, alternating which runs first. Use the [fixture instructions](README.md) for the public data repository.
+
+~~~sh
+python3 -B kernels/run.py --repo /path/to/squarefree-remainders --only charge --rounds 36 --workers 10
+~~~
