@@ -347,6 +347,8 @@ class Search:
                 best = hint = self.better(best, plan(solver, x, fixed, off))
                 if proved:
                     bounds[goal] = lower(solver, status, value)
+                    if goal == "cost":
+                        bounds[goal] = max(bounds[goal], known)
                 proved = proved and status == "OPTIMAL"
                 model.add(value <= solver.value(value))
             return ("OPTIMAL" if proved else "FEASIBLE"), best, bounds
@@ -374,6 +376,9 @@ class Search:
         answer = attempt(lambda v: not self.voluntary(v), half())
         if answer and answer[1] and not self.rank(answer[1])[0] and self.rank(answer[1])[1] == self.settled():
             return answer
+        if answer and answer[0] == "INFEASIBLE":
+            # Some VM that could stay has to move, on top of every unavoidable move.
+            known = max(known, self.settled()+min(m.cost[v] for v in m.vms if self.voluntary(v)))
         # Next move only VMs on hosts that start over a limit, or on the hosts
         # with the most room, where one departure helps most.
         hurt = hurt | set(self.roomy()[:8+2*m.retire])
@@ -429,6 +434,15 @@ class Search:
                         extra += 1
                     least = max(least, sum(sorted(m.cost[v] for v in vs)[:extra]))
             bound += least
+        if m.retire:     # The cheapest hosts to empty, plus VMs already on offline hosts.
+            leave = dict.fromkeys(m.hosts, 0)
+            gone = 0
+            for v, h in m.current.items():
+                if h in leave:
+                    leave[h] += m.cost[v]
+                elif h is not None:
+                    gone += m.cost[v]
+            bound = max(bound, gone+sum(sorted(leave.values())[:m.retire]))
         bound = max(0, bound-self.spared())
         for a, b in m.apart:
             h = m.current[a]

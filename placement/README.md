@@ -159,8 +159,8 @@ hosts with two resources and 40 capped services:
 | --- | --- | --- |
 | One new VM, nothing needs to move | 0.5, optimal | 0.6, optimal |
 | Some hosts start over a service cap | 5, least moves proved | 5, least moves proved |
-| New VM fits only after a move | 5, not proved | 5, not proved |
-| Retire 2 hosts | 5, not proved | 5, not proved |
+| New VM fits only after a move | 5, least moves proved | 5, least moves proved |
+| Retire 2 hosts | 5, least moves proved | 5, least moves proved |
 
 | Status | Meaning |
 | --- | --- |

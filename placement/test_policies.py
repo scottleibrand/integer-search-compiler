@@ -8,9 +8,9 @@ import sys
 import tempfile
 import unittest
 
-from isc_placement import check, check_sequence, order
+from isc_placement import Model, check, check_sequence, order
 from isc_placement.proof import replay
-from isc_placement.solve import explain, propose, propose_many, shortage
+from isc_placement.solve import Search, explain, propose, propose_many, shortage
 
 
 def vm(ram, current=None, eligible=None, service="s", **more):
@@ -214,6 +214,17 @@ class Solve(unittest.TestCase):
                 r = subprocess.run(["lean", path], capture_output=True, text=True, timeout=60)
                 self.assertEqual(r.returncode, 0, r.stdout)
                 self.assertNotIn("sorryAx", r.stdout)
+
+    def test_known_moves(self):
+        """The least number of moves is known even if the wide search has no time."""
+        s = dict(hosts=hosts(a=10, b=10), vms=dict(x=vm(5, "a", move_cost=3), y=vm(5, "b", move_cost=2), n=vm(8)))
+        r = propose(s)
+        self.assertEqual((r["receipt"]["cost"], r["solver_bounds"]["cost"]), (2, 2))
+        s = dict(hosts=hosts(a=10, b=10, c=10), retire=1,
+                 vms=dict(x=vm(1, "a"), y=vm(1, "a"), z=vm(1, "b"), w=vm(1, "c"), v=vm(1, "c")))
+        self.assertEqual(Search(Model(s)).repairs()[1], 1)
+        s["pools"] = {"s": dict(remove=1)}
+        self.assertEqual(Search(Model(s)).repairs()[1], 0)
 
     def test_scale(self):
         H, V = 60, 1200
