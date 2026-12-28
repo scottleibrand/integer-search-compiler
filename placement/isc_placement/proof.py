@@ -1,0 +1,63 @@
+"""Generate numeric Lean replay files. Never interpolate input names into code."""
+from fractions import Fraction
+from math import lcm
+from pathlib import Path
+from . import Model, check, digest, require
+from .solve import shortage
+
+
+def array(xs):
+    return "[" + ",".join(map(str, xs)) + "]"
+
+
+def replay(snapshot, plan=None):
+    m = Model(snapshot)
+    pre = Path(__file__).with_name("Placement.lean").read_text(encoding="utf-8")
+    pre += "\nopen Placement\n-- snapshot " + digest(snapshot) + "\n"
+    if plan is None:
+        c = shortage(snapshot)
+        require(c, "no supported shortage witness")
+        count = min(len(c["hosts"]), len(m.hosts)-m.retire)
+        if c["kind"] == "capacity":
+            caps = sorted((m.capacity[h][c["resource"]] for h in c["hosts"]),
+                          reverse=True)[:count]
+            need = Fraction(c["need"])
+        else:
+            caps = [m.caps[c["service"]]]*count if c["kind"] == "service" else []
+            need = len(c["vms"])
+        unit = lcm(need.denominator, *(x.denominator for x in caps))
+        cs = array(int(x*unit) for x in caps)
+        n = int(need*unit)
+        return pre + f"""theorem impossibleDistribution :
+    ¬ ∃ xs, Bounded xs {cs} ∧ xs.sum = {n} :=
+  shortage {n} {cs} (by decide +kernel)
+#print axioms impossibleDistribution
+"""
+    receipt = check(snapshot, plan)
+    pre += "-- plan " + digest(plan) + "\n"
+    hid = {h:i+1 for i,h in enumerate(sorted(m.capacity))}
+    vid = {v:i for i,v in enumerate(m.vms)}
+    services = sorted(m.caps)
+    unit = {r:lcm(*(row[r].denominator for row in [*m.capacity.values(), *m.demand.values()]))
+            for r in m.resources}
+    jobs, limits = [], []
+    for v in m.vms:
+        values = [int(m.demand[v][r]*unit[r]) for r in m.resources]
+        values.extend(int(m.service[v] == k) for k in services)
+        src, dst = hid.get(m.current[v], 0), hid[plan["assign"][v]]
+        jobs.append(f"⟨{src},{dst},{array(map(hid.get,m.allowed[v]))},{array(values)}⟩")
+    for h in m.hosts:
+        for i,r in enumerate(m.resources):
+            limits.append(f"⟨{hid[h]},{i},{int(m.capacity[h][r]*unit[r])},true⟩")
+        for i,k in enumerate(services, len(m.resources)):
+            limits.append(f"⟨{hid[h]},{i},{m.caps[k]},false⟩")
+    apart = array(f"({vid[a]},{vid[b]})" for a,b in m.apart)
+    peak = Fraction(receipt["peak"])
+    score = f'{receipt["moves"]} {peak.numerator} {peak.denominator}'
+    return pre + f"""def sample : Case :=
+  ⟨{array(map(hid.get,m.hosts))},{array(map(hid.get,plan["retired"]))},{m.retire},
+   {array(jobs)}, {apart}, {array(limits)}⟩
+theorem verified : Fits sample ∧ Score sample {score} :=
+  (accept_iff sample {score}).mp (by decide +kernel)
+#print axioms verified
+"""

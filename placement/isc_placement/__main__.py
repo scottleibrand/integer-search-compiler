@@ -6,10 +6,27 @@ from . import read, check
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("snapshot")
-    p.add_argument("plan")
+    p.add_argument("plan", nargs="?")
+    p.add_argument("--seconds", type=float, default=5)
+    p.add_argument("--lean", help="write a new Lean replay file")
     args = p.parse_args()
     try:
-        result = check(read(args.snapshot), read(args.plan))
+        snapshot = read(args.snapshot)
+        if args.plan:
+            plan = read(args.plan)
+            result = check(snapshot, plan)
+        else:
+            import importlib.util
+            if importlib.util.find_spec("ortools") is None:
+                p.error("install isc-placement[solve] to search")
+            from .solve import propose
+            result = propose(snapshot, args.seconds)
+            plan = result.get("plan")
+        if args.lean:
+            from .proof import replay
+            source = replay(snapshot, plan)
+            with open(args.lean, "x", encoding="utf-8") as f:
+                f.write(source)
     except (OSError, ValueError) as e:
         p.error(str(e))
     print(json.dumps(result, sort_keys=True))

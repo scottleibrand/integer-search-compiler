@@ -75,6 +75,7 @@ Keep the suite open across calls to amortize setup. **If the original search wou
 |---|---|
 | Many similar calls occur inside an application | [Observe, select and replay](examples/runtime/README.md) on trusted inputs. Compare a held-out batch and retain the original on decline. |
 | An existing Python loop sums a linear expression, finds a first crossing, counts pairs or computes rank counts and cutoffs | [Check the five built-in rules](SDK.md#supported-source-shapes). Compare a wrapped function with your best implementation using `isc.assess`. |
+| Check VM placements or choose hosts to retire | [Offline placement replay](placement/README.md) with optional CP-SAT proposals and Lean checks. |
 | A sequence needs minimum-cost cuts on a bounded grid | Use the [Lean segmentation library](isc/Segment.lean) and [verified DEFLATE example](examples/deflate/README.md). |
 | A fast solver proposes a rank cutoff | [Check its answer independently](SDK.md#check-proposals-batch-calls-and-pin-the-application) and save a receipt for the application function. |
 | A new mathematical shortcut applies under specific conditions | [Write a plugin](SDK.md#add-a-plugin) with an input guard, a Lean model and a proof of equivalence on accepted inputs. |
