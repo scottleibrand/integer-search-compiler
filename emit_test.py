@@ -213,12 +213,22 @@ def f(n):
     cases += [
         'sum = lambda xs: 42\n' + reduction,
         'def outer(sum):\n' + textwrap.indent(reduction, '    '),
+        'def g(a=(range := lambda n: [7])): pass\n' + reduction,
+        'class C:\n    def f(self, __n):\n        _C__n = 3\n        return sum(i for i in range(__n))\n',
         reduction.replace('f(n)', 'f(n, sum)'),
         reduction + '    pass\n',
         'def f(xs, ys):\n    z = xs-xs\n    return sum(x<y for x in xs for y in ys)\n',
         'def f(xs, ys):\n    return sum(x+xs-xs<y for x in xs for y in ys)\n',
         'def f(n):\n    z = n\n' + '    z = z+z\n'*40 + '    return sum(z*i for i in range(n))\n',
     ]
+    if sys.version_info >= (3, 12):
+        cases += [
+            reduction.replace('f(n)', 'f[type](n)'),
+            reduction.replace('f(n)', 'f[max](n)'),
+            'class C[max]:\n' + textwrap.indent(reduction.replace('f(n)', 'f(self, n)'), '    '),
+            'def outer[max]():\n' + textwrap.indent(reduction, '    '),
+        ]
+        assert one(reduction.replace('f(n)', 'f[T](n)'))[1]
     for source in cases:
         new, good, bad = one(source)
         assert not good and new == textwrap.dedent(source), (source, new)

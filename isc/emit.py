@@ -441,10 +441,19 @@ def scopes(tree):
             stack.extend(ast.iter_child_nodes(x))
         return names
 
-    # A global statement anywhere can rebind a module name.
-    top = bound(tree) | {n for x in ast.walk(tree) if isinstance(x, ast.Global) for n in x.names}
+    # A walrus in a decorator, default or base can bind a name outside its
+    # definition. Conservatively include such targets as for global statements.
+    top = bound(tree)
+    for x in ast.walk(tree):
+        if isinstance(x, ast.Global):
+            top.update(x.names)
+        elif isinstance(x, ast.NamedExpr):
+            top.add(x.target.id)
 
     def visit(node, prefix, outer):
+        # PEP 695 type parameters are in scope in nested functions and methods.
+        if getattr(node, 'type_params', ()):
+            outer = outer | {a.name for a in node.type_params}
         for x in ast.iter_child_nodes(node):
             if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 if isinstance(x, ast.FunctionDef):
@@ -475,6 +484,13 @@ def interesting(fn):
 def convert(fn, outer=frozenset(), *, int_only=False):
     """Return the recognized loop with the lines of its replacement attached, or raise Decline."""
     loop = read(fn)
+    names = {a.arg for a in ast.walk(fn.args) if isinstance(a, ast.arg)} | stored(fn.body)
+    # Python may mangle __n into _Class__n. Comparing this method outside
+    # its class would miss the alias and the resulting parameter overwrite.
+    for name in names:
+        if (name.startswith('__') and not name.endswith('__') and
+                any(k != name and k.startswith('_') and k.endswith(name) for k in names)):
+            raise Decline('possible private name collision', fn)
     for a in ast.walk(fn.args):
         if isinstance(a, ast.arg) and isinstance(a.annotation, ast.Name) and a.annotation.id in ('float', 'complex', 'str'):
             raise Decline(f"'{a.arg}' is annotated {a.annotation.id}", a)
@@ -495,7 +511,7 @@ def convert(fn, outer=frozenset(), *, int_only=False):
     loop.ints = [p for p in order if p in seen and p not in loop.lists
                  and not (seen.count(p) == 1 and handed == p)]
     code = '\n'.join(setup+[value]) + (' type int list tuple all range' if not int_only else ' range')
-    local = {a.arg for a in ast.walk(fn.args) if isinstance(a, ast.arg)} | stored(fn.body)     # includes *args
+    local = names | {a.name for a in getattr(fn, 'type_params', ())}
     clash = ({'type', 'int', 'list', 'tuple', 'all', 'max', 'sum', 'len', 'sorted', 'range'} & (outer | local) |
              {'bisect_left', 'bisect_right'} & local) & set(re.findall(r'\w+', code))
     # A reduction can remove the source call entirely. Its binding still
@@ -549,6 +565,8 @@ def callables(fn, loop):
     def build(body):
         f = copy.deepcopy(fn)
         f.decorator_list, f.returns, f.body = [], None, body
+        if hasattr(f, 'type_params'):
+            f.type_params = []
         f.args.defaults, f.args.kw_defaults = [], [None]*len(f.args.kwonlyargs)
         for a in ast.walk(f.args):
             if isinstance(a, ast.arg):
