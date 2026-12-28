@@ -42,6 +42,7 @@ Keep the suite open across calls to amortize setup. **If the original search wou
 | A fast solver proposes a rank cutoff | [Check its answer independently](SDK.md#check-proposals-batch-calls-and-pin-the-application) and save a receipt for the application function. |
 | A new mathematical shortcut applies under specific conditions | [Write a plugin](SDK.md#add-a-plugin) with an input guard, a Lean model and a proof of equivalence on accepted inputs. |
 | Many assignments have the same effect on a count or optimum | [Model a finite search](finite/README.md) to count ties, recover a witness or eliminate variables. |
+| Related requests repeat a sort or rebuild rank distributions | [Batch calls across functions](SDK.md#sharing-intermediate-results). The worker groups compatible requests and checks each reuse. [Compare 1,024 cutoff searches](examples/sharing/README.md). |
 | Scores change between solves or many questions share one search | [Update affected tables](finite/INCREMENTAL.md) or [compile queries together](finite/BATCH.md). |
 | You need a count or histogram without listing every solution | Select a model for [bounded sums](finite/SUMS.md), [ranges](finite/RANGES.md), [Boolean configurations](finite/CNF.md) or [overlapping sets](finite/PAIRS.md). |
 | A decision depends on a ratio or a changing budget | Compare [products and ratios](PRODUCTS.md) exactly or [find intervals with the same outcome](PATHS.md). |

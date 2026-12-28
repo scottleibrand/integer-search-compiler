@@ -31,3 +31,9 @@ with the checkout root on PYTHONPATH to import isc into another project.
 6. Recommend adoption only when the measured benefit or verification value
    justifies it. Report what Lean proved, remaining trusted code, fallback
    behavior, speed against the best control, and any regression.
+
+For repeated calls, look for `shared_intermediate` in scan output. Compare
+`suite.try_many(calls, report=stats)` and `share=False` for the same inputs.
+Check order, duplicates, refusals, changed keys, different widths and breaks
+in the mathematical bound. Check against a prepared library control too.
+See [SDK.md](../../SDK.md#sharing-intermediate-results) for the proof interface.

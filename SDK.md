@@ -98,6 +98,46 @@ These are experimentally checked implementations with algebraic proofs,
 outside the automatic Lean worker. See also the separate
 [modeled assembly experiment](pilot/README.md).
 
+## Sharing intermediate results
+
+`isc.scan` and `python -m isc catalog` identify participating rules with
+`shared_intermediate`. This field indicates a possible common computation.
+The worker discovers compatible inputs at runtime. Use `f.try_many(rows)`
+for one wrapper or combine different functions from one suite.
+
+~~~python
+from isc import Suite
+from examples.guarded.hot import ranks
+from examples.sites.port import exceed
+
+with Suite(only=['ranks', 'rank_limit'], strict=True) as suite:
+    count, limit = suite.wrap(ranks), suite.wrap(exceed)
+    calls = [(count, (3, 4, 5)), (count, (3, 5, 5)), (limit, (6, 3, 7, 5))]
+    report = {}
+    assert suite.try_many(calls, report=report) == [15, 16, 3]
+    assert report['rank_table'] == dict(builds=1, users=3, units=7)
+    assert suite.try_many(calls, share=False) == [15, 16, 3]
+~~~
+
+The optional report contains only reused groups. `builds` counts prepared
+values, `users` counts requests served and `units` sums their maximum
+widths, once per group. For ranks these are prefix entries. For pairs
+they are input elements in sorted lists. The two input sequences must
+match in value and order. Budgets may differ.
+
+Each batch plans afresh, preserves order and returns `None` for each
+refusal. A protocol failure discards the batch. Single calls are immediate
+and no inputs persist in a cross-call cache. The planner allows at most
+256 shared entries and 2,000,000 total width units per family. Other
+requests use independent guarded evaluation. These caps exclude input
+storage and temporary memory. Compare `share=False` on the same calls.
+
+The [rank benchmark](examples/sharing/README.md) shows how different
+dimensions, scores and even count versus cutoff questions can share a
+table. For a modeled workload with trusted native execution, use the
+separate [CPU batch](finite/SUMS.md#shared-rank-queries). It requires
+explicit selection and has different verification coverage.
+
 ## How to choose work
 
 1. Profile a representative, trusted workload using
@@ -217,14 +257,37 @@ dispatch theorem for every such checker and enforces the same axiom policy.
 first-crossing lemmas. Authors still choose and connect the transformations explicitly.
 
 The SDK generates and checks that the attempted result with the reference as
-default equals the reference on every request. The worker runs only guard
-and fast. A declined request goes back to Python. Give the rule a source
+default equals the reference on every request. An individual worker request runs the guard and fast path. A declined request goes back to Python. Give the rule a source
 citation and state all preconditions. A literature theorem must be expressed
 in Lean and connected to this exact model. The current loader includes
 Lean Std, local helper lemmas and the shared rank development where needed.
 It accepts Lean fragments inside a generated namespace, without imports.
 Other libraries, new input types or multiple outputs require extending
 the builder or protocol. A theorem by itself does not supply an algorithm.
+
+### Share work in a plugin
+
+An optional [Share.lean](isc/rules/pairs/Share.lean) defines four names in
+the same namespace as the rule. Provide `demand : Request → K × Nat` for
+the key and width, `prepare : K → Nat → V` for the expensive computation
+and `consume : Request → V → Int` for the final answer. Keys need
+`BEq`, `Hashable` and `DecidableEq`. Use a meaningful width so the
+planner can bound retained state. Prove
+
+~~~lean
+theorem consume_ok (r : Request) (h : guard r = true) (w : Nat)
+    (hw : (demand r).2 ≤ w) :
+    consume r (prepare (demand r).1 w) = fast r
+~~~
+
+The [planner](isc/Sharing.lean) groups requests and prepares the maximum
+requested width once. Each read checks exact key equality and sufficient
+width. The generated `shared_answers` theorem proves equality with the
+independent dispatcher for any list of parsed calls. The receipt records
+the shared files and proof. External plugins get their own families.
+The two built-in rank rules share a common typed preparation. New
+cross-plugin families require connecting the same builder in the generator.
+The SDK does not infer arbitrary common expressions from Python.
 
 ## Trust and failure modes
 

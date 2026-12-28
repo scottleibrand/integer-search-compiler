@@ -69,3 +69,34 @@ Compute left to right. Before j reaches n+i the shifted subtraction vanishes. Wh
 For an upper-tail query the compiler subtracts the prefix at mn−k−1 from the total. For the resulting lower tail the planner tries a budgeted prefix through k=128, then compares prefix length against period storage. It retains the reusable compiler's periodic method for large cutoffs with a small period. The dispatch threshold is a heuristic. The cell limits do not bound the bit cost of large integers. Upper tails and probabilities may still require a large binomial coefficient. Use `compile_sum` for repeated queries over the same support.
 
 [RankTail.lean](RankTail.lean) proves the recurrence, transposition and truncation against enumeration of all label-word scores for arbitrary natural dimensions and cutoffs (`RankTail.certified`). It also proves the reflected calculation from the total number of words (`RankTail.upper`). Lean 4.35 with Std reports only propext, Classical.choice and Quot.sound. Run `lean -DwarningAsError=true finite/RankTail.lean` from the repository root. The proof covers the mathematical algorithm. Python indexing, dispatch, the periodic method, library binomial computation and statistical assumptions are outside its scope.
+
+## Shared rank queries
+
+`rank_batch` evaluates triples (m, n, k) for inclusive counts and quadruples
+(m, n, stop, allowed) for the first score below stop whose count strictly
+exceeds allowed. No hit returns stop. Inputs are integer indices. Use positive
+sample sizes and untied ranks for the Mann–Whitney interpretation.
+
+~~~python
+from math import comb
+from finite import rank_batch
+
+queries = [(8, 17000, 33094), (8, 17001, 34005, comb(17009, 8)//200)]
+report = {}
+assert rank_batch(queries, native=True, report=report) == [866681278810258498930047347, 33097]
+assert report == dict(builds=1, users=2, corrections=2, independent=0)
+~~~
+
+The default uses independent integer calculations. With `native=True`
+the [planner](rank_queries.py) normalizes axis order and groups compatible
+requests. Let m ≤ n and let k be the largest score the request might read.
+It considers 3 ≤ m ≤ 128, max(17,m) ≤ k < 100,000, 2k ≤ mn and
+m(k+1) within the budget. Through 2n+2 a single row with the cap removed
+works across different n. Larger scores require matching dimensions.
+`corrections` counts requests whose range extends past n in a group
+with the cap removed. Any individual probe through n needs no correction.
+
+The row must fit the compiler's unsigned 128-bit mass bound. Singletons,
+larger masses and out-of-range inputs use the existing scalar planner,
+including its budget errors. The [proof and benchmark](../examples/sharing/README.md)
+separate the mathematical guarantees from the tested C++ implementation.
