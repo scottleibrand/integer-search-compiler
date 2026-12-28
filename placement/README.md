@@ -202,7 +202,9 @@ lean Shortage.lean
 The [Lean checker](isc_placement/Placement.lean) proves the Boolean decision
 agrees with eligibility, retirement, separation and limit predicates, and
 checks the exact move count and peak via cross multiplication and a tight
-witness. It also proves the integer objective respects lexicographic order.
+witness. It also proves the integer priority identity, the move-cost complement,
+and exactness when each utilization fits the scale. For rounded peaks it proves
+the error bound above, conditional on the rounded ordering of the plans.
 It covers the VMs that end up placed, with Python trusted to share out pool demand and
 select the measured hosts. It does not check `max_moves`, `move_cost`,
 `forbidden_assignments`, `steps`, or which VMs were left out, and

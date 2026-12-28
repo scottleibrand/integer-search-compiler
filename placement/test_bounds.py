@@ -20,6 +20,19 @@ def hosts(**values):
 
 @skipUnless(find_spec("ortools"), "install solve extra")
 class Bounds(TestCase):
+    def test_retained_load_rounds_each_resident_once(self):
+        v = dict(x=vm(1, current="a", eligible=["b"]), y=vm(1, current="a", eligible=["a"]))
+        s = dict(hosts=hosts(a=10, b=10), vms=v, departure_credit=dict(cpu=0),
+                 objective=dict(peak_over="changed_hosts"))
+        r = propose(s, peak_scale=1)
+        self.assertEqual((r["solver_bounds"]["peak"], r["receipt"]["peak"]), (2, "1/5"))
+        self.assertEqual(Search(Model(s), 1).rank(r["plan"]), (0, 1, 2))
+        v["y"]["eligible"] = ["b"]
+        s["retire"] = 1
+        r = propose(s)
+        self.assertEqual(r["plan"]["retired"], ["a"])
+        self.assertEqual(r["receipt"]["loads"]["a"]["cpu"], "0")
+
     def test_large_integer_bounds(self):
         from ortools.sat.python import cp_model
         cost, cap = 2**53+3, 2**56-2
