@@ -43,3 +43,9 @@ A `review_only` finding is a lead for inspection, never a proof of
 equivalence. Check the real class and call site. Preserve ordering, duplicate
 coordinates and object semantics. Compare a direct library call before
 writing a new plugin. See the [SageMath trial](../../examples/sage/README.md).
+
+For changing bounded sums or SymPy nC batches, keep distinct inputs together.
+The [multiset planner](../../examples/multisets/README.md) can infer a
+common reference even without an edit log. Inspect its report. Compare
+against caching by sorted capacities and, when available, updating a known
+base directly. Include independent verification time when pricing delegation.

@@ -11,8 +11,10 @@ import textwrap
 
 from . import build, matcher
 
-# Canonical AST signatures. See examples/sites and examples/sweep.
+# Canonical AST signatures. See examples/sites, examples/sweep and examples/multisets.
 KEYS = {
+    '3e36e95346fe803b8602128b7fe680f03f44c02084216b8849dd0c4300c5297e':'submultisets',
+    '6ad2e2dfca1350a517fe0776315fcb8d470a1d7a7941e17ef388a407dd4eff3d':'submultisets',
     '2041dc89ea143da5cb1fa4b3706260a3def677c0a8726cb92d857d3e5eb8099a':'maximin_threshold',
     '9d89de45ce68e5628f50d4fcf83e848b641bd9d94647911d94ef50904c0ee276':'wins_ties',
     'b57c87d04edc7b2a9fe4a200584e774fd9149bb751400fa5a5c54cbc954f6c58':'signed_rank',
@@ -96,6 +98,13 @@ class Site:
         self.source_hash=build.digest(src.encode())
         self.stats=Counter()
         self._rows={}
+        if self.name=='submultisets':
+            from sympy.functions.combinatorial.numbers import nC
+            from .multisets import from_sympy
+            self.select=from_sympy
+            self.plan={}
+            current=self.current
+            self.current=lambda: current() and fn.__globals__.get('nC') is nC
         if self.name=='maximin_threshold':
             import numpy as np
             from sklearn.metrics import confusion_matrix
@@ -117,10 +126,14 @@ class Site:
             self.kernel,self.info=_kernel()
 
     def try_fast(self,*args):
+        if self.name=='submultisets':
+            self.plan.clear()
         if len(args)!=len(self.params) or not self.current():
             return None
         if self.name=='maximin_threshold':
             return self.select(*args)
+        if self.name=='submultisets':
+            return self.select(*args,self.plan)
         if self.name=='signed_rank':
             np=self.np
             if (self.original.__globals__.get('np') is not np or
@@ -133,6 +146,8 @@ class Site:
         return wins_ties(*args)
 
     def __call__(self,*args,**kwargs):
+        if kwargs and self.name=='submultisets':
+            self.plan.clear()
         result=None if kwargs else self.try_fast(*args)
         if result is None:
             self.stats['fallback']+=1
@@ -151,13 +166,15 @@ class Site:
         if not self.current():
             raise ValueError('stale site')
         path=Path(inspect.getsourcefile(self.original))
-        kernel={'signed_rank':'signed.cpp','maximin_threshold':'sweep.py'}.get(self.name)
+        kernel={'signed_rank':'signed.cpp','maximin_threshold':'sweep.py',
+                'submultisets':'multisets.py'}.get(self.name)
+        lemma={'maximin_threshold':'Sweep.lean','submultisets':'Multisets.lean'}.get(self.name)
         return dict(name=self.name, revision=revision, source=self.source_hash,
                     file=build.digest(path.read_bytes()), parameters=self.params,
                     adapter=build.digest(Path(__file__).read_bytes()),
                     kernel=build.digest(Path(__file__).with_name(kernel).read_bytes()) if kernel else None,
-                    **({'lemma':build.digest(Path(__file__).with_name('Sweep.lean').read_bytes())}
-                       if self.name=='maximin_threshold' else {}),
+                    **({'lemma':build.digest(Path(__file__).with_name(lemma).read_bytes())}
+                       if lemma else {}),
                     assurance='differential tests and algebraic lemmas only',
                     rollback='use original callable')
 

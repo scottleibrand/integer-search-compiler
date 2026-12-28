@@ -46,6 +46,9 @@ def _pattern(expr):
         if seen.intersection({'set','unique'}) and any(
                 _name(n)=='confusion_matrix' for n in _body(expr)):
             return 'threshold-sweep'
+    if (isinstance(expr,ast.Call) and _name(expr)=='nC' and len(expr.args)==2
+            and not expr.keywords):
+        return 'possible-submultiset'
     if not isinstance(expr,ast.Call) or len(expr.args)!=1 or expr.keywords:
         return None
     arg=expr.args[0]

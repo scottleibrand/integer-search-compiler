@@ -106,6 +106,17 @@ worse of recall and specificity, then balanced accuracy, then preferring
 the lowest cutoff. Both return None outside the [input contract](examples/sweep/README.md).
 For the exact scikit-learn loop, `isc.Site` supplies automatic fallback.
 
+## Related counts with different inputs
+
+For SymPy `nC` loops, scan [these batch examples](examples/multisets/source.py)
+and use `isc.Site` on a reviewed match. Inspect `site.plan` after each call.
+For an explicit list of (capacity vector, target) requests use
+`isc.technique('submultisets')(requests, report={})`. This identifies
+hidden shared products, including reference inventories absent from the
+input. It chooses sparse counts, prefix tables or independently checked
+polynomial delegation. Try the [benchmark and concrete Lean replays](examples/multisets/README.md).
+This adapter works outside the generic integer worker.
+
 ## Sharing intermediate results
 
 `isc.scan` and `python -m isc catalog` identify participating rules with
@@ -180,7 +191,7 @@ Use `python -m isc scan --opportunities src/` or
 `isc.scan(paths, opportunities=True)` to inspect expressions within
 functions, methods and nested functions. The optional pass flags counts
 by iteration, materialized counts such as `len(list(...))`, repeated
-confusion matrices in distinct-threshold loops, and iterators of finite
+confusion matrices in distinct-threshold loops, possible multiset counts via nC, and iterators of finite
 Sage classes that may inherit a counting method. It reads syntax without
 importing the target. No candidate code is executed.
 

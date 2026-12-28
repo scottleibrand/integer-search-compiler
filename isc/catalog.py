@@ -3,6 +3,7 @@ from importlib import import_module
 
 # Name, callable, selection clue, guide. All paths relative to the checkout.
 ROWS = [
+    ('submultisets', 'isc.multisets.counts', 'discover shared bounded-sum factors, check polynomial proposals', 'examples/multisets/README.md'),
     ('thresholds', 'isc.sweep.threshold_rows', 'all binary confusion counts by observed cutoff', 'examples/sweep/README.md'),
     ('maximin', 'isc.sweep.maximin_threshold', 'maximize the weaker of recall and specificity', 'examples/sweep/README.md'),
     ('views', 'views.Program', 'residues, capped prime exponents, projected integer expressions', 'README.md'),
