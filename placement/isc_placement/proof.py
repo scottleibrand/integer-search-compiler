@@ -19,11 +19,12 @@ def replay(snapshot, plan=None):
         require(c, "no supported shortage witness")
         count = min(len(c["hosts"]), len(m.hosts)-m.retire)
         if c["kind"] == "capacity":
-            caps = sorted((m.capacity[h][c["resource"]] for h in c["hosts"]),
+            caps = sorted((m.limit[h][c["resource"]] for h in c["hosts"]),
                           reverse=True)[:count]
             need = Fraction(c["need"])
         else:
-            caps = [m.caps[c["service"]]]*count if c["kind"] == "service" else []
+            caps = (sorted((m.slots(h, c["service"]) for h in c["hosts"]), reverse=True)[:count]
+                    if c["kind"] == "service" else [])
             need = len(c["vms"])
         unit = lcm(need.denominator, *(x.denominator for x in caps))
         cs = array(int(x*unit) for x in caps)
@@ -34,6 +35,10 @@ def replay(snapshot, plan=None):
 #print axioms impossibleDistribution
 """
     receipt = check(snapshot, plan)
+    # The Lean model has absolute limits, so it cannot excuse a remaining violation.
+    require(not any(Fraction(v["end"]) > Fraction(v["limit"]) if "limit" in v else v["end"]
+                    for v in receipt.get("existing_violations", [])),
+            "Lean replay does not support plans that keep an existing violation")
     pre += "-- plan " + digest(plan) + "\n"
     hid = {h:i+1 for i,h in enumerate(sorted(m.capacity))}
     vid = {v:i for i,v in enumerate(m.vms)}

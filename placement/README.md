@@ -25,12 +25,35 @@ It says nothing about other possible plans. Use `read(path)` to reject duplicate
   exactly retire additional distinct online hosts to remove (default zero).
 * Assign every VM exactly once. Peak is the maximum load/capacity over all
   resource-host pairs. Zero capacity permits zero usage only, contributing zero.
+* `"existing_violations": "no_worse"` (default `"forbid"`) tolerates hosts that
+  start over a capacity or service cap. Such a host may keep or lose what it has,
+  but receives nothing that uses that resource or service, even if departures
+  bring it back under. An apart pair that already shares a host may stay there.
+  The receipt lists each starting violation and its final value.
+* `"forbidden_assignments": [{"p":"b","q":"a"}]` rejects plans where every listed
+  VM is on its listed host. Each row is one forbidden combination.
+* `"move_cost"` on a VM is a nonnegative integer, default 1. `"max_moves"` on the
+  snapshot limits the number of moved VMs. Placing a new VM is not a move.
 * The receipt contains exact rational strings and SHA-256 identifiers for sorted
   compact Python JSON. Recompute it for comparison. It is unsigned. Keep inputs
   and outputs private, including host IDs in errors and receipts.
 
-This Python checker evaluates the final state only. It does not check migration
-order, transient headroom, live inventory changes, failure domains beyond the
+## Order of moves
+
+`check` alone covers the final state. `check_sequence(snapshot, steps)` also tests
+every arrival, with the source still holding the VM until the destination has it.
+
+```python
+steps = [{"vm": "p", "to": "b"}, {"swap": ["q", "r"]}]
+```
+
+A step is a move, a placement of a new VM, or a declared swap, whose two VMs change
+places at once. Limits are tested on the hosts that receive a VM. The end state
+must pass `check`. A plan with a `steps` key gets the same test from `check`.
+`order(snapshot, plan)` finds steps that move each VM once, directly, or returns
+None if no such order exists. It does not try swaps or a stop on a third host.
+
+The checker does not cover live inventory changes, failure domains beyond the
 specified rules, or the accuracy of demand estimates. Use for offline evaluation.
 There are no cluster or network calls. OpenAI Codex wrote this prototype and tests.
 
@@ -56,21 +79,51 @@ Report aggregate counts of previously missed feasible plans, invalid proposals,
 unknowns, wall time, moves and peak changes. Confirm operational constraints
 with the planner owner before drawing conclusions from a replay.
 
-The backend jointly chooses removals and destinations. It minimizes moves
-first, then the maximum utilization over **all** modeled resources. For a
-CPU-only objective with other hard limits the model will need an extension.
-Resource ratios use a common exact denominator D. The score is
-moves × (D + 1) + D × peak. Excessive denominators or invalid CP-SAT
-models raise an error instead of silently rounding. The solver is single
-worker. Setup consumes budget but is not interruptible. The remaining
-time goes to CP-SAT. Import, checking and proof generation are outside
-the search limit. Use an external process deadline for hard limits.
+| Option of `propose` (CLI) | Effect |
+| --- | --- |
+| `workers=N` (`--workers`) | CP-SAT threads, default 1 |
+| `peak_scale=N` (`--peak-scale`) | compare utilization in steps of 1/N, rounded up per VM |
+| `executable=True` (`--executable`) | return `plan["steps"]`, and skip plans without a direct order |
+
+`propose_many(snapshot, limit=20)` yields plans best first, each with a different
+assignment. `seconds` applies to each one.
+
+The backend jointly chooses removals and destinations. It minimizes total move
+cost first (the number of moves by default), then the maximum utilization over
+**all** modeled resources, in two passes. For a CPU-only objective with other
+hard limits the model will need an extension.
+
+Limits are always exact. Utilization uses an exact common denominator if one fits
+CP-SAT, else steps of 1/1,000,000. `peak_exact` says which. When it is false,
+the chosen peak can exceed the best one by up to (number of VMs)/`peak_scale`.
+The receipt's peak is exact either way. `solver_bounds` gives lower bounds
+on the cost and on the peak in the solver's rounded units.
+
+Search first keeps every VM that can stay, so only new and displaced VMs are
+variables. If that fails it frees the VMs on hosts over a limit and on
+the emptiest hosts, then all VMs. An answer from the first step already has the
+least move cost. Later answers may be reported as FEASIBLE when time runs out.
+
+Setup consumes budget but is not interruptible. The remaining time goes to CP-SAT.
+Import, checking and proof generation are outside the search limit. Use an
+external process deadline for hard limits.
+
+Seconds with one worker and a 5-second limit on a Linux cloud guest, synthetic
+hosts with two resources and 40 capped services:
+
+| Case | 600 VMs, 60 hosts | 1,200 VMs, 60 hosts |
+| --- | --- | --- |
+| One new VM, nothing needs to move | 0.5, optimal | 0.6, optimal |
+| Some hosts start over a service cap | 5, least moves proved | 5, least moves proved |
+| New VM fits only after a move | 5, not proved | 5, not proved |
+| Retire 2 hosts | 5, not proved | 5, not proved |
 
 | Status | Meaning |
 | --- | --- |
-| feasible | A witness passed the independent Python check. Compare score to the solver's floating-point lower bound when present. Solver status and bound are advisory. |
+| feasible | A witness passed the independent Python check. Solver status and bounds are advisory. OPTIMAL covers both goals, up to rounding if `peak_exact` is false. |
 | infeasible | A direct shortage was found. For VMs restricted to a pool, even keeping the largest possible capacities or maximum service slots is insufficient. |
-| unknown | No checked answer. This includes solver-only INFEASIBLE without a supported shortage explanation. |
+| infeasible_unverified | CP-SAT proved that no plan exists, but no direct shortage explains it and nothing independent checked the claim. `reason` is "no executable order" if plans exist and none has a direct order. |
+| unknown | Time ran out before an answer. Try longer. |
 
 The shortage scan checks the full online pool and each distinct eligibility
 list. It misses some combinations and does not claim a smallest relaxation.
@@ -93,6 +146,8 @@ The [Lean checker](isc_placement/Placement.lean) proves the Boolean decision
 agrees with eligibility, retirement, separation and limit predicates, and
 checks the exact move count and peak via cross multiplication and a tight
 witness. It also proves the integer objective respects lexicographic order.
+It does not check `max_moves`, `move_cost`, `forbidden_assignments` or `steps`, and
+replay refuses a plan that keeps an existing violation.
 Plan replay uses kernel reduction over numeric data and one destination per
 VM. Shortage replay proves that the supplied total cannot fit the supplied
 vector of upper bounds. Python is trusted to extract the pool, translate
@@ -104,6 +159,8 @@ unverified. Generated Lean files contain private numeric inventory data.
 
 The test suite compares solver results with exhaustive assignment and
 retirement enumeration using the Python checker on 60 seeded small cases.
+[test_options.py](test_options.py) does the same for every option above, with a
+separate statement of the rules and every order of the moves.
 It also exercises a synthetic 40-host, five-removal case with one VM on
 each host, timeout handling, conflicting policies and falsified proof input.
 Run with both extras (OR-Tools and Lean on PATH) to avoid skipped tests.
