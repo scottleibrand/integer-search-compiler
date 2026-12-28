@@ -1,6 +1,6 @@
 # Compile a divisibility search loop
 
-[Source loop](search.py) · [Lowering and code generation](lowering.py) · [Measurements](RESULTS.md) · [Reproduction guide](reproduce.md)
+[Source loop](search.py) · [Lowering and code generation](lowering.py) · [Measurements](RESULTS.md) · [Reproduction guide](reproduce.md) · [Batch scan backends](BATCH.md) · [Full-period counts](../finite/README.md#a-different-reduction-for-whole-periods)
 
 The input is a restricted Python generator. For each candidate it checks which shifts leave a multiple of at least one selected prime power. It counts the marked positions allowed by that candidate and returns the survivors. This is the actual direct filter of the 65-bit route A search ([bundled source](route/low65.cpp)). The same calculation also verifies candidates from long progressions using all positions as the allowed set.
 

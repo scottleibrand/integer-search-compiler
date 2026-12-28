@@ -1,22 +1,27 @@
 """Compile finite integer searches. See README.md for the supported Python subset."""
 from math import prod
+from operator import index
+from views import Factored
 from .frontend import Extract, Limit, BudgetError, body
 from .solve import eliminate, Answer
-from .bitsets import rows, decode
+from .bitsets import rows, decode, optimize
 
 
 class Search:
     """A snapshot of the input domains, score terms and constraints."""
-    def __init__(self, domains, *, score=None, where=None, budget=2_000_000, backend='auto'):
+    def __init__(self, domains, *, score=None, where=None, budget=2_000_000, backend='auto', merge=True):
         if backend not in ('auto', 'python', 'numpy'):
             raise ValueError('unknown arithmetic backend')
         if type(budget) is not int or budget < 1:
             raise ValueError('invalid cell budget')
-        self.domains = tuple(tuple(d) for d in domains)
+        # Normalize NumPy integer coordinates before arithmetic on them.
+        self.domains = tuple(tuple(v if isinstance(v, Factored) else index(v)
+                                   for v in d) for d in domains)
         if any(not d for d in self.domains):
             raise ValueError('each domain must be nonempty')
         self.budget = budget
         self.backend = backend
+        self.merge = merge
         self.sizes = tuple(map(len, self.domains))
         self.candidates = prod(self.sizes)
         parse = Extract(self.domains, budget)
@@ -36,8 +41,12 @@ class Search:
 
     def _solve(self, scores, maximum=False):
         if self.limits:
-            raise ValueError('use count(), exists(), first() or matches() for additive limits')
-        answer, self.stats = eliminate(self.domains, scores, self.gates, maximum, self.budget, self.backend)
+            masks, width = self._bits()
+            answer, stats = optimize(self.domains, self.sizes, scores, masks, width,
+                                     self.stats['split'], maximum, self.budget)
+            self.stats = {**self.stats, **stats}
+            return answer
+        answer, self.stats = eliminate(self.domains, scores, self.gates, maximum, self.budget, self.backend, self.merge)
         return answer
 
     def minimum(self):

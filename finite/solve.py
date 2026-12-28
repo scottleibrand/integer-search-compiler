@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from itertools import product
 from math import prod
-from .frontend import BudgetError
+from .frontend import BudgetError, Factor
 
 
 @dataclass(frozen=True)
@@ -82,14 +82,67 @@ def reduce_numpy(np, sizes, group, i, axes, maximize):
     return costs.reshape(-1), ways.reshape(-1), pick.reshape(-1)
 
 
-def eliminate(domains, scores, gates, maximum, budget, backend):
-    sizes = tuple(map(len, domains))
+def quotient(sizes, factors):
+    """Two coordinates can share a value representative if every slice agrees.
+
+    Refine one partition per axis. Comparing tuples tests actual equality even
+    if their hashes collide. A simultaneous replacement is then valid by
+    changing one axis at a time. Preserve multiplicities for the counting pass.
+    """
+    incident = [[] for _ in sizes]
+    for f in factors:
+        for i in f.axes:
+            incident[i].append(f)
+    reps, weights = [], []
+    for i, size in enumerate(sizes):
+        labels = [0] * size
+        for f in incident[i]:
+            stride = prod(sizes[j] for j in f.axes if j > i)
+            width = size * stride
+            classes = {}
+            for d in range(size):
+                # The d-th slice, with all other coordinates in product order.
+                values = tuple(f.values[start+offset] for start in
+                               range(d*stride, len(f.values), width) for offset in range(stride))
+                labels[d] = classes.setdefault((labels[d], values), len(classes))
+            if len(classes) == size:
+                break
+        keep, counts = [], []
+        for d, label in enumerate(labels):
+            if label == len(keep):
+                keep.append(d)
+                counts.append(0)
+            counts[label] += 1
+        reps.append(keep)
+        weights.append(counts)
+
+    def shrink(f):
+        if all(len(reps[i]) == sizes[i] for i in f.axes):
+            return f
+        values = tuple(f.values[flat(f.axes, dict(zip(f.axes, digits)), sizes)]
+                       for digits in product(*(reps[i] for i in f.axes)))
+        return Factor(f.axes, values, f.representation)
+
+    return reps, weights, tuple(shrink(f) for f in factors)
+
+
+def eliminate(domains, scores, gates, maximum, budget, backend, merge):
+    original = tuple(map(len, domains))
+    if merge:
+        reps, weights, factors = quotient(original, scores + gates)
+    else:
+        reps, weights, factors = list(map(range, original)), (), scores + gates
+    scores, gates = factors[:len(scores)], factors[len(scores):]
+    sizes = tuple(map(len, reps))
     tables = [(f.axes, f.values, (1,)*len(f.values)) for f in scores]
     tables.extend((f.axes, (0,)*len(f.values), tuple(int(bool(x)) for x in f.values)) for f in gates)
+    for i, counts in enumerate(weights):
+        if sizes[i] < original[i]:
+            tables.append(((i,), (0,)*sizes[i], counts))
     steps = schedule(sizes, [x[0] for x in tables], budget)
     # Each intermediate count describes choices of a disjoint set of eliminated
     # axes. Their product, and the sum over the current axis, fit under this bound.
-    fits = (prod(sizes) < 1 << 63 and
+    fits = (prod(original) < 1 << 63 and
             sum(max(map(abs, f.values)) for f in scores) < 1 << 62)
     np = None
     peak = max((s[2] for s in steps), default=1)
@@ -119,8 +172,8 @@ def eliminate(domains, scores, gates, maximum, budget, backend):
         digits = {}
         for i, rest, pick in reversed(choices):
             digits[i] = int(pick[flat(rest, digits, sizes)])
-        witness = tuple(d[digits[i]] for i,d in enumerate(domains))
+        witness = tuple(d[reps[i][digits[i]]] for i,d in enumerate(domains))
     stats = dict(method='numpy-int64' if np is not None else 'python-int',
-                 order=[i for i,_,_ in steps], peak_cells=peak,
+                 distinct_candidates=prod(sizes), order=[i for i,_,_ in steps], peak_cells=peak,
                  joined_cells=sum(s[2] for s in steps))
     return Answer(val if count else None, count, witness), stats

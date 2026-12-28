@@ -1,5 +1,5 @@
-"""Generate C++ and Metal from one selected function. Input is parsed, never imported."""
-import argparse,ast,sys
+"""Generate native code or a period histogram from one selected function. Input is parsed, never imported."""
+import argparse,ast,json,sys
 from pathlib import Path
 base=Path(__file__).resolve().parent
 sys.path.insert(0,str(base/'kernels'))
@@ -21,7 +21,11 @@ def main():
     parser.add_argument('--depth',type=int)
     parser.add_argument('--lower',type=int,default=5)
     parser.add_argument('--upper',type=int,default=1600)
+    parser.add_argument('--period', action='store_true', help='write an exact full-cycle histogram for a divisibility scan')
+    parser.add_argument('--valid', type=lambda s:int(s,0), help='fixed mask for --period (default all shifts)')
     args=parser.parse_args()
+    if args.valid is not None and not args.period:
+        parser.error('--valid requires --period')
     if args.cpu_only and not args.bounds:
         parser.error('--cpu-only needs --bounds')
     candidates=[f for f in ast.parse(args.source.read_text()).body
@@ -33,12 +37,29 @@ def main():
         if args.bounds:parser.error('bounds are for maps and recurrences')
         if not 3<=args.lower<=args.upper<=100000:parser.error('invalid prime bounds')
         plan=parse(src).plan([x for x in range(args.lower,args.upper+1) if prime(x)])
+        if args.period:
+            from decimal import Decimal
+            result = plan.period(args.valid)
+            def integer(n):
+                return None if n is None else str(Decimal(n))
+            report = dict(lower=args.lower, upper=args.upper, moduli=len(plan.qs),
+                          valid=plan.spec.mask if args.valid is None else args.valid,
+                          scale=plan.spec.scale, bias=plan.spec.bias, shifts=plan.spec.shifts,
+                          power=plan.spec.power, need=plan.spec.need,
+                          length=integer(result.length), passing=integer(result.passing),
+                          counts=list(map(integer,result.counts)),
+                          witnesses=list(map(integer,result.witnesses)),
+                          peak_states=result.peak_states, exceptional_moduli=result.exceptional_moduli)
+            args.out.mkdir(parents=True,exist_ok=True)
+            (args.out/'period.json').write_text(json.dumps(report,indent=2)+'\n')
+            print('complete period',len(plan.qs),'moduli,',result.peak_states,'peak states')
+            return
         plan.write(args.out)
         print('divisibility loop',len(plan.rows),'moduli')
     else:
+        if args.period:parser.error('--period requires a divisibility scan')
         if args.cases is None or args.words is None:parser.error('provide --cases and --words')
         if args.bounds:
-            import json
             from bounds import certify
             from build_family import build
             if args.depth is not None:

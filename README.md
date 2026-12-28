@@ -1,6 +1,6 @@
 # Integer Search Compiler
 
-Compile integer searches to C++ and Metal, infer safe bounds, and reuse results when only part of the input changes.
+Compile a finite integer search from Python, find which inputs behave identically, and count or optimize without listing every assignment. Generate native CPU and GPU code for supported scan and recurrence loops.
 
 Suppose you have 26 bus timetables and one trip price changes. Which schedules do you have to optimize again? For a restricted Python recurrence, the compiler can work out which input words each answer might depend on. In a [192-edit experiment](kernels/STREAMS.md) it recomputed one timetable per edit after the first frame. Median elapsed time on an Apple M1 Pro fell from 135 to 38 ms, including process startup and I/O. Building the executable took another 2.1 seconds.
 
@@ -16,9 +16,22 @@ python3 -B standalone.py
 
 [Compile a small example](kernels/FAMILIES.md) to select the five best rewards from each list of ten. The standalone suite also exercises a [real 65-bit squarefree search](loops/reproduce.md) using the [bundled CPU implementation](loops/route/low65.cpp) and [benchmark driver](loops/route/route.mm). Add `--lean /path/to/lean` for the standard-library proofs in [Family.lean](kernels/Family.lean). [Projection.lean](Projection.lean) separately requires Mathlib.
 
+## Try a search without a native build
+
+[Finite search examples and measurements](finite/README.md) · [Python examples](finite_demo.py) · [Period example](period_demo.py)
+
+~~~sh
+python3 -B finite_demo.py
+python3 -B period_demo.py
+~~~
+
+For a chain of 96 decisions with three choices each, the planner finds the minimum, counts ties and recovers a witness using 858 join cells. On a real radar case it grouped 864,000 assignments into 175,616 classes and preserved the 164,966 optimal assignments. That saved time on the larger case and cost time on the smaller one. A separate whole-period counter computes the exact histogram for the bundled 249-prime filter using 17 states. [Lean checks the recurrence](finite/Coverage.lean).
+
 ## CPU and GPU selection
 
-The default suite detects usable Apple Metal support at build and run time. It runs the optimized CPU paths everywhere and adds Metal comparisons when available. On Linux, including machines with NVIDIA or AMD GPUs, it uses C++20 threads. Metal is the only GPU backend implemented. Use `--cpu-only` to exclude Metal at build time or `--metal` on the standalone suite to require it. [Backend checks and measurements](kernels/replays/README.md) cover automatic detection, hidden devices and portable CPU execution.
+The default suite detects usable Apple Metal support at build and run time. It runs the optimized CPU paths everywhere and adds Metal comparisons when available. The integrated route and recurrence engines use C++20 threads on Linux. Their GPU path uses Metal on Apple hardware. Use `--cpu-only` to exclude Metal at build time or `--metal` on the standalone suite to require it. [Backend checks and measurements](kernels/replays/README.md) cover automatic detection, hidden devices and portable CPU execution.
+
+The separate [batch scan driver](loops/BATCH.md) detects CUDA, HIP, OpenCL or CPU at launch. The OpenCL kernel passed on Apple Silicon. CUDA and HIP launchers are experimental and still need hardware checks. These targets cover the divisibility scan only.
 
 For a stream, `adaptive run 0` starts immediately on CPU with any applicable cache and loop optimizations. Use `adaptive run 24` with 24 separate training frames followed by the real inputs to choose among all eligible strategies. A backend that takes longer on the training set can be available without being selected.
 
@@ -26,8 +39,9 @@ For a stream, `adaptive run 0` starts immediately on CPU with any applicable cac
 
 | Input | What the compiler does | Examples |
 |---|---|---|
+| Pure Python sums and predicates over finite domains | Extracts tables, groups equivalent values, counts, returns witnesses and solves min/max with ties | [Python and optional NumPy](finite/README.md) |
 | Integer expressions with requested outputs | Tracks needed residues and capped prime exponents, then generates Python | [Scalar evaluator](views.py) |
-| Prime-power divisibility loops | Builds residue tables and emits CPU and Metal filters | [Search loop](loops/README.md) · [Comparison](loops/RESULTS.md) |
+| Prime-power divisibility loops | Builds residue tables, emits native filters or computes complete-period counts | [Search loop](loops/README.md) · [Comparison](loops/RESULTS.md) |
 | Independent cases or a table of successive decisions | Emits CPU and Metal code, bounds previous-row storage and checks which cases can reuse an answer | [Four workloads](kernels/README.md) · [Benchmarks](kernels/RESULTS.md) |
 
 [emit.py](emit.py) selects a loop or recurrence from a Python file. The [stream runtime](kernels/FAMILIES.md) can time candidate strategies on training inputs or start immediately on the CPU. Use trusted source and explicit input layouts. The compiler accepts a subset of Python. If it cannot establish the bounds for a family of inputs, it rejects that family.

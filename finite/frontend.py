@@ -165,7 +165,7 @@ class Extract:
         self.left = budget
         self.unroll = [budget]
 
-    def factor(self, expr, env, arg):
+    def factor(self, expr, env, arg, predicate=False):
         found = set()
         size = len(self.domains)
 
@@ -206,7 +206,8 @@ class Extract:
             fn = compile(ast.fix_missing_locations(ast.Expression(node)), '<factor>', 'eval')
             def run(xs):
                 return eval(fn, env, {arg: dict(zip(axes, xs))})
-        values = tuple(index(run(xs)) for xs in product(*(self.domains[i] for i in axes)))
+        convert = (lambda v: int(bool(v))) if predicate else index
+        values = tuple(convert(run(xs)) for xs in product(*(self.domains[i] for i in axes)))
         # Remove any axis with identical slices for *every* setting of the others.
         for i in reversed(axes):
             stride = prod(len(self.domains[j]) for j in axes if j > i)
@@ -241,4 +242,4 @@ class Extract:
             cap = index(evaluate(expr.comparators[0], env)) - int(isinstance(expr.ops[0], ast.Lt))
             yield Limit(tuple(self.terms(expr.left, arg, env)), cap)
         else:
-            yield self.factor(expr, env, arg)
+            yield self.factor(expr, env, arg, predicate=True)

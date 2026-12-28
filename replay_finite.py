@@ -2,7 +2,7 @@
 from pathlib import Path
 from time import perf_counter
 from tempfile import TemporaryDirectory
-from itertools import product
+from statistics import median
 import argparse
 import json
 import runpy
@@ -11,7 +11,7 @@ import sys
 from finite import compile_search
 
 
-def radar(d, backend):
+def radar(d, backend, rounds):
     mod = runpy.run_path(str(d/'radar/triangle/verify.py'))
     _, table = mod['table']()
     pairs = mod['pairs']
@@ -31,6 +31,25 @@ def radar(d, backend):
         assert all(v in a for v,a in zip(answer.witness, axes))
         stats = plan.explain()
         print(f'radar {bit} build_ms={(mid-start)*1000:.2f} solve_ms={(done-mid)*1000:.2f}', stats, answer, flush=True)
+        if rounds:
+            # Warm both paths (including any NumPy import), then rotate first position.
+            def measure(merge):
+                t = perf_counter()
+                result = compile_search(axes,score=score,backend=backend,merge=merge).minimum()
+                elapsed = (perf_counter()-t)*1000
+                assert (result.value,result.count) == (answer.value,answer.count)
+                assert score(result.witness) == result.value
+                return elapsed
+
+            samples = {False:[], True:[]}
+            for r in range(rounds+1):
+                for merge in (bool(r%2),not r%2):
+                    ms = measure(merge)
+                    if r:
+                        samples[merge].append(ms)
+            for merge,values in samples.items():
+                print(f'radar {bit} merge={merge} build+solve median_ms={median(values):.3f}',
+                      [round(t,3) for t in values],flush=True)
     mod['reverse'](table)
 
 
@@ -61,10 +80,13 @@ def retiming(d):
                         and all(2*abs(x[i]) <= h for i,h in caps)
                         and all(sum(row[x[i]] for i,row in enumerate(table)) <= cap for table,cap in costs))
 
+            def movement(x):
+                return sum(abs(x[i]) for i in range(len(lines)))
+
             before = compile_search(axes, where=allowed)
             assert before.count() == counts[rule]
             start = perf_counter()
-            plan = compile_search(axes, where=feasible)
+            plan = compile_search(axes, where=feasible, score=movement)
             mid = perf_counter()
             n = plan.count()
             done = perf_counter()
@@ -72,8 +94,13 @@ def retiming(d):
             assert list(plan.matches()) == survivors[rule]
             assert plan.exists() == bool(n)
             assert plan.first() == next(iter(survivors[rule]), None)
+            optimum = plan.minimum()
+            original = [movement(x) for x in survivors[rule]]
+            assert optimum.value == min(original)
+            assert optimum.count == original.count(optimum.value)
+            assert optimum.witness in survivors[rule] and movement(optimum.witness) == optimum.value
             print(f'retiming {family} {rule} visits={counts[rule]} survivors={n} '
-                  f'build_ms={(mid-start)*1000:.2f} count_ms={(done-mid)*1000:.2f}',plan.stats,flush=True)
+                  f'build_ms={(mid-start)*1000:.2f} count_ms={(done-mid)*1000:.2f}',optimum,plan.stats,flush=True)
 
 
 if __name__ == '__main__':
@@ -82,11 +109,12 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--repo',type=Path,required=True)
     parser.add_argument('--backend',choices=('python','auto','numpy'),default='auto')
+    parser.add_argument('--rounds',type=int,default=0,help='time both grouping strategies on the radar cases')
     args = parser.parse_args()
     sys.path.insert(0, str(Path(__file__).resolve().parent/'kernels'))
     import fixtures
     with TemporaryDirectory() as td:
         d = Path(td)
         fixtures.extract(args.repo.resolve(),d)
-        radar(d,args.backend)
+        radar(d,args.backend,args.rounds)
         retiming(d)

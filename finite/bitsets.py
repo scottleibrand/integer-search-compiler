@@ -32,15 +32,27 @@ def rows(sizes, gates, limits, budget):
         head = tuple(i for i in f.axes if i < cut)
         tail = tuple(i for i in f.axes if i >= cut)
         width = prod(sizes[i] for i in tail)
-        if tail:
+        heads = range(len(f.values)//width)
+        if not tail:
+            masks = [all_bits if f.values[h] else 0 for h in heads]
+        elif width*right > 64*budget or width > 4096:
+            # Avoid a quadratic allocation when every suffix has its own group.
+            ids = [flat(tail, dict(enumerate(ds, cut)), sizes)
+                   for ds in coordinates(range(cut,n))]
+            masks = []
+            for h in heads:
+                buf = bytearray((right+7)//8)
+                for k, j in enumerate(ids):
+                    if f.values[h*width+j]:
+                        buf[k//8] |= 1 << (k%8)
+                masks.append(int.from_bytes(buf, 'little'))
+        else:
             groups = [0]*width
             for k, digits in enumerate(coordinates(range(cut,n))):
                 j = flat(tail, dict(enumerate(digits,cut)), sizes)
                 groups[j] |= 1 << k
-        else:
-            groups = [all_bits]
-        masks = [sum(bits for j,bits in enumerate(groups) if f.values[h*width+j])
-                 for h in range(len(f.values)//width)]
+            masks = [sum(bits for j,bits in enumerate(groups) if f.values[h*width+j])
+                     for h in heads]
         for i, digits in enumerate(coordinates(range(cut))):
             if allow[i]:
                 allow[i] &= masks[flat(head, digits, sizes)]
@@ -78,3 +90,61 @@ def decode(domains, rank):
         rank, d = divmod(rank, len(axis))
         values.append(axis[d])
     return tuple(reversed(values))
+
+
+def optimize(domains, sizes, scores, masks, width, cut, maximum, budget):
+    """Keep all tied suffixes via binary digits of their ordered score ranks."""
+    from .solve import Answer
+    best = rank = None
+    ways = 0
+
+    def consider(value, count, at):
+        nonlocal best, ways, rank
+        if best is None or (value > best if maximum else value < best):
+            best, ways, rank = value, count, at
+        elif best == value:
+            ways += count
+
+    if any(f.axes and f.axes[0] < cut <= f.axes[-1] for f in scores):
+        # A cross-term prevents sharing the suffix order. Bound the exact fallback.
+        survivors = sum(m.bit_count() for m in masks)
+        if survivors * len(scores) > budget:
+            raise BudgetError('scoring survivors individually exceeds budget')
+        method = dict(scoring='individual', evaluated=survivors)
+        indices = tuple(range(n) for n in sizes)
+        for i, mask in enumerate(masks):
+            while mask:
+                bit = mask & -mask
+                at = i*width + bit.bit_length()-1
+                key = decode(indices, at)
+                consider(sum(f.values[flat(f.axes, key, sizes)] for f in scores), 1, at)
+                mask -= bit
+    else:
+        def subtotals(axes, terms):
+            for digits in product(*(range(sizes[i]) for i in axes)):
+                key = dict(zip(axes, digits))
+                yield sum(f.values[flat(f.axes, key, sizes)] for f in terms)
+
+        a = [f for f in scores if not f.axes or f.axes[-1] < cut]
+        b = [f for f in scores if f.axes and f.axes[0] >= cut]
+        suffix = list(subtotals(range(cut, len(sizes)), b))
+        ranks = {v:i for i,v in enumerate(sorted(set(suffix), reverse=maximum))}
+        planes = [bytearray((width+7)//8) for _ in range((len(ranks)-1).bit_length())]
+        for j, value in enumerate(suffix):
+            r = ranks[value]
+            while r:
+                bit = r & -r
+                planes[bit.bit_length()-1][j//8] |= 1 << (j%8)
+                r -= bit
+        planes = [int.from_bytes(x, 'little') for x in reversed(planes)]
+        method = dict(scoring='suffix ranks', rank_bits=len(planes), evaluated=len(masks)+width)
+        for i, value in enumerate(subtotals(range(cut), a)):
+            mask = masks[i]
+            if not mask:
+                continue
+            for ones in planes:
+                # Prefer smaller rank. If all remaining bits are ones, keep them all.
+                mask = (mask & ~ones) or mask
+            j = (mask & -mask).bit_length()-1
+            consider(value+suffix[j], mask.bit_count(), i*width+j)
+    return Answer(best, ways, None if rank is None else decode(domains, rank)), method

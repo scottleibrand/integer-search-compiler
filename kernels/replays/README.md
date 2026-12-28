@@ -14,7 +14,7 @@ ISC_PORTABLE=1 python3 -B standalone.py
 * `--cpu-only` omits Metal from the build. The default build also omits it if the platform or toolchain lacks the frameworks.
 * `ISC_DISABLE_METAL=1` makes device discovery return no device at run time. The family test repeats the audit with this setting on the same binary, checks eligibility of ordinary, segmented and cached CPU paths, and compares one-worker and four-worker outputs with a sorting oracle.
 * `ISC_PORTABLE=1` exercises the non-Apple C++ worker pool on a Mac. Use `ISC_WORKERS=4` to cap stream execution on a four-core cloud instance. The separate benchmarks accept their own worker counts.
-* `--metal` on the standalone suite requires both GPU scan schedules, the stream GPU path and GPU route audits. Unsupported GPU hardware uses CPU in automatic mode. The project has no CUDA, ROCm or Vulkan implementation.
+* `--metal` on the standalone suite requires both GPU scan schedules, the stream GPU path and GPU route audits. Unsupported GPU hardware uses CPU in automatic mode. The [portable scan driver](../../loops/BATCH.md) has its own device selection and tests, separate from the streaming and route engines measured here.
 
 ## Six-worker replay on an Apple M1 Pro
 

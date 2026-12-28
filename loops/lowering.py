@@ -225,6 +225,8 @@ kernel void collective(ARGS,uint lane [[thread_index_in_simdgroup]],uint width [
         clean=lambda source: '\n'.join(line.rstrip() for line in source.splitlines())+'\n'
         (folder/'scan.hpp').write_text(clean(self.cpu()))
         (folder/'scan.metal').write_text(clean(self.metal()))
+        from loops.portable import kernel
+        (folder/'scan_gpu.h').write_text(clean(kernel(self)))
         rows=b''.join(pack('<12I',*e) for e in self.rows)
         inv=b''.join(pack('<Q',(1<<64)//q) for q in self.qs)
         lut=self.lookup or [0]
