@@ -36,6 +36,12 @@ def test(folder,metal,cpu_only):
             assert plan.pack_low == (name!='byte_fallback')
             assert ('uint low=' in plan.metal()) == plan.pack_low
         plan.write(folder)
+        if name=='routeA':
+            cooperative,independent=plan.metal().split('inline uint mask_one')
+            assert '#pragma unroll' not in cooperative
+            assert independent.count('#pragma unroll 8')==2
+        if name=='packed_edge':
+            assert 'mask_one' not in plan.metal()
         xs=[0,1,2**63-1,2**63,2**64-1,2**64-2,2196376850869726373//2]
         # Construct exact targets and residues just before a wrap, including
         # ones near the unsigned 64-bit ceiling where random tests rarely hit.
