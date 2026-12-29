@@ -8,7 +8,7 @@ from . import State
 
 def shortfall(cert):
     """The reason in a certificate of solve.shortage()."""
-    where = ", ".join(cert["hosts"])
+    where = ", ".join(cert["hosts"]) if len(cert["hosts"]) <= 6 else f"these {len(cert['hosts'])} hosts together"
     if cert["kind"] == "no_destination":
         return f"{len(cert['vms'])} VMs may only go to {where}, and all of these hosts retire"
     what = cert["resource"] if cert["kind"] == "capacity" else f"places for service {cert['service']}"

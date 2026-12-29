@@ -58,6 +58,7 @@ def main():
                    help="with --executable, allow temporary stops that add up to N moves if there is no direct order")
     p.add_argument("--explain", action="store_true", help="find the fewest limits to raise")
     p.add_argument("--nights", metavar="SPEC", help="split the plan into nights, given a JSON file with minutes and window")
+    p.add_argument("--fit", metavar="REQUESTS", help="judge whether each VM of a JSON file {name: VM} fits, on its own")
     p.add_argument("--curve", type=int, metavar="N", help="find the best balance for each number of moves up to N")
     p.add_argument("--lean", help="write a new Lean replay file")
     p.add_argument("--optimal", action="store_true",
@@ -71,8 +72,25 @@ def main():
         p.error("--nights does not take --explain or --optimal")
     if args.curve is not None and (args.plan or args.explain or args.nights or args.lean):
         p.error("--curve takes no plan, --explain, --nights or --lean. Check the plan of a row to get its Lean replay")
+    if args.fit and (args.plan or args.explain or args.nights or args.optimal or args.curve is not None):
+        p.error("--fit takes no plan, --explain, --nights, --optimal or --curve")
     try:
         snapshot = read(args.snapshot)
+        if args.fit:
+            solver_needed(p)
+            from .fit import fit_many, sources
+            requests = read(args.fit)
+            result = fit_many(snapshot, requests, args.seconds, workers=args.workers, peak_scale=args.peak_scale, extra_moves=args.extra_moves)
+            for i, (k, row) in enumerate(result["requests"].items()) if args.lean else ():
+                row["lean_files"] = []
+                for j, source in enumerate(sources(snapshot, requests[k], row)):
+                    path = Path(args.lean)
+                    path = path.with_name(f"{path.stem}-{i+1}-{j+1}{path.suffix}")
+                    with open(path, "x", encoding="utf-8") as f:
+                        f.write(source)
+                    row["lean_files"].append(str(path))
+            print(json.dumps(result, sort_keys=True))
+            return
         if args.curve is not None:
             solver_needed(p)
             from .curve import propose_curve

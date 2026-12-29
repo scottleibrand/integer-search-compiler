@@ -331,6 +331,23 @@ them together cover the plan. How `host_load` turns into load that stays is comp
 Python and visible in the source. If no plan exists, one file for the steps used is enough. `--explain`,
 `--optimal` and `--nights` with `--lean` do not support series yet.
 
+### Does one more VM fit?
+
+`--fit requests.json` takes VMs as `{"name": {"service": "db", "demand": {"cpu": 8, "ram": 64}}}` and judges each on its own
+against the snapshot, in up to `--seconds` each. In Python it is `fit(snapshot, vm)` or `fit_many` in `isc_placement.fit`. The `verdict` is one of:
+
+* `fits_now`: with the `hosts` that have room. The plan uses the one that leaves the lowest peak.
+* `fits_after_moves`: with a plan in a working order. `lowest_cost` says whether no plan has a lower move cost, which is the number of moves
+  unless VMs have a `move_cost`. If not, `cost_at_least` is a bound.
+* `full`: no arrangement of the VMs has room for it. `reason` says what is short. `certified` means that this package checked it without
+  the solver. Otherwise only the solver says so.
+* `no_order`: an arrangement fits, but no order of direct moves leads to it. `--extra-moves` allows temporary stops.
+* `undecided`: time ran out.
+
+Every other VM needs a current host, and the current placement may not break a rule unless `existing_violations` is `no_worse`.
+All limits count, with time series at every step. A `balance` in the snapshot is ignored, and `retire` and `pools` are not supported.
+With `--lean` each verdict gets Lean files where Lean can show it: always for a plan, and for the others if a short proof is found.
+
 ### Why there is no plan
 
 An infeasible result has a `reason`. If higher limits would help, `raise_limits` lists them by host and resource, with the time
