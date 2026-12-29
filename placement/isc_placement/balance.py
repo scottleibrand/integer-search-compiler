@@ -1,0 +1,195 @@
+"""Even out load over hosts: what the goal is worth, and a search by direct moves that needs no solver.
+
+The score of a resource is its weight times the share used on its fullest host, plus how far
+all hosts together are above the target, if it has one. A plan has to pay `min_gain` per move.
+"""
+from collections import Counter
+from dataclasses import dataclass
+from fractions import Fraction
+from time import monotonic
+
+from . import fields, name, names, number, require
+
+
+@dataclass
+class Aim:
+    weight: Fraction
+    target: Fraction | None
+    of: list        # The highest of these resources counts, such as one per time step.
+
+
+def read_aims(rows, resources):
+    require(type(rows) is dict and rows, "balance names no resource")
+    out = {}
+    for k, row in rows.items():
+        require(name(k), "invalid balance")
+        fields(row, [], ["weight", "target", "of"])
+        of = row.get("of", [k])
+        require(names(of, resources) and of, f"balance: unknown resource {k}")
+        weight = number(row.get("weight", 1))
+        require(weight > 0, "a balance weight must be above 0")
+        out[k] = Aim(weight, number(row["target"]) if "target" in row else None, of)
+    return out
+
+
+def judge(aims, tops):
+    """(Score, details per resource) where tops has the highest share of each host per resource."""
+    score, out = Fraction(0), {}
+    for k, aim in aims.items():
+        h = max(sorted(tops[k]), key=tops[k].get)
+        row = out[k] = dict(peak=str(tops[k][h]), host=h)
+        part = tops[k][h]
+        if aim.target is not None:
+            over = sum((x-aim.target for x in tops[k].values() if x > aim.target), Fraction(0))
+            row.update(above_target=str(over), hosts_above=sorted(h for h, x in tops[k].items() if x > aim.target))
+            part += over
+        score += aim.weight*part
+    return score, out
+
+
+def tops(m, loads):
+    return {k: {h: max((loads[h][r]/m.capacity[h][r] for r in aim.of if m.capacity[h][r]), default=Fraction(0)) for h in m.hosts}
+            for k, aim in m.balance.items()}
+
+
+def report(m, before, after, cost):
+    """The part of a receipt about balance. before and after are as from tops()."""
+    (old, first), (new, last) = judge(m.balance, before), judge(m.balance, after)
+    return dict(start=str(old), end=str(new), price=str(m.min_gain*cost), value=str(new+m.min_gain*cost),
+                resources={k: dict(start=first[k], end=last[k]) for k in first})
+
+
+class Descent:
+    """Final loads of a plan in the solver's units, while VMs move one or two at a time."""
+
+    def __init__(self, search, plan, room, stays):
+        self.s, self.m, self.room, self.stays = search, search.m, room, stays
+        m, self.at = self.m, dict(plan["assign"])
+        self.hosts = [h for h in m.hosts if h not in plan["retired"]]
+        size = len(m.resources)
+        self.load = {h: [0]*size for h in self.hosts}
+        self.share = {h: dict.fromkeys(search.goals, 0) for h in self.hosts}
+        self.on = {h: set() for h in self.hosts}
+        self.near = {}
+        for a, b in m.apart:
+            self.near.setdefault(a, set()).add(b)
+            self.near.setdefault(b, set()).add(a)
+        for v, h in m.current.items():
+            if h in self.load:
+                self.add(h, search.kept[v])
+        for v, h in self.at.items():
+            self.on[h].add(v)
+            self.add(h, self.parts(v, h))
+        self.moves = Counter(m.service[v] for v, h in self.at.items() if m.current[v] not in (None, h))
+
+    def parts(self, v, h):
+        return self.s.parts(v, h)
+
+    def add(self, h, xs, sign=1):
+        self.load[h] = [a+sign*x for a, x in zip(self.load[h], xs)]
+        row = self.share[h]
+        for i in self.s.goals:
+            if xs[i]:
+                row[i] += sign*self.s.ticks(xs[i], h, i)
+
+    def heat(self, h, less=(), more=()):
+        """What h adds to the stand-in goal, after VMs leave and arrive."""
+        row, s = self.share[h], self.s
+        total = 0
+        for w, target, level, of in self.levels:
+            top = 0
+            for i in of:
+                x = row[i]
+                for v in less:
+                    d = self.parts(v, h)[i]
+                    x -= s.ticks(d, h, i) if d else 0
+                for v in more:
+                    d = self.parts(v, h)[i]
+                    x += s.ticks(d, h, i) if d else 0
+                top = max(top, x)
+            if target is not None and top > target:
+                total += w*(top-target)
+            if top > level:
+                total += w*(top-level)
+        return total
+
+    def fits(self, v, h, leaving=None):
+        m, s = self.m, self.m.service[v]
+        if h not in self.s.fits[v] or h not in self.load:
+            return False
+        less = self.parts(leaving, h) if leaving else [0]*len(m.resources)
+        if any(x and a-b+x > c for a, b, x, c in zip(self.load[h], less, self.parts(v, h), self.room[h])):
+            return False
+        if self.near.get(v, set()) & (self.on[h]-{leaving}):
+            return False
+        if s in m.caps and m.current[v] != h and sum(m.service[u] == s for u in self.on[h] if u != leaving) >= m.caps[s]:
+            return False
+        return True
+
+    def price(self, v, h):
+        """What it changes in move cost if v goes to h instead of where the plan has it."""
+        m = self.m
+        return self.s.gain*m.cost[v]*((m.current[v] not in (None, h))-(m.current[v] not in (None, self.at[v])))
+
+    def allowed(self, *moves):
+        m, count, total = self.m, Counter(), 0
+        for v, h in moves:
+            d = (m.current[v] not in (None, h))-(m.current[v] not in (None, self.at[v]))
+            count[m.service[v]] += d
+            total += d
+        return ((m.max_moves is None or total <= 0 or self.moves.total()+total <= m.max_moves) and
+                all(d <= 0 or s not in m.move_caps or self.moves[s]+d <= m.move_caps[s] for s, d in count.items()))
+
+    def put(self, *moves):
+        for v, h in moves:
+            m, src = self.m, self.at[v]
+            self.moves[m.service[v]] += (m.current[v] not in (None, h))-(m.current[v] not in (None, src))
+            self.add(src, self.parts(v, src), -1)
+            self.on[src].remove(v)
+            self.add(h, self.parts(v, h))
+            self.on[h].add(v)
+            self.at[v] = h
+
+    def run(self, cut, until, rng):
+        """Bring hosts towards a level that is `cut` below the highest share, by the best move or exchange each time."""
+        s = self.s
+        self.levels = []
+        for w, target, of in s.aims:
+            top = max(max(self.share[h][i] for i in of) for h in self.hosts)
+            self.levels.append((w, target, int(top*(1-cut)), of))
+        while monotonic() < until:
+            now = {h: self.heat(h) for h in self.hosts}
+            hot = [h for h in self.hosts if now[h]]
+            best, single = (0, 0), []
+            for h in hot:
+                for v in sorted(self.on[h]-self.stays):
+                    if monotonic() >= until:
+                        return
+                    left = self.heat(h, [v])-now[h]
+                    for g in s.fits[v]:
+                        if g == h or g not in self.load:
+                            continue
+                        d = left+self.heat(g, (), [v])-now[g]+self.price(v, g)
+                        key = d, rng.random()
+                        if d < 0 and key < best and self.fits(v, g) and self.allowed((v, g)):
+                            best, single = key, [(v, g)]
+            if not single:
+                for h in hot:
+                    for v in sorted(self.on[h]-self.stays):
+                        if monotonic() >= until:
+                            return
+                        for g in s.fits[v]:
+                            if g == h or g not in self.load:
+                                continue
+                            for u in self.on[g]-self.stays:
+                                if h not in s.fits[u]:
+                                    continue
+                                if self.price(v, g)+self.price(u, h) >= now[h]+now[g]:
+                                    continue
+                                d = (self.heat(h, [v], [u])-now[h]+self.heat(g, [u], [v])-now[g] +
+                                     self.price(v, g)+self.price(u, h))
+                                if d < best[0] and self.fits(v, g, u) and self.fits(u, h, v) and self.allowed((v, g), (u, h)):
+                                    best, single = (d, 0), [(v, g), (u, h)]
+            if not single:
+                return
+            self.put(*single)

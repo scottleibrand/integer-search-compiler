@@ -198,6 +198,45 @@ class Tape:
                 tight[f] = best[0][0], best[1]
         return bad, tight
 
+    def balance(self, load, end, cost):
+        """(Balance in a receipt, time steps that decide it). end has the final loads of the other resources."""
+        from .balance import report
+        m, steps, (tops, when) = self.m, set(), self.shares(load, end)
+        for k, aim in m.balance.items():
+            row = tops[1][k]
+            high = max(row.values())
+            steps |= {when[1][k, h] for h, x in row.items() if x == high or aim.target is not None and x > aim.target}
+        out = report(m, *tops, cost)
+        for k, row in out["resources"].items():
+            for at, side in zip(when, ("start", "end")):
+                t = at[k, row[side]["host"]]
+                if t is not None:
+                    row[side]["time_step"] = t
+        return out, steps-{None}
+
+    def shares(self, load, end):
+        """The highest share of each host per balanced resource, before and after, and the time step of each."""
+        m, back, tops, when = self.m, {name: r for r, name in self.names.items()}, [], []
+        for table, rest in (self.start, m.start), (load, end):
+            out, at = {}, {}
+            for k, aim in m.balance.items():
+                for h in m.hosts:
+                    best = Fraction(0), None
+                    for r in aim.of:
+                        if not m.capacity[h][r]:
+                            continue
+                        if r in back:
+                            xs = table[h, back[r]]
+                            x = max(xs)
+                            row = Fraction(x, self.cap[h, back[r]]), xs.index(x)
+                        else:
+                            row = Fraction(rest[h][r])/m.capacity[h][r] if rest else Fraction(0), None
+                        best = max(best, row, key=lambda x: x[0])
+                    out.setdefault(k, {})[h], at[k, h] = best
+            tops.append(out)
+            when.append(at)
+        return tops, when
+
     def busiest(self, load, hosts, resources):
         """The time step at which one of these hosts is fullest, or None."""
         best = None

@@ -139,12 +139,19 @@ class Model:
                 type(row) is dict and row and all(v in vms and name(h) and h in hosts
                 for v, h in row.items()) for row in self.forbidden), "invalid forbidden assignments")
         goal = snapshot.get("objective", {})
-        fields(goal, [], ["peak_resources", "peak_over"])
+        fields(goal, [], ["peak_resources", "peak_over", "balance", "min_gain"])
         self.peak_resources = goal.get("peak_resources", self.resources)
         require(names(self.peak_resources, self.resources) and self.peak_resources, "invalid peak_resources")
         over = goal.get("peak_over", "all_hosts")
         require(over in ("all_hosts", "changed_hosts"), "invalid peak_over")
         self.changed_only = over == "changed_hosts"
+        self.balance, self.min_gain = {}, Fraction(0)
+        require(("balance" in goal) == ("min_gain" in goal), "balance needs min_gain, the gain that one move has to be worth, and the other way around")
+        if "balance" in goal:
+            from .balance import read_aims
+            self.balance, self.min_gain = read_aims(goal["balance"], self.resources), number(goal["min_gain"])
+            require(not snapshot.get("pools"), "balance does not support pools")
+            require(not self.changed_only, "balance counts every host, so it does not support peak_over changed_hosts")
         policy = snapshot.get("existing_violations", "forbid")
         require(policy in ("forbid", "no_worse"), "invalid existing_violations")
         self.no_worse = policy == "no_worse"
@@ -415,6 +422,9 @@ def check(snapshot, plan):
         result["cost"] = cost
     if "objective" in snapshot:
         result["overall_peak"] = str(max(highest(rows, rows, m.resources) for rows in tables.values()))
+    if m.balance:
+        from .balance import report, tops
+        result["balance"] = report(m, tops(m, m.start), tops(m, loads), spent if "steps" in plan else cost)
     if m.optional:
         result["unplaced"] = [v for v in sorted(m.optional, key=lambda v: (-m.optional[v], v)) if v not in a]
     if m.soft:

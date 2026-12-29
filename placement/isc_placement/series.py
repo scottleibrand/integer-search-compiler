@@ -101,6 +101,12 @@ def at_steps(snapshot, steps=None):
     if "peak_resources" in snapshot.get("objective", {}):
         out["objective"] = snapshot["objective"] | dict(
             peak_resources=list(spread(dict.fromkeys(snapshot["objective"]["peak_resources"]))))
+    goal = snapshot.get("objective", {})
+    if "balance" in goal:       # The highest share at any time step counts.
+        aims = goal["balance"]
+        require(type(aims) is dict and all(type(x) is dict and type(x.get("of", [])) is list for x in aims.values()), "invalid balance")
+        out["objective"] = out["objective"] | dict(balance={
+            k: x | dict(of=list(spread(dict.fromkeys(x.get("of", [k]))))) for k, x in aims.items()})
     names = [k for r in hosts[next(iter(hosts))] for k in ([label(r, t, n) for t in steps] if r in series else [r])]
     require(len(set(names)) == len(names), "a resource name clashes with a time step")
     return out
@@ -252,6 +258,8 @@ def _receipt(snapshot, given, tape, until=float("inf"), brief=False):
             now = receipt["host_failures"][f].get("tightest")
             if now is None or share >= _share(now):
                 receipt["host_failures"][f]["tightest"] = row
+        if m.balance:
+            receipt["balance"], _ = tape.balance(load, receipt["loads"], receipt.get("sequence_cost", receipt.get("cost", receipt["moves"])))
     receipt.pop("loads")
     receipt.pop("loads_by_split", None)
     n = tape.n
@@ -379,6 +387,8 @@ def propose_series(snapshot, seconds=60, **options):
 
     def score(found):
         x = found["receipt"]
+        if m.balance:
+            return sum(weight[v] for v in x.get("unplaced", ())), Fraction(x["balance"]["value"]), x.get("cost", x["moves"])
         return sum(weight[v] for v in x.get("unplaced", ())), x.get("cost", x["moves"]), Fraction(x["peak"])
 
     def finish(result):
@@ -429,15 +439,28 @@ def propose_series(snapshot, seconds=60, **options):
         finally:
             spare = max(spare, monotonic()-began)
         checked += bool(receipt["moves"] or any(m.current.get(v) is None for v in plan["assign"]))
-        peak, proven = found["receipt"]["peak"], found.get("proven_optimal")
+        def height(x):
+            return x["balance"]["value"] if m.balance else x["peak"]
+        peak, proven = height(found["receipt"]), found.get("proven_optimal")
         now = found | dict(plan=plan, receipt=receipt, snapshot_sha256=digest(snapshot))
+        if m.balance:
+            if proven and height(receipt) == peak:
+                return finish(now)      # The best at these time steps, and no worse at the others.
+            if height(receipt) != peak:
+                unproved(now)
+                # Include the time steps that make the difference.
+                used |= tape.balance(tape.follow(entire)[1], None, 0)[1] if tape.supported else {
+                    x["time_step"] for row in receipt["balance"]["resources"].values() for x in row.values() if "time_step" in x}
+            if not best or score(now) < score(best):
+                best, good = now, plan
+            continue
         if best and (score(now), not proven) >= (score(best), not best.get("proven_optimal")):
             if not proven:
                 continue
             done = True
             break       # Equal but for the peak, and that is higher at a step that was left out.
         best, good = now, plan
-        if receipt["peak"] != peak:
+        if height(receipt) != peak:
             unproved(best)      # The peak was bounded at fewer time steps than it is measured at.
         elif proven:
             return finish(best)
@@ -463,14 +486,23 @@ def unproved(result):
     for row in result.get("objectives", ()):
         if row["name"] == "peak":
             row.update(value=result["receipt"]["peak"], proven=False)
+        elif row["name"] == "balance":
+            row.update(value=result["receipt"]["balance"]["value"], proven=False)
+        elif row["name"] == "cost" and "balance" in result["receipt"]:
+            row.update(at_least=None, proven=False)
 
 
 def replays(snapshot, plan, size=CHUNK):
     """Lean sources that together check the plan at every time step, size steps in each."""
     from .proof import replay
     plan = settle(snapshot, plan)
+    entire, shares = whole(snapshot, plan), None
+    if "balance" in snapshot.get("objective", {}):
+        tape = Tape(snapshot)
+        end = check(at_steps(snapshot, {0}), entire)["loads"]
+        shares = tape.shares(tape.follow(entire)[1], end)[0]
     for steps in chunks(snapshot, size):
-        yield replay(at_steps(snapshot, steps), whole(snapshot, plan))
+        yield replay(at_steps(snapshot, steps), entire, shares=shares)
 
 
 def nightly_series(snapshot, plan, spec, seconds=10):

@@ -458,6 +458,7 @@ def optimality(snapshot, plan, *, budget=200_000, seconds=30):
     search tries again among plans that have such an order. The list stops at
     the first objective without a proof.
     """
+    require("balance" not in snapshot.get("objective", {}), "Lean cannot prove yet that a plan has the best balance")
     m = Model(snapshot)
     weights, missed, cost, peak = objectives(snapshot, plan)
     views, until = Views(snapshot, m), monotonic()+seconds
@@ -505,11 +506,12 @@ def operations(c, steps):
             f'.put {c["vid"][step["vm"]]} {c["hid"][step["to"]]}' for step in steps]
 
 
-def replay(snapshot, plan=None, *, final=False):
+def replay(snapshot, plan=None, *, final=False, shares=None):
     """Lean source checking a plan, or without one, that every plan fails.
 
     Soft limits judge each move, so they need explicit steps unless final is
-    true. Then the source checks the final state alone and says so.
+    true. Then the source checks the final state alone and says so. For a
+    snapshot with some time steps only, shares has the highest shares of all.
     """
     m = Model(snapshot)
     if plan is None:
@@ -563,12 +565,66 @@ def replay(snapshot, plan=None, *, final=False):
         score = f'{receipt["moves"]} {peak.numerator} {peak.denominator} {receipt.get("cost", receipt["moves"])}'
         retired = array(map(hid.get, plan["retired"]))
         out += sample(c, assign, map(hid.get, plan["retired"]), trace, name)
+        ok = "(by decide +kernel)"
+        if m.balance:       # The balance needs this too.
+            ok = "accepted"
+            out += f"theorem accepted : quick sample {score} = true := by decide +kernel\n"
         out += f"""theorem {theorem} : fleet.Passes .{way} final {retired} ({trace}) {score} :=
-  Snapshot.passes {array(c["units"])} {new_loads(c)} {name} (by decide +kernel) (by kernel_rfl) (by decide +kernel)
+  Snapshot.passes {array(c["units"])} {new_loads(c)} {name} (by decide +kernel) (by kernel_rfl) {ok}
 #print axioms {theorem}
 """
     if m.failure:
         out = library(*CORE, "Failure") + out[len(library(*CORE)):] + survivals(m, plan, receipt, numbered)
+    if m.balance:
+        used = library(*CORE, "Failure") if m.failure else library(*CORE)
+        out = used + library("Balance") + out[len(used):] + balances(m, plan, receipt, numbered, trace, score.split(), shares)
+    return out
+
+
+def balances(m, plan, receipt, c, trace, score, whole):
+    """Lean source for the balance before and after the plan.
+
+    whole has the shares and value over all time steps, if this snapshot has some of them only.
+    """
+    from .balance import judge, tops
+    amount = lambda x: f"⟨{x.numerator},{x.denominator}⟩"
+    rational = lambda x: f"mkRat {x.numerator} {x.denominator}"
+    aims = array(f'⟨{amount(a.weight)},{maybe(None if a.target is None else amount(a.target))},{array(map(m.resources.index, a.of))}⟩'
+                 for a in m.balance.values())
+
+    def table(shares):
+        return array(array(rational(shares[k][h]) for h in m.hosts) for k in m.balance)
+    first = tops(m, m.start)
+    last = tops(m, {h: {r: Fraction(x) for r, x in row.items()} for h, row in receipt["loads"].items()})
+    retired = array(c["hid"][h] for h in plan["retired"])
+    out = sample(c, name="untouched") + f"""def aims : List Aim := {aims}
+def first : List (List Rat) := {table(first)}
+def last : List (List Rat) := {table(last)}
+theorem evened : fleet.Balances aims final {retired} ({trace}) first last :=
+  Snapshot.balances (m := {score[0]}) (n := {score[1]}) (d := {score[2]}) (k := {score[3]}) {array(c["units"])} untouched sample
+    (by decide +kernel) (by kernel_rfl) (by kernel_rfl) accepted (by decide +kernel)
+#print axioms evened
+"""
+    names = "first", "last"
+    if whole:
+        names = "firstOfAll", "lastOfAll"
+        for name, part, shares, every in zip(names, ("first", "last"), whole, (first, last)):
+            out += f"-- The highest shares at any time step. The other files show the same for the other time steps.\n"
+            out += f"def {name} : List (List Rat) := {table(shares)}\n"
+            out += f"theorem {name}Holds : below {part} {name} = true := by decide +kernel\n"
+            # A share that is reached here is not too high.
+            met = [(i, j) for i, k in enumerate(m.balance) for j, h in enumerate(m.hosts) if shares[k][h] == every[k][h]]
+            if met:
+                out += (f"theorem {name}Reached : ∀ p ∈ ({pairs(met)} : List (Nat × Nat)), ({part}[p.1]?.bind (·[p.2]?)) = "
+                        f"({name}[p.1]?.bind (·[p.2]?)) := by decide +kernel\n")
+        first, last = whole
+    for name, shares in zip(names, (first, last)):
+        out += f"theorem {name}Score : score aims {name} = {rational(judge(m.balance, shares)[0])} := by decide +kernel\n"
+    gain = judge(m.balance, first)[0]-judge(m.balance, last)[0]
+    paid = m.min_gain*receipt.get("sequence_cost", receipt.get("cost", receipt["moves"]))
+    if gain >= paid:
+        out += (f"/-- The score falls by at least the least gain times the move cost. -/\ntheorem pays : score aims {names[1]} + "
+                f"{rational(m.min_gain)} * {receipt.get('sequence_cost', receipt.get('cost', receipt['moves']))} ≤ score aims {names[0]} := by decide +kernel\n")
     return out
 
 

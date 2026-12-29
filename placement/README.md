@@ -331,6 +331,50 @@ them together cover the plan. How `host_load` turns into load that stays is comp
 Python and visible in the source. If no plan exists, one file for the steps used is enough. `--explain`,
 `--optimal` and `--nights` with `--lean` do not support series yet.
 
+### Evening out the load
+
+By default the search makes the fewest moves, and looks at the peak only among plans that cost the same.
+To move VMs for the sake of balance, say what to even out and how much one move has to gain:
+
+```json
+"objective": {
+  "balance": {"cpu": {"target": "0.6"}, "ram": {"weight": "0.5"}},
+  "min_gain": "0.01"
+}
+```
+
+The score of a resource is the share of capacity used on the fullest host. With a `target` it also counts
+how far each host is above that share, added up over all hosts. Without one, a host that cannot
+get any cooler hides whatever happens on the others. The scores add up, each times its `weight` (default 1).
+
+The search places as many optional VMs as it can, then minimizes the score plus `min_gain` times the
+move cost, then the move cost. So a plan has to lower the score by at least 0.01 per move here, which is one percent of a host's
+capacity, or nothing moves. That holds for the plan as a whole, not for each move. With 0, any gain is enough. `max_moves` also limits a plan. To see what
+more moves would buy, run the search with a few values of either. All other rules apply as before, including limits
+after every move, end limits and `host_failure`. A lower share on one host never excuses a broken limit on another.
+
+* `balance` in the receipt has the score at the `start` and `end`, the `price` of the moves, and the `value`, which is
+  `end` plus `price`. For each resource it has the peak and its host, and with a target the hosts that are above it and by how much in total.
+  A new VM raises the score, so `start` and `end` compare best without any.
+* A target is a goal, not a limit: the search returns the best plan it finds even if some hosts stay above it. To care
+  more about the fullest hosts, give one resource several entries, such as `"cpu70": {"of": ["cpu"], "target": "0.7"}`
+  next to `"cpu50": {"of": ["cpu"], "target": "0.5"}`. Then what is above 70% counts twice.
+* `objectives` lists `balance` where it otherwise has `peak`. Its bound `at_least` says how much better any plan could be.
+  A search of a large fleet rarely proves its plan best.
+* If time runs out before the search finds anything better than no moves, the status is `unknown`. "feasible"
+  with no moves and `proven_optimal` means that no plan is worth its moves.
+* With [time series](#loads-that-vary-over-time), the highest share of a host at any time step counts, also for the target.
+  `"of": ["read", "write"]` does the same for several resources: the highest of them counts.
+* The `peak` in a receipt still covers `peak_resources`. `balance` does not work with `pools` or `peak_over`.
+
+On synthetic fleets with 1,441 time steps, a target of 0.5 and a limit of 60 seconds, the highest CPU share fell from 91% to
+49% with 29 moves (11 hosts, 229 VMs), and from 91% to 51% with 61 moves (40 hosts, 600 VMs). The value of the first plan
+was within 4% of the bound. The second had no bound.
+
+`--lean` proves the shares of every host before and after the plan, the scores, and that the plan pays for its moves
+if it does. With time series each file has the shares at its own steps, and shows that they are at or below the
+highest ones overall. `--optimal` cannot prove yet that no plan has a better balance.
+
 ### Exchanges that cool busy hosts
 
 Moves between hosts are planned together, so exchanges among three or more hosts need no option.
@@ -444,7 +488,7 @@ the entire search. Callbacks should be deterministic, fast and free of side
 effects. A callback may run multiple times and its runtime cannot be interrupted.
 
 `proven_optimal` is true only if the solver finished and nothing was rounded.
-`objectives` lists `unplaced` (if any VM is optional), `cost` and `peak` in order, each
+`objectives` lists `unplaced` (if any VM is optional), `cost` and `peak` in order (or [`balance`](#evening-out-the-load) and `cost`), each
 with the plan's `value`, a bound `at_least` that no plan can beat, and `proven`
 when they are equal. `unplaced` is a score weighted by priority, which equals the number left
 out when priorities are equal. An `at_least` of null means unknown. It is null after
