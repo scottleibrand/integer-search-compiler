@@ -189,20 +189,26 @@ class Model:
                 rows[v][r] = self.before[v][r]*total/kept if kept else Fraction(0)
         return rows
 
-    def split(self, removed):
-        """Exact demand tables, one per way of sharing. Every one must fit. All pools share one way at a time."""
+    def overrides(self, removed, *, skip_invalid=False):
+        """Sparse changes to the base demand for each required redistribution."""
         rows = {s: self.shares(s, removed) for s in self.proportional}
         for s, row in rows.items():
+            if row is None and skip_invalid:
+                return []
             require(row is not None, f"no survivor of {s} carries load to share by")
         ways = [w for w in ("equal", "proportional") if any(w in own for own in self.splits.values())]
         tables = []
         for way in ways or ["equal"]:
-            demand = dict(self.demand)
+            demand = {}
             for s in rows:      # A pool with only one way uses it in both tables.
                 if way == "proportional" or "equal" not in self.splits[s]:
                     demand.update(rows[s])
             tables.append((way, demand))
         return tables
+
+    def split(self, removed):
+        """Exact demand tables, one per way of sharing. Every one must fit."""
+        return [(way, self.demand | changes) for way, changes in self.overrides(removed)]
 
     def excuse(self):
         """Starting loads, and the limits a final state must meet under the violation policy."""

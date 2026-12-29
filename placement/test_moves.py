@@ -142,7 +142,38 @@ class Search(unittest.TestCase):
         self.assertEqual(check(s, witness)["loads"]["a"]["ram"], "20/17")
         self.assertIsNone(shortage(s))
         self.assertNotEqual(certify(s)["status"], "infeasible")
-        self.assertEqual(propose(s)["plan"], witness)
+        r = propose(s)
+        self.assertEqual(r["plan"], witness)
+        self.assertTrue(r["proven_optimal"])
+        self.assertEqual(34*r["solver_bounds"]["peak"], 25*r["peak_scale"])
+
+    def test_changed_hosts_depend_on_split(self):
+        from isc_placement.solve import propose
+        s = dict(hosts=hosts(a=8, b=12, c=18), pools=dict(s=dict(remove=1, redistribute=["equal", "proportional"])),
+                 objective=dict(peak_over="changed_hosts"),
+                 vms=dict(x=vm(8, "a", ["a"]), y=vm(2, "b", ["b"]), z=vm(0, "c", ["c"])))
+        r = propose(s)
+        self.assertEqual((r["plan"]["removed"], r["receipt"]["peak"]), (["z"], "5/8"))
+        self.assertEqual(8*r["solver_bounds"]["peak"], 5*r["peak_scale"])
+
+    def test_mixed_pool_rules(self):
+        from isc_placement.solve import propose
+        # x takes 5 under both rules. y takes 6 equally or 3 proportionally.
+        # Neither x's raw load of 1 nor y's smaller share can justify capacity 10.
+        s = dict(hosts=hosts(a=10, b=15), pools=dict(
+            s=dict(remove=1, redistribute="proportional"),
+            t=dict(remove=1, redistribute=["equal", "proportional"])),
+            vms=dict(x=vm(1, "a", ["a"]), gone1=vm(4, "b", ["b"]),
+                     y=vm(3, "a", ["a"], service="t"), z=vm(9, "b", ["b"], service="t"),
+                     gone2=vm(0, "b", ["b"], service="t")))
+        for v in ("gone1", "gone2"):
+            s["vms"][v]["eligible"] = []
+        self.assertTrue(propose(s)["status"].startswith("infeasible"))
+        s["hosts"]["a"]["ram"] = 11
+        r = propose(s)
+        loads = r["receipt"]["loads_by_split"]
+        self.assertEqual([loads[k]["a"]["ram"] for k in ("equal", "proportional")], ["11", "8"])
+        self.assertEqual(r["receipt"]["peak"], "1")
 
     def test_ties_place_the_most(self):
         from isc_placement.solve import propose

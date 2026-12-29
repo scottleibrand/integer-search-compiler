@@ -141,7 +141,7 @@ class Search:
             step *= len(vs)+1
             require(step < BIG, "too many optional VMs at different priorities")
         self.scale = peak_scale or self.exact_scale()
-        self.exact = self.scale is not None and peak_scale is None and not m.proportional
+        self.exact = self.scale is not None and peak_scale is None
         self.scale = self.scale or ROUNDED
 
     def combos(self):
@@ -160,9 +160,9 @@ class Search:
         rows = []
         for groups in product(*choices):
             gone = {v for vs in groups for v in vs}
-            shares = [self.m.shares(s, gone) for s in pools]
-            if None not in shares:
-                rows.append((gone, {v: row for share in shares for v, row in share.items()}))
+            tables = self.m.overrides(gone, skip_invalid=True)
+            if tables:
+                rows.append((gone, tables))
         return rows
 
     def part(self, v, i, h):
@@ -180,6 +180,19 @@ class Search:
                 scale = lcm(scale, cap // gcd(d, cap))
             if scale * (len(m.vms)+2) >= BIG:
                 return None
+        if m.proportional:
+            # The raw shares alone do not determine a safe denominator.
+            # Exact when every possible survivor utilization fits the scale.
+            for i in self.goals:
+                r = m.resources[i]
+                caps = {m.capacity[h][r] for h in m.hosts if m.capacity[h][r]}
+                amounts = {row[r] for _, tables in self.removals for _, share in tables
+                           for row in share.values() if row[r]}
+                for cap in caps:
+                    for d in amounts:
+                        scale = lcm(scale, (d / cap).denominator)
+                        if scale * (len(m.vms)+2) >= BIG:
+                            return None
         return scale
 
     def voluntary(self, v):
@@ -283,7 +296,7 @@ class Search:
                                 model.add_implication(x[v, h], warm)
                         model.add(total([var for _, var in pairs], [c for c, _ in pairs]) <= room).only_enforce_if(warm)
                 cap = self.capacity[h][i]
-                if cap and i in self.goals and not relax:
+                if cap and i in self.goals and not relax and not m.proportional:
                     # Count each held VM exactly as it would in the wider model.
                     start = sum(ceil_div(d*self.scale, cap) for d in counted)
                     pairs = [(ceil_div(d*self.scale, cap), var) for d, var in pairs]
@@ -357,13 +370,11 @@ class Search:
                 elif h is not None:
                     gone += m.cost[v]
             model.add(cost >= gone+sum(sorted(leave.values())[:m.retire])-self.spared())
-        for _, share in self.removals:     # Proportional shares can exceed the lower bounds used above.
-            for h in m.hosts:
-                for i in self.goals:
-                    r, cap = m.resources[i], m.capacity[h][m.resources[i]]
-                    if cap:
-                        high = sum(share.get(v, m.demand[v])[r] for v in m.vms if h in options[v])/cap*self.scale
-                        top = max(top, ceil_div(high.numerator, high.denominator))
+        if m.proportional:
+            # Each actual scenario constrains its own exact total below.
+            # The raw pre-redistribution demands need not be a scenario.
+            top = max((ceil_div(self.limit[h][i]*self.scale, self.capacity[h][i])
+                       for h in m.hosts for i in self.goals if self.capacity[h][i]), default=0)
         require(top < BIG, "peak_scale is too large")
         self.highest = max(floor, top)
         peak = model.new_int_var(floor, self.highest, "peak")
@@ -385,7 +396,7 @@ class Search:
                     row.only_enforce_if(when)
         if self.m.proportional:
             require(not relax, "proportional pools cannot be relaxed")
-            self.proportional(model, x, fixed, off, peak, touched)
+            self.proportional(model, x, fixed, peak, until)
         missed = model.new_int_var(0, sum(self.weight.values()), "unplaced")
         model.add(missed == sum(w for v, w in self.weight.items() if v in fixed and fixed[v] is None) + total(
             [x[v, None] for v in self.weight if (v, None) in x],
@@ -441,10 +452,10 @@ class Search:
                 model.add(sum(d*(1-gone.get((u, rounds-1), 0)) for d, u in zip(old, homes[h]) if d) +
                           sum(d*var for d, (_, var) in zip(new, here) if d) <= room)
 
-    def proportional(self, model, x, fixed, off, peak, touched):
+    def proportional(self, model, x, fixed, peak, until):
         """Limits and peak once survivors take load in proportion to their own, for each choice of removed VMs."""
         m, picks = self.m, []
-        members = {v for gone, share in self.removals for v in (*gone, *share)}
+        touched = {}
         homes = {h: [] for h in m.hosts}     # Pools rule out kept load, so residents need no base.
         for (v, h) in x:
             if h is not None:
@@ -452,7 +463,7 @@ class Search:
         for v, h in fixed.items():
             if h is not None:
                 homes[h].append((v, 1))
-        for gone, share in self.removals:
+        for gone, tables in self.removals:
             pick = model.new_bool_var("")
             picks.append(pick)
             for v in gone:
@@ -463,38 +474,39 @@ class Search:
                     model.add_implication(pick, x[v, None])
                 else:
                     model.add(pick == 0)
-            for h, here in homes.items():
-                if not any(v in members for v, _ in here):
-                    continue
-                when = [pick]
-                if m.changed_only:
-                    if h not in touched:
-                        touched[h] = model.new_bool_var("")
-                        for v in m.vms:     # Any arrival or departure.
-                            stays = 1 if fixed.get(v) == h else x.get((v, h), 0)
-                            if m.current[v] == h:
-                                model.add(touched[h] >= 1-stays)
-                            else:
-                                model.add(touched[h] >= stays)
-                    for v, var in here:
-                        if v in share and share[v] != m.before[v]:
-                            model.add(touched[h] >= var+pick-1)
-                    when.append(touched[h])
-                for i, r in enumerate(m.resources):
-                    row = [(share.get(v, m.demand[v])[r], var) for v, var in here]
-                    row = [(c, var) for c, var in row if c]
-                    cap = m.capacity[h][r]
-                    for most, lits, ticks in ((m.limit[h][r], [pick], False), (cap, when, True)):
-                        if not row or (ticks and (not cap or i not in self.goals)):
-                            continue
-                        den = lcm(most.denominator, *(c.denominator for c, _ in row))
-                        nums = [int(c*den)*(self.scale if ticks else 1) for c, _ in row]
-                        size = int(most*den)
-                        g = gcd(*nums, size) or 1
-                        top = self.highest if ticks else 1
-                        require((sum(nums)+size*top)//g < BIG, "a proportional split is too large for CP-SAT")
-                        load = sum(n//g*var for n, (_, var) in zip(nums, row))
-                        model.add(load <= size//g*(peak if ticks else 1)).only_enforce_if(lits)
+            for way, share in tables:
+                for h, here in homes.items():
+                    if monotonic() >= until:
+                        raise TimeoutError
+                    when = [pick]
+                    if m.changed_only:
+                        # The same resident can change size in only one scenario.
+                        # A shared flag would charge the other scenario's peak too.
+                        if (way, h) not in touched:
+                            flag = touched[way, h] = model.new_bool_var("")
+                            for v in m.vms:
+                                stays = 1 if fixed.get(v) == h else x.get((v, h), 0)
+                                model.add(flag >= (1-stays if m.current[v] == h else stays))
+                        flag = touched[way, h]
+                        for v, var in here:
+                            if share.get(v, m.demand[v]) != m.before[v]:
+                                model.add(flag >= var+pick-1)
+                        when.append(flag)
+                    for i, r in enumerate(m.resources):
+                        row = [(share.get(v, m.demand[v])[r], var) for v, var in here]
+                        row = [(c, var) for c, var in row if c]
+                        cap = m.capacity[h][r]
+                        for most, lits, ticks in ((m.limit[h][r], [pick], False), (cap, when, True)):
+                            if not row or (ticks and (not cap or i not in self.goals)):
+                                continue
+                            den = lcm(most.denominator, *(c.denominator for c, _ in row))
+                            nums = [int(c*den)*(self.scale if ticks else 1) for c, _ in row]
+                            size = int(most*den)
+                            g = gcd(*nums, size) or 1
+                            top = self.highest if ticks else 1
+                            require((sum(nums)+size*top)//g < BIG, "a proportional split is too large for CP-SAT")
+                            load = sum(n//g*var for n, (_, var) in zip(nums, row))
+                            model.add(load <= size//g*(peak if ticks else 1)).only_enforce_if(lits)
         model.add_exactly_one(picks) if picks else model.add_bool_or([])
 
     def changes(self, v, h):
@@ -509,6 +521,11 @@ class Search:
     def rank(self, plan):
         """Use the same three objectives as CP-SAT, even on the rounded path."""
         a, m = plan["assign"], self.m
+        missed = sum(w for v, w in self.weight.items() if v not in a)
+        cost = sum(m.cost[v] for v, h in a.items() if m.current[v] not in (None, h))
+        if m.proportional:
+            peak = Fraction(check(m.snapshot, plan)["peak"])*self.scale
+            return missed, cost, ceil_div(peak.numerator, peak.denominator)
         selected = set(changed(m, a)) if m.changed_only else None
         loads = {}
         for v in m.vms:
@@ -521,12 +538,7 @@ class Search:
                     cap = self.capacity[host][i]
                     if d and cap and (selected is None or host in selected):
                         loads[host, i] = loads.get((host, i), 0) + ceil_div(d*self.scale, cap)
-        if self.m.proportional:
-            peak = Fraction(check(m.snapshot, plan)["peak"])*self.scale
-            loads[None] = ceil_div(peak.numerator, peak.denominator)
-        return (sum(w for v, w in self.weight.items() if v not in a),
-                sum(m.cost[v] for v, h in a.items() if m.current[v] not in (None, h)),
-                max(loads.values(), default=0))
+        return missed, cost, max(loads.values(), default=0)
 
     def gaps(self, plan, receipt, status, bounds):
         """Each objective in order: the plan's value, the best any plan could reach, and whether they are proved equal.
@@ -545,6 +557,8 @@ class Search:
                 elif low is not None:
                     # Each VM can round up once for its load, and once for a kept share.
                     slack = 0 if self.exact else len(self.m.vms)*(1+bool(self.m.sticky))
+                    if self.m.proportional and not self.exact:
+                        slack = 1    # Only the host total rounds up.
                     low = min(value, Fraction(max(0, low-slack), self.scale))
             elif status == "OPTIMAL":
                 low = value
