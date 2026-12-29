@@ -1,14 +1,18 @@
 """Lean proofs that use move limits per service, partial credit, soft limits, pool shares, move order and raised limits."""
+from concurrent.futures import ThreadPoolExecutor
 from itertools import permutations
 from random import Random
 from unittest.mock import patch
 import importlib.util
+import re
 import shutil
 import unittest
 
 from isc_placement import check
 from isc_placement.optimal import Bounder
-from isc_placement.proof import (explanation, library, minimum, numbers, optimality, refutation, replay, unordered)
+from isc_placement import proof
+from isc_placement.proof import (CORE, SEARCH, explanation, library, minimum, numbers, optimality, refutation, replay,
+                                 unordered)
 from isc_placement.refute import script
 from test_moves import go
 from test_optimal import plans
@@ -30,8 +34,7 @@ TRADE = (dict(hosts=hosts(a=7, b=7, c=4), vms=dict(
 
 def body(source):
     """Drop the library a proof starts with."""
-    for names in (("Placement", "Refute", "Optimal"), ("Placement", "Refute", "Fewest"), ("Placement", "Refute"),
-                  ("Placement",)):
+    for names in ((*SEARCH, "Optimal"), (*SEARCH, "Fewest"), SEARCH, CORE):
         if source.startswith(library(*names)):
             return source[len(library(*names)):].replace("\nopen Placement\n", "")
     raise AssertionError("unknown library")
@@ -39,9 +42,25 @@ def body(source):
 
 def together(*sources):
     """One Lean file with the library once."""
-    lib = library("Placement", "Refute", "Optimal", "Fewest")
+    lib = library(*SEARCH, "Optimal", "Fewest")
     return lib + "\nopen Placement\n" + "".join(
         f"namespace T{i}\n{body(x)}\nend T{i}\n" for i, x in enumerate(sources))
+
+
+def forged(make, true, false):
+    """The Lean source for one snapshot, but with the search results and score of another."""
+    seen, names = [], ("script", "bound", "check")
+
+    def spy(f):
+        def call(*args, **kwargs):
+            seen.append(f(*args, **kwargs))
+            return seen[-1]
+        return call
+    with patch.multiple(proof, **{n: spy(getattr(proof, n)) for n in names}):
+        make(true)
+    results = iter(seen)
+    with patch.multiple(proof, **{n: lambda *args, **kwargs: next(results) for n in names}):
+        return make(false)
 
 
 class Search(unittest.TestCase):
@@ -55,11 +74,10 @@ class Search(unittest.TestCase):
         for _ in range(250):
             s = extend(rng, fleet(rng))
             soft = {k: s.pop(k) for k in ("soft_limits", "hard_limits") if k in s}
-            rough = any("proportional" in row["redistribute"] for row in s["pools"].values())
             good = list(plans(s))
             proof = refutation(s)
             self.assertFalse(proof and good, s)
-            if not good and not rough:
+            if not good:
                 note("none", proof)
             if soft and good:
                 self.assertIsNone(refutation(s | soft))
@@ -124,7 +142,7 @@ class Search(unittest.TestCase):
         for _ in range(150):
             s = extend(rng, fleet(rng))
             s.pop("soft_limits", None), s.pop("hard_limits", None)
-            if "proportional" in str(s["pools"]):
+            if "proportional" in str(s["pools"]):       # explain refuses these
                 continue
             r = explain(s, 10)
             n = len(r.get("raise_limits", ()))
@@ -140,20 +158,29 @@ class Search(unittest.TestCase):
 @unittest.skipUnless(shutil.which("lean"), "requires Lean")
 class Kernel(unittest.TestCase):
     def verify(self, good, altered):
-        """Lean accepts every source, and rejects each alteration (index, old text, new text)."""
-        run = lean(together(*good))
-        self.assertEqual(run.returncode, 0, run.stdout+run.stderr)
-        self.assertNotIn("sorryAx", run.stdout)
+        """Lean accepts every source. It rejects every altered one, given as source or as (index, old text, new text)."""
         text = []
-        for i, old, new in altered:
+        for row in altered:
+            if type(row) is str:
+                text.append(body(row))
+                continue
+            i, old, new = row
             source = body(good[i])
             self.assertEqual(source.count(old), 1, (i, old, source))
             text.append(source.replace(old, new))
-        lib = library("Placement", "Refute", "Optimal", "Fewest") + "\nopen Placement\n"
-        run = lean(lib + "".join(f"namespace T{i}\n{x}\nend T{i}\n" for i, x in enumerate(text)))
+        source = library(*SEARCH, "Optimal", "Fewest") + "\nopen Placement\n"
+        ends = []
+        for i, x in enumerate(text):
+            source += f"namespace T{i}\n{x}\nend T{i}\n"
+            ends.append(source.count("\n"))
+        with ThreadPoolExecutor(2) as pool:
+            accepted, run = pool.map(lean, [together(*good), source])
+        self.assertEqual(accepted.returncode, 0, accepted.stdout+accepted.stderr)
+        self.assertNotIn("sorryAx", accepted.stdout)
         self.assertNotEqual(run.returncode, 0)
-        for i in range(len(text)):      # Each one fails, not only the first.
-            self.assertRegex(run.stdout, rf"(?s)T{i}\.\w+' depends on axioms: \[[^\]]*sorryAx")
+        lines = map(int, re.findall(r"\.lean:(\d+):\d+: error", run.stdout))
+        failed = {next(i for i, end in enumerate(ends) if line <= end) for line in lines}
+        self.assertEqual(failed, set(range(len(text))))     # Each one fails, not only the first.
 
     def test_steps(self):
         soft = dict(hosts=hosts(s=100, t=100, d=100), soft_limits=dict(d=dict(ram=60)), departure_credit=dict(ram="0.75"),
@@ -161,10 +188,15 @@ class Kernel(unittest.TestCase):
                         here=vm(45, "d"), a=vm(20, "s", service="web"), b=vm(10, "s"), rest=vm(60, "s"),
                         c=vm(10, "t", service="web"), other=vm(69, "t")))
         at = dict(here="d", a="d", b="s", rest="s", c="d", other="t")
-        good = replay(soft, dict(assign=at, retired=[], steps=[go("a", "d"), go("c", "d")]))
+        def steps(s):
+            return replay(s, dict(assign=at, retired=[], steps=[go("a", "d"), go("c", "d")]))
+        good = steps(soft)
         half = dict(hosts=hosts(a=10, b=14), departure_credit=dict(ram="0.5"),
                     vms=dict(x=vm(8, "a"), y=vm(6, "b", ["b"]), n=vm(6, eligible=["a"])))
-        tight = replay(half, dict(assign=dict(x="b", y="b", n="a"), retired=[]))
+
+        def trade(s):
+            return replay(s, dict(assign=dict(x="b", y="b", n="a"), retired=[]))
+        tight = trade(half)
         pool = dict(hosts=hosts(a=8, b=6, c=7), pools=dict(web=dict(remove=1, redistribute=["equal", "proportional"])),
                     vms=dict(x=vm(6, "a", service="web"), y=vm(3, "b", service="web"), z=vm(3, "c", service="web")))
         plan = dict(assign=dict(x="a", y="b"), removed=["z"], retired=[])
@@ -173,13 +205,17 @@ class Kernel(unittest.TestCase):
         self.assertEqual(check(pool, plan)["peak_by_split"], dict(equal="1", proportional="1"))
         cool = dict(hosts=hosts(s=100, d=100), soft_limits=dict(d=dict(ram=60)),
                     vms=dict(here=vm(45, "d"), a=vm(15, "s")))
-        full = replay(cool, dict(assign=dict(here="d", a="d"), retired=[], steps=[go("a", "d")]))
+
+        def fill(s):
+            return replay(s, dict(assign=dict(here="d", a="d"), retired=[], steps=[go("a", "d")]))
+        full = fill(cool)
         self.verify([good, tight, shares, full], [
-            (0, "[(1,2)]", "[(1,1)]"),              # moves of web
-            (3, "some (60,100)⟩", "some (59,100)⟩"),            # soft limit of d, just met from a cooler host
-            (0, "⟨1,0,400,", "⟨1,0,260,"),          # hard limit of d, just met
-            (1, "⟨1,0,20,", "⟨1,0,19,"),            # half credit
-            (2, ".proportional⟩", ".equal⟩")])      # shares
+            forged(steps, soft, soft | dict(max_moves_by_service=dict(web=1))),
+            forged(fill, cool, cool | dict(soft_limits=dict(d=dict(ram=59)))),      # just met from a cooler host
+            forged(steps, soft, soft | dict(hard_limits=dict(d=dict(ram=65)))),     # just met
+            forged(trade, half, half | dict(hosts=hosts(a="9.5", b=14))),           # half credit
+            (2, "[.equal,.proportional]⟩]", "[.equal]⟩]"),
+            (1, "⟨1,0,20,", "⟨1,0,24,")])           # a wrong translation of the snapshot
 
     def test_proofs(self):
         caps = dict(hosts=hosts(a=9, b=9), max_moves_by_service=dict(web=1), vms=dict(
@@ -188,9 +224,33 @@ class Kernel(unittest.TestCase):
                     vms=dict(x=vm(8, "a"), n=vm(6, eligible=["a"])))
         self.assertEqual(script(numbers(caps))[-1], ".stop (.group 1 1)")
         self.verify([refutation(caps), refutation(kept), unordered(SWAP), unordered(DEAD_END), optimality(*TRADE)[0]], [
-            (0, "[(1,1)]", "[(1,2)]"), (1, "⟨1,0,18,", "⟨1,0,20,"), (2, "⟨1,0,10,", "⟨1,0,12,"),
-            (3, "⟨2,0,7,", "⟨2,0,8,"),
-            (4, "Cheapest sample weights 0 3 true", "Cheapest sample weights 0 3 false")])
+            forged(refutation, caps, caps | dict(max_moves_by_service=dict(web=2))),
+            forged(refutation, kept, kept | dict(hosts=hosts(a=10, b=20))),
+            forged(unordered, SWAP, SWAP | dict(hosts=hosts(a=12, b=10, c=99))),
+            forged(unordered, DEAD_END, DEAD_END | dict(hosts=hosts(a=5, b=8, c=5))),
+            (4, "Cheapest weights 0 3 true", "Cheapest weights 0 3 false"),
+            (0, "⟨1,0,9,", "⟨1,0,0,")])             # a wrong translation of the snapshot
+
+    def test_choices(self):
+        """Proportional shares that need one proof per choice of removed VMs."""
+        web = dict(web=dict(remove=1, redistribute="proportional"))
+        s = dict(hosts=hosts(a=10, b=7), pools=web, vms=dict(
+            x=vm("4.5", "a", service="web"), y=vm(3, "b", service="web"), z=vm(2, "b", service="web"), n=vm("2.5", "a")))
+        plan = dict(assign=dict(x="a", y="b", n="a"), removed=["z"], retired=[])
+        self.assertEqual(check(s, plan)["peak"], "41/50")
+        source, proved, _ = optimality(s, plan)
+        self.assertEqual(proved, ["unplaced", "cost", "peak"])
+        tight = s | dict(hosts=hosts(a=6, b=5))
+        # Someone has to stay who carries load, so x cannot go.
+        zero = dict(hosts=hosts(a=4), pools=web, vms=dict(x=vm(5, "a", service="web"), y=vm(0, "a", service="web")))
+        none, idle = refutation(tight), refutation(zero)
+        self.assertIn("[view0,view1,view2]", none)
+        self.assertIn("[view0]", idle)
+        self.verify([source, none, idle], [
+            (0, " 41 50 false :=", " 42 50 false :="),
+            forged(refutation, tight, tight | dict(hosts=hosts(a=6, b=9))),
+            (1, "[view0,view1,view2]", "[view0,view1]"),
+            (2, "[⟨0,1⟩]", "[⟨1,1⟩]")])
 
     @unittest.skipUnless(HAS_SOLVER, "requires solve extra")
     def test_fewest(self):
@@ -201,7 +261,7 @@ class Kernel(unittest.TestCase):
         self.assertEqual(len(r["raise_limits"]), 3)
         source, proved = explanation(s, r)
         self.assertTrue(proved)
-        self.verify([source], [(0, "Fewest original 3", "Fewest original 4")])
+        self.verify([source], [(0, "fleet.Fewest 3", "fleet.Fewest 4")])
 
     def test_random(self):
         rng, sources = Random(33), []

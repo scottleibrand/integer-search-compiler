@@ -44,10 +44,10 @@ example : accept { sample with jobs := sample.jobs.map (fun j => { j with option
         ]
         chunks = []
         for i, (snapshot, plan, negative) in enumerate(cases):
-            pre, sep, data = replay(snapshot, plan).partition("def sample : Case")
+            pre, sep, data = replay(snapshot, plan).partition("-- snapshot")
             self.assertTrue(sep)
             if not chunks:
-                chunks.append(pre.split("-- snapshot")[0])
+                chunks.append(pre)
             chunks.append(f"namespace Test{i}\n{sep}{data}{negative}\nend Test{i}\n")
         with tempfile.TemporaryDirectory() as d:
             case = Path(d)/"Policies.lean"
@@ -75,8 +75,8 @@ class PolicyReplay(unittest.TestCase):
         pool = dict(hosts=hosts(a=8, b=6, c=7), pools=dict(s=dict(remove=1, redistribute=["equal", "proportional"])),
                     vms=dict(x=vm(6, "a"), y=vm(3, "b"), z=vm(3, "c")))
         removed = dict(assign=dict(x="a", y="b"), retired=[], removed=["z"])
-        # No VM moves, so the cost is least. Peaks are not compared across splits.
-        self.assertEqual(optimality(pool, removed)[1:], (["unplaced", "cost"], False))
+        # No VM moves, so the cost is least. Removing z rather than y or x gives the lowest peak.
+        self.assertEqual(optimality(pool, removed)[1:], (["unplaced", "cost", "peak"], False))
 
         # The changed rules keep the original assignment and score.
         # Lean must reject each one independently of the Python parser.
@@ -109,7 +109,7 @@ example : accept { sample with moveCaps := [(1,1)] } 0 3 4 0 = false := by decid
         ]
         chunks = []
         for i, (snapshot, plan, negative) in enumerate(cases):
-            pre, sep, data = replay(snapshot, plan).partition("def sample : Case")
+            pre, sep, data = replay(snapshot, plan).partition("-- snapshot")
             if not chunks:
                 chunks.append(pre)
             chunks.append(f"namespace Test{i}\n{sep}{data}{negative}\nend Test{i}\n")

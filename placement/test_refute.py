@@ -109,14 +109,14 @@ end Real
         self.assertEqual(run.returncode, 0, run.stdout+run.stderr)
         self.assertNotIn("sorryAx", run.stdout)
         # And a false certificate cannot be forced through the theorem.
-        bad = first.replace("def script : List (Item Reason) :=\n  [", "def script : List (Item Reason) :=\n  [.stop (.hosts []),")
+        bad = first.replace("def script0 : List (Item Reason) :=\n  [", "def script0 : List (Item Reason) :=\n  [.stop (.hosts []),")
         self.assertNotEqual(bad, first)
         run = lean(bad)
         self.assertNotEqual(run.returncode, 0)
         self.assertIn("false", run.stdout+run.stderr)
 
     def test_replay_prefers_the_full_statement(self):
-        self.assertIn("NoPlan sample", replay(CASES["room"][0]))
+        self.assertIn("fleet.NoPlan", replay(CASES["room"][0]))
         with patch("isc_placement.proof.refutation", return_value=None):
             self.assertIn("impossibleDistribution", replay(CASES["limit"][0]))
         with self.assertRaisesRegex(ValueError, "no proof found"):

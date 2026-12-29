@@ -1,4 +1,4 @@
-import Std
+import Lean
 
 namespace Placement
 -- Positive host IDs. Zero denotes an absent source or destination.
@@ -31,6 +31,7 @@ inductive Share where
   | equal
   | proportional
   | any
+  deriving DecidableEq
 
 structure Pool where
   id : Nat

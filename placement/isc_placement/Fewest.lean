@@ -4,26 +4,6 @@ out every relaxation that leaves those alone. So one of them has to be raised,
 and the walk continues below each. -/
 namespace Placement
 
-/-- What one raise applies to. A service cap covers every host. -/
-inductive Key where
-  | capacity (host dim : Nat)
-  | count (dim : Nat)
-  | moves
-  | group (g : Nat)
-  deriving DecidableEq
-
-def keyOf (l : Limit) : Key := if l.physical then .capacity l.host l.dim else .count l.dim
-
-def Case.raise (c : Case) (up : Key → Nat) : Case :=
-  { c with
-    limits := c.limits.map fun l => { l with cap := l.cap + up (keyOf l) }
-    maxMoves := c.maxMoves.map (· + up .moves)
-    moveCaps := c.moveCaps.map fun p => (p.1, p.2 + up (.group p.1)) }
-
-/-- No plan exists after raising fewer than n limits. -/
-def Fewest (c : Case) (n : Nat) : Prop :=
-  ∀ (up : Key → Nat) (raised : List Key), raised.length < n → (∀ k, k ∉ raised → up k = 0) → NoPlan (c.raise up)
-
 /-- Keep only the limits in ks. The others stay in place as rows that nothing uses. -/
 def Case.cite (c : Case) (ks : List Key) : Case :=
   { c with
@@ -118,15 +98,22 @@ theorem climb_sound (g : Good (c.raise up) f ret) {raised : List Key} (rest : �
           exact Decidable.byContradiction fun a => w ⟨k, hk, a⟩
       · contradiction
 
-theorem fewest {c : Case} {n : Nat} {es : List Cited} (h : climbs c n es = true) : Fewest c n := by
-  intro up raised few rest f ret g
+/-- No plan exists after raising fewer than n limits, by any amounts. -/
+def Snapshot.Fewest (s : Snapshot) (n : Nat) : Prop :=
+  ∀ ks : List Key, ks.length < n → ∀ f ret, ¬ s.Works ks (fun _ => True) f ret
+
+theorem Snapshot.fewest {s : Snapshot} {n : Nat} (cv : Cover) (ok : s.covers cv = true)
+    (h : ∀ v ∈ cv.views, ∃ es, climbs (v.case s) n es = true) : s.Fewest n := by
+  intro ks few f ret w
+  obtain ⟨v, hv, _, u, q, _, up, z, g, _, k⟩ := covered ok w
+  obtain ⟨es, h⟩ := h v hv
   unfold climbs at h
   split at h
   · rename_i e
-    have := climb_sound g rest e (by simp) (by simp)
+    have := climb_sound (k.good g hosts_pos) (fun k a => lift_zero _ _ (z k a)) e (by simp) (by simp)
     simp only [List.length_nil] at this
     omega
   · contradiction
 
-#print axioms fewest
+#print axioms Snapshot.fewest
 end Placement

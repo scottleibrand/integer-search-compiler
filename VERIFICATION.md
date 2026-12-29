@@ -69,21 +69,23 @@ their existing mathematical guarantees. [Usage and limits](examples/runtime/READ
 ## Placement plans
 
 The [placement checker](placement/README.md#optional-lean-replay) has its own
-proofs, all on Lean's standard library.
+proofs, none of which need Mathlib.
 
 | Model | What Lean establishes | Evidence specific to a snapshot |
 |---|---|---|
 | [Placement](placement/isc_placement/Placement.lean) | The executable checker accepts exactly the plans that satisfy every final-state rule with the stated moves, cost and peak. Steps are replayed under capacity, soft and hard limits | One plan per way of sharing pools, with its explicit steps if given |
-| [Refute](placement/isc_placement/Refute.lean) | An accepted script rules out every destination and every choice of retired hosts | One script for the whole snapshot |
-| [Optimal](placement/isc_placement/Optimal.lean) | No plan leaves less weight unplaced, or ties and costs less, or ties again with a lower peak. If needed, only among plans with a direct order of moves. Or no plan has such an order | One script per objective |
-| [Fewest](placement/isc_placement/Fewest.lean) | Raising fewer limits than stated, however far, never allows a plan | One refutation per set of lifted limits |
+| [Snapshot](placement/isc_placement/Snapshot.lean) | Amounts, departure credit, service counts, soft limits and pool shares follow from the snapshot as stated | The snapshot with numbers for names, and units that make every amount whole |
+| [Refute](placement/isc_placement/Refute.lean) | An accepted script rules out every destination and every choice of retired hosts | One script per case |
+| [Cover](placement/isc_placement/Cover.lean) | Every plan of the snapshot, in any units, is a plan of some searched case, with the same cost and no higher peak | The cases, one per choice of removed VMs if proportional shares need it |
+| [Optimal](placement/isc_placement/Optimal.lean) | No plan leaves less weight unplaced, or ties and costs less, or ties again with a lower peak. If needed, only among plans with a direct order of moves. Or no plan has such an order | One script per objective and case |
+| [Fewest](placement/isc_placement/Fewest.lean) | Raising fewer limits than stated, however far, never allows a plan | One refutation per set of lifted limits and case |
 | [Bounds](placement/isc_placement/Bounds.lean) | A threshold bounds the weight of any set of retired hosts from below | Resident and forced weights supplied by Python |
 | [Packing](placement/isc_placement/Packing.lean) | Item prices bound the number of identical hosts from below | Prices and normalized demands |
 | [Components](placement/Components.lean) | Independent groups of moves can be ordered separately | None. The Python partition is trusted |
 
-The first four share one numeric translation of the snapshot, which remains
-trusted together with JSON parsing. Not covered by Lean: optimality
-where the search finds no script, the least peak with proportional pools, the
+The first six share one numbered statement of the snapshot. Python is trusted to
+write it from the JSON, including defaults and priority weights. Not covered by Lean: claims
+where the search finds no script, conflicts that need two ways of sharing a pool at once, the
 effect of soft limits on claims about all plans, swaps and detours when no direct
 order exists, the relative-increase tie break of `--explain`, callbacks, and the
 destination elimination in [certify](placement/isc_placement/certify.py). Those rely on CP-SAT or Python

@@ -10,7 +10,6 @@ from isc_placement.optimal import Bounder
 from isc_placement.proof import optimality
 from test_options import judge, sample as fleet
 from test_policies import hosts, vm
-from test_refute import lean
 
 HAS_SOLVER = importlib.util.find_spec("ortools")
 
@@ -60,22 +59,21 @@ class Optimal(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("lean"), "requires Lean")
     def test_kernel(self):
+        from test_rules import Kernel
         s = dict(hosts=hosts(a=10, b=10, c=10), retire=1, vms=dict(
             p=vm(4, "a", move_cost=3), q=vm(4, "b", move_cost=2), r=vm(4, "c", move_cost=5),
             n=vm(2), o=vm(9, optional=True, priority=1)))
         plan = dict(assign=dict(p="a", q="a", r="c", n="c"), retired=["b"])
         source, proved, _ = optimality(s, plan)
         self.assertEqual(proved, ["unplaced", "cost", "peak"])
-        run = lean(source)
-        self.assertEqual(run.returncode, 0, run.stdout+run.stderr)
-        self.assertNotIn("sorryAx", run.stdout)
         # A bound one step too strong must fail even with the same script.
-        for old, new in ((" 1 2 false :=\n  cheapest", " 1 3 false :=\n  cheapest"),
+        altered = []
+        for old, new in ((" 1 2 false :=\n  Snapshot.cheapest", " 1 3 false :=\n  Snapshot.cheapest"),
                          (" 1 2 4 5 false :=", " 1 2 5 5 false :="),
-                         ("Cheapest sample weights 1 2", "Cheapest sample weights 2 2")):
+                         ("Cheapest weights 1 2", "Cheapest weights 2 2")):
             self.assertEqual(source.count(old), 1, old)
-            run = lean(source.replace(old, new))
-            self.assertNotEqual(run.returncode, 0, new)
+            altered.append((0, old, new))
+        Kernel.verify(self, [source], altered)
 
     def test_second_best(self):
         s = dict(hosts=hosts(a=10, b=10), vms=dict(p=vm(4, "a"), q=vm(4, "b")))

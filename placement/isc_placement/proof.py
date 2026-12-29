@@ -1,6 +1,7 @@
 """Generate numeric Lean replay files. Never interpolate input names into code."""
 from fractions import Fraction
-from math import lcm
+from itertools import combinations, product
+from math import comb, lcm, prod
 from pathlib import Path
 from time import monotonic
 from . import Model, check, digest, require
@@ -18,29 +19,23 @@ def flag(b):
 
 
 def numbers(snapshot, m=None, way=None, demand=None):
-    """The snapshot as the numeric Case that Lean reads.
+    """The snapshot as the numeric Case that Lean reads, in whole units.
 
-    Without a way to share pools it is the case before any plan is chosen. A
-    proportional split is not known then, so demand is each member's own load,
-    which its share never falls below. Rules left out that way, and rules about
-    the order of moves, are listed under "omitted". A proof that no plan meets
-    the weaker rules still covers the snapshot.
+    `way` is how pools share their load where the snapshot asks for several, and
+    demand the resulting table. Without a table each member of a proportional
+    pool keeps its own load, because its share is unknown until the removed VMs
+    are, and never falls below that load.
     """
     m = m or Model(snapshot)
-    demand = demand or m.demand
     hid = {h: i+1 for i, h in enumerate(sorted(m.capacity))}
     vid = {v: i for i, v in enumerate(m.vms)}
     services, watched = sorted(m.caps), {k: i+1 for i, k in enumerate(sorted(m.move_caps))}
     pools = {k: i+1 for i, k in enumerate(sorted(m.pools))}
+    share = {k: way if way in ways else ways[0] for k, ways in m.splits.items()}
+    demand = demand or {v: (m.before if share.get(m.service[v]) == "proportional" else m.demand)[v] for v in m.vms}
     soft = [{r: x} for table in (m.soft, m.hard) for row in table.values() for r, x in row.items()]
     rows = [*m.capacity.values(), *m.before.values(), *demand.values(), *soft]
     unit = {r: lcm(*(row[r].denominator for row in rows if r in row)) for r in m.resources}
-
-    def share(k):
-        ways = m.splits[k]
-        return (way if way in ways else ways[0]) if way else "equal" if "equal" in ways else "any"
-    omitted = ["soft_limits"]*bool(m.soft) + ["proportional_pools"]*any(
-        way is None and "proportional" in m.splits[k] for k in pools)
 
     def quantities(v, table):
         return ([int(table[v][r]*unit[r]) for r in m.resources] +
@@ -63,11 +58,150 @@ def numbers(snapshot, m=None, way=None, demand=None):
         for i, k in enumerate(services, len(m.resources)):
             limits.append(dict(host=hid[h], dim=i, cap=m.caps[k], physical=False, selected=False,
                                stay=0, free=1, soft=None))
-    return dict(omitted=omitted, resources=len(m.resources), hid=hid, vid=vid, online=[hid[h] for h in m.hosts],
+    return dict(units=[unit[r] for r in m.resources], resources=len(m.resources), hid=hid, vid=vid,
+                online=[hid[h] for h in m.hosts],
                 remove=m.retire, jobs=jobs, limits=limits, apart=[(vid[a], vid[b]) for a, b in m.apart],
                 no_worse=m.no_worse, max_moves=m.max_moves, move_caps=[(i, m.move_caps[k]) for k, i in watched.items()],
                 forbidden=[sorted((vid[v], hid[h]) for v, h in row.items()) for row in m.forbidden],
-                pools=[(i, m.pools[k][0], share(k)) for k, i in pools.items()], changed_only=m.changed_only)
+                pools=[(i, m.pools[k][0], share[k]) for k, i in pools.items()], changed_only=m.changed_only)
+
+
+def pairs(xs):
+    return array(f"({a},{b})" for a, b in xs)
+
+
+def maybe(x):
+    return "none" if x is None else f"some {x}"
+
+
+def stated(snapshot, m):
+    """Lean source of the snapshot itself, with names numbered in sorted order and amounts as fractions."""
+    c, amount = numbers(snapshot, m), lambda x: f"⟨{x.numerator},{x.denominator}⟩"
+    sid = {k: i for i, k in enumerate(sorted({*m.service.values(), *m.caps, *m.move_caps, *m.pools}))}
+    lists = {}
+
+    def shared(xs):
+        return array(xs) if len(xs) < 8 else lists.setdefault(tuple(xs), f"allowed{len(lists)}")
+
+    def vector(row):
+        return array(amount(row[r]) for r in m.resources)
+    vms = array(f'⟨{x["src"]},{shared(x["allowed"])},{vector(m.before[v])},{sid[m.service[v]]},'
+                f'{x["cost"]},{flag(x["optional"])}⟩' for v, x in zip(m.vms, c["jobs"]))
+    bands = array(f'⟨{c["hid"][h]},{m.resources.index(r)},{amount(x)},'
+                  f'{amount(m.hard.get(h, {}).get(r, m.capacity[h][r]))}⟩'
+                  for h in m.hosts for r, x in m.soft.get(h, {}).items())
+    pools = array(f'⟨{sid[k]},{m.pools[k][0]},{array("."+w for w in m.splits[k])}⟩' for k in sorted(m.pools))
+    return "".join(f"def {k} : List Nat := {array(xs)}\n" for xs, k in lists.items()) + f"""def fleet : Snapshot :=
+  ⟨{array(vector(m.capacity[h]) for h in sorted(m.capacity))},
+   {array(c["hid"][h] for h in sorted(m.offline))}, {m.retire},
+   {vms},
+   {pairs(c["apart"])}, {pairs((sid[k], m.caps[k]) for k in sorted(m.caps))}, {flag(m.no_worse)}, {maybe(m.max_moves)}, {pairs((sid[k], m.move_caps[k]) for k in sorted(m.move_caps))},
+   {array(map(pairs, c["forbidden"]))}, {pools}, {array(amount(1-m.keep[r]) for r in m.resources)}, {bands},
+   {array(i for i, r in enumerate(m.resources) if r in m.peak_resources)}, {flag(m.changed_only)}⟩
+"""
+
+
+def new_loads(c):
+    """What the members of shrinking pools use once the pools have shrunk."""
+    return array(f'({i},{array(x["after"][:c["resources"]])})' for i, x in enumerate(c["jobs"]) if x["pool"])
+
+
+class Views:
+    """Proofs that cover every plan of a snapshot, and their Lean source.
+
+    A view is one case to search. If no pool shares its load in proportion, one
+    view covers every plan. Otherwise one view with a lower bound on each share
+    may do. If not, each choice of removed VMs gets a view with exact shares.
+    """
+    MOST = 256          # choices of removed VMs
+    ENTRIES = 40_000    # VMs written out over all views
+
+    def __init__(self, snapshot, m=None):
+        self.snapshot, self.m = snapshot, m or Model(snapshot)
+        self.ways = [w for w in ("equal", "proportional") if any(w in own for own in self.m.splits.values())] or ["equal"]
+        self.cases, self.names, self.covers, self.text = {}, {}, {}, []
+
+    def case(self, way, gone=None, demand=None):
+        if (way, gone) not in self.cases:
+            c = numbers(self.snapshot, self.m, way, demand)
+            for l in c["limits"]:
+                l["soft"] = None
+            for i in gone or ():
+                c["jobs"][i]["allowed"] = []
+            c["pools"] = [(i, n, "any") for i, n, _ in c["pools"]]
+            self.cases[way, gone] = c
+        return self.cases[way, gone]
+
+    def choices(self):
+        """Tuples of removed VMs, or None if there are too many."""
+        pools = [self.m.pools[k] for k in sorted(self.m.pools)]
+        count = prod(comb(len(placed), k) for k, placed in pools)
+        if count > min(self.MOST, self.ENTRIES//len(self.m.vms)):
+            return None
+        return (sum(parts, ()) for parts in product(*(combinations(placed, k) for k, placed in pools)))
+
+    def search(self, prove, seconds):
+        """Return [((way, removed), proof)] covering every plan, or None. prove(case, seconds) returns a proof or None."""
+        until = monotonic()+seconds
+        for way in self.ways:
+            found = prove(self.case(way), until-monotonic())
+            if found is not None:
+                return [((way, None), found)]
+        choices = self.choices() if self.m.proportional else None
+        if choices is None:
+            return None
+        result, vid = [], {v: i for i, v in enumerate(self.m.vms)}
+        for removed in choices:
+            tables = self.m.overrides(set(removed), skip_invalid=True)
+            if not tables:
+                continue        # Nobody is left to share by.
+            gone = tuple(map(vid.get, removed))
+            for way, changes in tables:
+                left = until-monotonic()
+                if left <= 0:
+                    return None
+                found = prove(self.case(way, gone, self.m.demand | changes), left)
+                if found is not None:
+                    result.append(((way, gone), found))
+                    break
+            else:
+                return None
+        return result
+
+    def view(self, key):
+        """Name the view, writing it out on first use."""
+        if key not in self.names:
+            i, c, (way, gone) = len(self.names), self.cases[key], key
+            self.names[key] = i
+            self.text.append(f"def view{i} : View := ⟨{array(c['units'])},.{way},{new_loads(c)},"
+                             f"{maybe(None if gone is None else array(gone))}⟩\n" + sample(c, name=f"case{i}") +
+                             f"theorem same{i} : case{i} = view{i}.case fleet := by kernel_rfl\n")
+        return self.names[key]
+
+    def cover(self, found):
+        """Name the cover that these views make, writing it out on first use."""
+        views = tuple(self.view(key) for key, _ in found)
+        if views not in self.covers:
+            i = self.covers[views] = len(self.covers)
+            base = numbers(self.snapshot, self.m, demand=self.m.before)["units"]
+            self.text.append(f"def cover{i} : Cover := ⟨{array(base)},{array(f'view{v}' for v in views)}⟩\n"
+                             f"theorem covers{i} : fleet.covers cover{i} = true := by decide +kernel\n")
+        return self.covers[views]
+
+    def prove(self, found, name, kind, prop, rule):
+        """Write each script as a definition. Return the cover's number and one term for all views.
+
+        prop is what each view's case must satisfy, and rule(script) proves it.
+        """
+        cover, term = self.cover(found), f"(last ({prop}) fleet)"
+        for n, (key, items) in enumerate(found):
+            self.text.append(f"def {name}{n} : List {kind} :=\n  {array(items)}\n")
+        for n, (key, _) in reversed([*enumerate(found)]):
+            term = f"(each (P := {prop}) same{self.names[key]} ({rule(f'{name}{n}')}) {term})"
+        return cover, term
+
+    def source(self):
+        return "".join(self.text)
 
 
 def sample(c, assign=(), retired=(), trace="none", name="sample"):
@@ -84,16 +218,12 @@ def sample(c, assign=(), retired=(), trace="none", name="sample"):
         n = c["resources"]
         return "("+"".join(f"{x}::" for x in row[:n])+shared(row[n:])+")"
 
-    def maybe(x):
-        return "none" if x is None else f"some {x}"
     jobs = array(f'⟨{x["src"]},{assign.get(i, 0)},{shared(x["allowed"])},{amounts(x["before"])},'
                  f'{amounts(x["after"])},{x["cost"]},{flag(x["optional"])},{x["pool"]},{x["group"]}⟩'
                  for i, x in enumerate(c["jobs"]))
     limits = array(f'⟨{l["host"]},{l["dim"]},{l["cap"]},{flag(l["physical"])},{flag(l["selected"])},'
                    f'{l["stay"]},{l["free"]},{maybe(l["soft"] and "({},{})".format(*l["soft"]))}⟩' for l in c["limits"])
 
-    def pairs(xs):
-        return array(f"({a},{b})" for a, b in xs)
     shared = "".join(f"def {k} : List Nat := {array(hs)}\n" for hs, k in lists.items())
     return shared + f"""def {name} : Case :=
   ⟨{array(c["online"])},{array(retired)},{c["remove"]},
@@ -106,38 +236,59 @@ def library(*names):
     return "".join(Path(__file__).with_name(f"{n}.lean").read_text(encoding="utf-8") for n in names)
 
 
-def head(snapshot, c):
-    text = f"""
+CORE = "Placement", "Snapshot"
+SEARCH = *CORE, "Refute", "Cover"
+
+
+def head(snapshot, note=""):
+    return f"""
 open Placement
 set_option maxRecDepth 100000
 set_option maxHeartbeats 4000000
 -- snapshot {digest(snapshot)}
-"""
-    return text + (f"-- weaker rules for {', '.join(c['omitted'])}\n" if c["omitted"] else "")
+""" + note
+
+
+def unordered_note(m):
+    return "-- soft limits judge single moves and are not part of this claim\n" if m.soft else ""
 
 
 def refutation(snapshot, *, budget=200_000, seconds=5):
     """Lean source proving that no final assignment exists, or None if the search found no proof."""
-    c = numbers(snapshot)
-    items = script(c, budget=budget, seconds=seconds)
-    if items is None:
+    m = Model(snapshot)
+    views = Views(snapshot, m)
+    found = views.search(lambda c, left: script(c, budget=budget, seconds=left), seconds)
+    if found is None:
         return None
-    return library("Placement", "Refute") + head(snapshot, c) + f"""{sample(c)}def script : List (Item Reason) :=
-  {array(items)}
-theorem impossible : NoPlan sample := no_plan (script := script) (by decide +kernel)
+    cover, term = views.prove(found, "script", "(Item Reason)", "NoPlan",
+                              lambda x: f"no_plan (script := {x}) (by decide +kernel)")
+    return library(*SEARCH) + head(snapshot, unordered_note(m)) + stated(snapshot, m) + views.source() + f"""theorem impossible : fleet.NoPlan :=
+  Snapshot.no_plan cover{cover} covers{cover} {term}
 #print axioms impossible
 """
 
 
+def barred(views, found, name, goal):
+    """A term showing that no plan meets the goal, which found refutes in every view."""
+    peak = goal["peak"] and f'({goal["peak"][0]},{goal["peak"][1]})'
+    text = f'⟨{array(goal["weights"])},{maybe(goal["missed"])},{maybe(goal["cost"])},{maybe(peak)},{flag(goal["ordered"])}⟩'
+    cover, term = views.prove(found, name, "(Item Ending)", f"(Unmet · {text})",
+                              lambda x: f"unmet_sound (script := {x}) (by decide +kernel)")
+    return f"(Snapshot.barred cover{cover} covers{cover} (by decide +kernel) {term})"
+
+
 def unordered(snapshot, *, budget=200_000, seconds=5):
     """Lean source proving that no plan has a direct order of moves, or None if the search found no proof."""
-    c = numbers(snapshot)
-    items = bound(c, NO_ORDER, budget=budget, seconds=seconds)
-    if items is None:
+    m = Model(snapshot)
+    if m.pools:
         return None
-    return library("Placement", "Refute", "Optimal") + head(snapshot, c) + f"""{sample(c)}def script : List (Item Ending) :=
-  {array(items)}
-theorem unreachable : NoOrder sample := no_order (script := script) (by decide +kernel)
+    views = Views(snapshot, m)
+    found = views.search(lambda c, left: bound(c, NO_ORDER, budget=budget, seconds=left), seconds)
+    if found is None:
+        return None
+    term = barred(views, found, "script", NO_ORDER)
+    return library(*SEARCH, "Optimal") + head(snapshot, unordered_note(m)) + stated(snapshot, m) + views.source() + f"""theorem unreachable : fleet.NoOrder :=
+  Snapshot.no_order {term}
 #print axioms unreachable
 """
 
@@ -168,27 +319,32 @@ def cited(c, items):
 
 def minimum(snapshot, count, *, budget=200_000, seconds=30, most=2_000):
     """Lean source proving that fewer than count raised limits never allow a plan, or None."""
-    c, until, out = numbers(snapshot), monotonic()+seconds, []
+    def prove(c, seconds):
+        until, out = monotonic()+seconds, []
 
-    def climb(raised):
-        if len(raised) == count:
-            return True
-        less = c | dict(
-            limits=[l | dict(stay=0, free=0) if key(l) in raised else l for l in c["limits"]],
-            max_moves=None if ".moves" in raised else c["max_moves"],
-            move_caps=[(g, n) for g, n in c["move_caps"] if f".group {g}" not in raised])
-        left = until-monotonic()
-        items = script(less, budget=budget, seconds=left) if left > 0 and len(out) < most else None
-        if items is None:
-            return False
-        keys = cited(c, items)
-        out.append(f"⟨{array(keys)},\n  {array(items)}⟩")
-        return all(climb(raised | {k}) for k in keys)
-    if not climb(frozenset()):
+        def climb(raised):
+            if len(raised) == count:
+                return True
+            less = c | dict(
+                limits=[l | dict(stay=0, free=0) if key(l) in raised else l for l in c["limits"]],
+                max_moves=None if ".moves" in raised else c["max_moves"],
+                move_caps=[(g, n) for g, n in c["move_caps"] if f".group {g}" not in raised])
+            left = until-monotonic()
+            items = script(less, budget=budget, seconds=left) if left > 0 and len(out) < most else None
+            if items is None:
+                return False
+            keys = cited(c, items)
+            out.append(f"⟨{array(keys)},\n  {array(items)}⟩")
+            return all(climb(raised | {k}) for k in keys)
+        return out if climb(frozenset()) else None
+    views = Views(snapshot)
+    found = views.search(prove, seconds)
+    if found is None:
         return None
-    return f"""def raises : List Cited :=
-  {array(out)}
-theorem smallest : Fewest original {count} := fewest (es := raises) (by decide +kernel)
+    cover, term = views.prove(found, "raises", "Cited", f"fun c => ∃ es, climbs c {count} es = true",
+                              lambda x: f"⟨{x}, by decide +kernel⟩")
+    return stated(snapshot, views.m) + views.source() + f"""theorem smallest : fleet.Fewest {count} :=
+  Snapshot.fewest cover{cover} covers{cover} {term}
 #print axioms smallest
 """
 
@@ -208,10 +364,8 @@ def explanation(snapshot, result, *, seconds=30):
     found = minimum(snapshot, len(changes), seconds=seconds)
     if found is None:
         return source, False
-    c = numbers(snapshot)
-    base = library("Placement")
-    return (library("Placement", "Refute", "Fewest") + source[len(base):] +
-            f"-- original snapshot {digest(snapshot)}\n" + sample(c, name="original") + found), True
+    return (library(*SEARCH, "Fewest") + source[len(library(*CORE)):] +
+            f"namespace Original\n-- original snapshot {digest(snapshot)}\n{found}end Original\n"), True
 
 
 def importance(m):
@@ -245,56 +399,45 @@ def optimality(snapshot, plan, *, budget=200_000, seconds=30):
     covered, including those that need several moves of one VM. If that finds
     no proof for all of them and the plan moves each VM once in order, the
     search tries again among plans that have such an order. The list stops at
-    the first objective without a proof. With proportional pools that is the
-    peak, because Lean does not compare splits across plans.
+    the first objective without a proof.
     """
     m = Model(snapshot)
     weights, missed, cost, peak = objectives(snapshot, plan)
-    c = numbers(snapshot, m)
-    until = monotonic()+seconds
+    views, until = Views(snapshot, m), monotonic()+seconds
 
     def search(ordered, stop):
-        proved, scripts = [], []
+        proved, proofs = [], []
         for name, goal in zip(("unplaced", "cost", "peak"), goals(weights, missed, cost, peak, ordered)):
-            if name == "peak" and m.proportional:
-                break
-            items = goal and bound(c, goal, budget=budget, seconds=max(0, stop-monotonic()))
-            if goal and items is None:
+            found = goal and views.search(lambda c, left: bound(c, goal, budget=budget, seconds=max(0, left)),
+                                          max(0, stop-monotonic()))
+            if goal and found is None:
                 break
             proved.append(name)
-            scripts.append(items)
-        return proved, scripts
+            proofs.append((goal, found))
+        return proved, proofs
     direct = straight(plan)
-    ordered, (proved, scripts) = False, search(False, monotonic()+seconds/2 if direct else until)
-    if direct and len(proved) < 3-bool(m.proportional):
+    ordered, (proved, proofs) = False, search(False, monotonic()+seconds/2 if direct else until)
+    if direct and len(proved) < 3:
         again = search(True, until)
         if len(again[0]) > len(proved):
-            ordered, (proved, scripts) = True, again
+            ordered, (proved, proofs) = True, again
     source = replay(snapshot, plan)
     if len(proved) < 2:
         return source, proved, ordered
-    source = library("Placement", "Refute", "Optimal") + source[len(library("Placement")):]
-    case, o = "sample", flag(ordered)
-    if m.proportional:      # Shares in the plan's own case fit only its choice of removed VMs.
-        case = "rules"
-        source += f"-- weaker rules for {', '.join(c['omitted'])}\n" + sample(c, name=case)
-    source += f"def weights : List Nat := {array(weights)}\n"
-    parts = []
-    for i, items in enumerate(scripts):
-        if items is None:
-            parts.append("(.inl rfl)")
-        else:
-            source += f"def script{i} : List (Item Ending) :=\n  {array(items)}\n"
-            parts.append(f"(.inr (unmet_sound (script := script{i}) (by decide +kernel)))")
-    source += f"""theorem unplaced : lost {case} weights (fun i => (sample.jobs[i]?.map VM.dst).getD 0) = {missed} := by
+    source = library(*SEARCH, "Optimal") + source[len(library(*CORE)):]
+    o = flag(ordered)
+    parts = ["(.inl rfl)" if goal is None else f"(.inr {barred(views, found, f'script{i}x', goal)})"
+             for i, (goal, found) in enumerate(proofs)]
+    source += unordered_note(m) + views.source() + f"""def weights : List Nat := {array(weights)}
+theorem scored : fleet.lost weights (final.getD · 0) = {missed} ∧ fleet.cost (final.getD · 0) = {cost} := by
   decide +kernel
-theorem leastCost : Cheapest {case} weights {missed} {cost} {o} :=
-  cheapest {parts[0]} {parts[1]}
+theorem leastCost : fleet.Cheapest weights {missed} {cost} {o} :=
+  Snapshot.cheapest {parts[0]} {parts[1]}
 #print axioms leastCost
 """
     if len(proved) == 3:
-        source += f"""theorem optimal : Best sample weights {missed} {cost} {peak.numerator} {peak.denominator} {o} :=
-  best leastCost {parts[2]}
+        source += f"""theorem optimal : fleet.Best weights {missed} {cost} {peak.numerator} {peak.denominator} {o} :=
+  Snapshot.best leastCost {parts[2]}
 #print axioms optimal
 """
     return source, proved, ordered
@@ -330,40 +473,41 @@ def replay(snapshot, plan=None, *, final=False):
         unit = lcm(need.denominator, *(x.denominator for x in caps))
         cs = array(int(x*unit) for x in caps)
         n = int(need*unit)
-        return library("Placement") + head(snapshot, dict(omitted=[])) + f"""theorem impossibleDistribution :
+        return library("Placement") + head(snapshot) + f"""theorem impossibleDistribution :
     ¬ ∃ xs, Bounded xs {cs} ∧ xs.sum = {n} :=
   shortage {n} {cs} (by decide +kernel)
 #print axioms impossibleDistribution
 """
     require(final or not m.soft or "steps" in plan, "Lean replay of soft limits needs explicit steps")
     receipt = check(snapshot, plan)
-    out = library("Placement")
     tables = m.split(set(plan.get("removed", ())))
+    hid, vid = numbers(snapshot, m)["hid"], {v: i for i, v in enumerate(m.vms)}
+    out = library(*CORE) + head(snapshot, f"-- plan {digest(plan)}\n")
+    if m.soft and "steps" not in plan:
+        out += "-- soft limits judge single moves and were not checked\n"
+    trace = "none"
+    if "steps" in plan:
+        ops = []
+        for step in plan["steps"]:
+            if "swap" in step:
+                a, b = step["swap"]
+                ops.append(f".swap {vid[a]} {vid[b]}")
+            else:
+                ops.append(f'.put {vid[step["vm"]]} {hid[step["to"]]}')
+        trace = f'some ⟨{array(ops)},{receipt["sequence_moves"]},{receipt["sequence_cost"]}⟩'
+    assign = {vid[v]: hid[h] for v, h in plan["assign"].items()}
+    out += stated(snapshot, m) + f"def final : List Nat := {array(assign.get(i, 0) for i in range(len(m.vms)))}\n"
+    out += f"theorem everyWay : fleet.ways = {array('.'+way for way, _ in tables)} := by decide +kernel\n"
     for way, demand in tables:
-        c = numbers(snapshot, m, way, demand)
-        if "steps" in plan:
-            c["omitted"] = []       # The trace checks every soft limit.
-        hid, vid = c["hid"], c["vid"]
-        if way == tables[0][0]:
-            out += head(snapshot, c) + "-- plan " + digest(plan) + "\n"
-        trace = "none"
-        if "steps" in plan:
-            ops = []
-            for step in plan["steps"]:
-                if "swap" in step:
-                    a, b = step["swap"]
-                    ops.append(f".swap {vid[a]} {vid[b]}")
-                else:
-                    ops.append(f'.put {vid[step["vm"]]} {hid[step["to"]]}')
-            trace = f'some ⟨{array(ops)},{receipt["sequence_moves"]},{receipt["sequence_cost"]}⟩'
         # Each way of sharing a pool is a case of its own, with its own peak.
+        c = numbers(snapshot, m, way, demand)
         name, theorem = ("sample", "verified") if way == tables[0][0] else (way, f"verified{way.capitalize()}")
         peak = Fraction(receipt["peak_by_split"][way] if len(tables) > 1 else receipt["peak"])
         score = f'{receipt["moves"]} {peak.numerator} {peak.denominator} {receipt.get("cost", receipt["moves"])}'
-        out += sample(c, {vid[v]: hid[h] for v, h in plan["assign"].items()},
-                      map(hid.get, plan["retired"]), trace, name)
-        out += f"""theorem {theorem} : ∃ s, finish {name} = some s ∧ Fits {name} s ∧ Score {name} s {score} :=
-  quick_sound (by decide +kernel)
+        retired = array(map(hid.get, plan["retired"]))
+        out += sample(c, assign, map(hid.get, plan["retired"]), trace, name)
+        out += f"""theorem {theorem} : fleet.Passes .{way} final {retired} ({trace}) {score} :=
+  Snapshot.passes {array(c["units"])} {new_loads(c)} {name} (by decide +kernel) (by kernel_rfl) (by decide +kernel)
 #print axioms {theorem}
 """
     return out

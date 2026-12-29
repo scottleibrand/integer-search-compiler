@@ -380,11 +380,19 @@ and the shares of a shrinking pool. With `["equal", "proportional"]` each split
 gets its own case and theorem, and its peak appears in `peak_by_split`. Supply
 steps whenever soft limits are set.
 
-A proof about all plans leaves out soft limits, because they judge the order
-of moves. If a pool can only split proportionally, the proof counts each
-survivor at its own load, which its share never falls below. The file names
-such weaker rules. If no plan meets those, none meets yours. The search can then
-miss a proof that the exact rules would allow.
+Each file starts with `fleet`, your snapshot with names replaced by numbers in
+sorted order and amounts as fractions. Every theorem is about `fleet`. Lean
+itself converts amounts to whole units and works out credit, service counts, soft limits
+and pool shares ([Snapshot.lean](isc_placement/Snapshot.lean)), and rejects
+a file in which Python did that differently.
+
+A proof about all plans leaves out soft limits, because they judge single
+moves. The file says so. For proportional pools the search first counts each
+survivor at its own load, which its share never falls below. If that is not
+enough, it writes one proof for each choice of removed VMs, with exact shares, up to
+256 choices. [Cover.lean](isc_placement/Cover.lean) proves that such cases cover
+every plan. With `["equal", "proportional"]` each case is refuted under one of
+the two ways, so a conflict that needs both at once is not found.
 
 Tested with Lean 4.35.0 and 4.38.0-rc2. Use fresh output paths. Generation and verification
 are separate. Only run Lean on locally generated, trusted source files.
@@ -420,8 +428,7 @@ theorem `optimal`, and the first two give `leastCost`. Each says that no
 choice of destinations, removals and retired hosts scores better under the
 same `Fits` and `Score` rules as plan replay. A plan with detours or swaps
 is compared by its final assignment. A shorter list means that the search
-found no proof, not that a better plan exists. With proportional pools the
-list never has `peak`.
+found no proof, not that a better plan exists.
 
 If the best placement has no order of moves, a costlier plan may still be the best
 you can carry out. When the plan has steps that move each VM once, the search
@@ -444,10 +451,10 @@ Linux guest, with several running at once, for synthetic fleets of 600 VMs on 60
 
 | Proof | Seconds |
 | --- | --- |
-| Replay of a plan with soft limits and half departure credit | 45 |
-| A plan is best on all three objectives | 77 |
-| The same with half departure credit | 101 |
-| `explain` names the fewest limits, half departure credit | 81 |
+| Replay of a plan with soft limits and half departure credit | 59 |
+| A plan is best on all three objectives | 101 |
+| The same with half departure credit | 145 |
+| `explain` names the fewest limits, half departure credit | 151 |
 
 ### When no plan exists
 
@@ -482,12 +489,13 @@ them lifted. The tie break by relative increase stays a solver claim, and soft
 limits and the order of moves are ignored as they are in `explain`.
 [Tests](test_rules.py) compare these claims and those about order with enumeration.
 
-Python is trusted to translate the snapshot, including resource units, the
-equal shares of a shrinking pool, complete rows, service dimensions, IDs and
-hashes. Lean does not verify JSON parsing, CP-SAT, global optimality, or that
-the input captures the operator's intended constraints. On one four-core
-Linux guest with Lean 4.35.0, synthetic refutations of 600 and 1,200 VMs took
-12 to 60 seconds to check.
+Python is trusted to write `fleet`: parsing the JSON, numbering the names, filling in
+defaults, turning priorities into weights, and the hashes. For `explain` it is
+also trusted to write the snapshot with raised limits as a second `fleet`.
+Lean does not verify CP-SAT, or that the input captures the operator's intended
+constraints. On one four-core Linux guest with Lean 4.35.0, synthetic refutations of
+600 and 1,200 VMs took 20 to 70 seconds to check. About 10 of those go to
+the library that each file includes.
 Large replays may hit kernel resource limits. Treat a failed replay as
 unverified. Generated Lean files contain private numeric inventory data.
 

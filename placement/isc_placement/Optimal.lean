@@ -839,65 +839,233 @@ end
 theorem unmet_sound {c : Case} {g : Goal} {script : List (Item Ending)} (h : unmet c g script = true) : Unmet c g :=
   fun _ _ k m => closes_sound k (ending_sound k m) h
 
-/-- (u, k, n/d) is a lower bound in lexicographic order on every plan's weight
-left unplaced, cost and peak, with `Score` as in the plan checker. With o it
-speaks only of plans whose moves have a direct order. -/
-def Best (c : Case) (w : List Nat) (u k n d : Nat) (o : Bool) : Prop :=
-  ∀ f ret, Good c f ret → (o = true → Direct (c.plan f ret)) →
-    ∀ m n' d' k', Score (c.plan f ret) (direct (c.plan f ret)) m n' d' k' →
-      u < lost c w f ∨ (u = lost c w f ∧ (k < k' ∨ (k = k' ∧ n * d' ≤ n' * d)))
+/-! From goals that no view meets to statements about the snapshot. -/
 
-/-- The first two objectives of `Best`. -/
-def Cheapest (c : Case) (w : List Nat) (u k : Nat) (o : Bool) : Prop :=
-  ∀ f ret, Good c f ret → (o = true → Direct (c.plan f ret)) →
-    u < lost c w f ∨ (u = lost c w f ∧ k ≤ ((moved (c.plan f ret)).map VM.cost).sum)
+section
+variable {c c' : Case} {f : Nat → Nat} {ret : List Nat} {a b : Nat → Nat} {stuck : Bool}
+
+theorem Link.allowed (k : Link c c' f a b stuck) (g : Good c f ret)
+    (st : stuck = true) (open_ : ∀ l ∈ c'.limits, l.soft = none) {s next : State} {v : Nat}
+    (h : allowedArrival (c.plan f ret) s next v (((c.plan f ret).jobs[v]?.map VM.dst).getD 0) = true) :
+    allowedArrival (c'.plan f ret) s next v (((c.plan f ret).jobs[v]?.map VM.dst).getD 0) = true := by
+  unfold allowedArrival at h ⊢
+  rw [get_plan] at h ⊢
+  rw [get_plan]
+  cases hx : c.jobs[v]? with
+  | none => simp [hx] at h
+  | some x =>
+    have lt := (List.getElem?_eq_some_iff.mp hx).1
+    have hx' : c'.jobs[v]? = some (c'.jobs[v]'(by rw [k.size]; exact lt)) := List.getElem?_eq_getElem _
+    rw [hx']
+    generalize c'.jobs[v]'(by rw [k.size]; exact lt) = x' at hx'
+    have t := k.twin v x x' hx hx'
+    simp only [hx, Option.map_some, Option.getD_some, Bool.and_eq_true, List.all_eq_true] at h ⊢
+    obtain ⟨⟨h1, h2⟩, h3⟩ := h
+    refine ⟨⟨?_, fun l' hl' => ?_⟩, ?_⟩
+    · simp only [okHost, Case.plan, put, Bool.and_eq_true, bne_iff_ne, List.contains_iff_mem] at h1 ⊢
+      rw [k.online]
+      exact ⟨⟨h1.1.1, t.allowed h1.1.1.1 h1.1.2⟩, h1.2⟩
+    · obtain ⟨l, hl, e1, e2, _, e4, e5, _, cap, _⟩ := k.limit l' hl'
+      have w := h2 l hl
+      have so : relieves (c'.plan f ret) s next v l' = true := by simp [relieves, open_ l' hl']
+      rw [so, e1]
+      simp only [Bool.and_true, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq,
+        decide_eq_true_eq] at w ⊢
+      rcases w with w | ⟨w, _⟩
+      · exact .inl w
+      · right
+        have b0 := (k.pos l.dim).2
+        rcases w with w | ⟨w1, w2⟩
+        · left
+          have := k.exact g st hx hx' l.dim
+          simp only [qty, held, put, getD_eq, e2, e4, e5] at w ⊢
+          rcases Nat.mul_eq_zero.mp w with w | w
+          · rw [w, Nat.zero_mul] at this
+            rw [(Nat.mul_eq_zero.mp this).resolve_right (by omega), Nat.zero_mul]
+          · rw [w, Nat.mul_zero]
+        · right
+          have top : l.cap * a l.dim ≤ l'.cap * b l.dim := cap.elim (fun e => Nat.le_of_eq e.symm) (·.2)
+          constructor
+          · simp only [over, start_plan, Bool.and_eq_false_iff, decide_eq_false_iff_not] at w1 ⊢
+            rw [show (c'.plan f ret).noWorse = (c.plan f ret).noWorse from k.noWorse]
+            refine w1.imp id fun w => ?_
+            rcases cap with cap | cap
+            · refine Nat.not_lt_of_ge (Nat.le_of_mul_le_mul_right ?_ b0)
+              rw [k.start e1 e2 e4 e5, cap]
+              exact Nat.mul_le_mul_right _ (Nat.le_of_not_lt w)
+            · exact Nat.not_lt_of_ge cap.1
+          · refine cross b0 (Nat.le_of_eq ?_) top w2
+            unfold Placement.load
+            rw [e4, e1, show (c'.plan f ret).retired = (c.plan f ret).retired from rfl]
+            split
+            · simp
+            · exact k.live g st next e1 e2 e4 e5
+    · rw [show (c'.plan f ret).apart = (c.plan f ret).apart from k.apart]
+      exact h3
+
+theorem Link.direct (k : Link c c' f a b stuck) (g : Good c f ret)
+    (st : stuck = true) (open_ : ∀ l ∈ c'.limits, l.soft = none) (d : Direct (c.plan f ret)) : Direct (c'.plan f ret) := by
+  obtain ⟨vs, e, r, loc⟩ := d
+  refine ⟨vs, e, ?_, ?_⟩
+  · have start : startState (c'.plan f ret) = startState (c.plan f ret) := by
+      unfold startState
+      congr 1
+      apply List.ext_getElem?; intro i; rw [List.getElem?_map, List.getElem?_map]; exact k.src i
+    rw [start]
+    simp only [k.dst]
+    generalize startState (c.plan f ret) = s at r
+    induction vs generalizing s with
+    | nil => exact r
+    | cons v vs ih =>
+      rw [List.map_cons, run] at r ⊢
+      obtain ⟨n, h, r⟩ := Option.bind_eq_some_iff.mp r
+      refine Option.bind_eq_some_iff.mpr ⟨n, ?_, ih n r⟩
+      have same (h : Nat) : arrive (c'.plan f ret) s v h = arrive (c.plan f ret) s v h := by
+        have : ((c'.plan f ret).jobs[v]?.map VM.cost).getD 0 = ((c.plan f ret).jobs[v]?.map VM.cost).getD 0 := by
+          rw [get_plan, get_plan]
+          cases hx : c'.jobs[v]? with
+          | none =>
+            have : c.jobs[v]? = none := by
+              rw [List.getElem?_eq_none_iff] at hx ⊢
+              rwa [← k.size]
+            simp [this]
+          | some x' =>
+            obtain ⟨x, hx, t⟩ := k.get hx
+            simp [hx, put, t.cost]
+        unfold arrive
+        rw [this]
+      unfold step at h ⊢
+      simp only [same] at h ⊢
+      split at h
+      · rename_i w
+        rw [Bool.and_eq_true] at w
+        rw [ite_eq_left (by rw [Bool.and_eq_true]; exact ⟨w.1, k.allowed g st open_ w.2⟩)]
+        exact h
+      · contradiction
+  · rw [loc]
+    symm
+    apply List.ext_getElem?; intro i; rw [List.getElem?_map, List.getElem?_map]; exact k.dst i
+
+theorem Link.lost (k : Link c c' f a b stuck) (w : List Nat) : lost c' w f = lost c w f :=
+  k.count fun i x x' hx hx' => by rw [(k.twin i x x' hx hx').optional]
+
+theorem Link.meets (k : Link c c' f a b stuck) (g : Good c f ret) (z : ∀ l ∈ c.limits, l.host ≠ 0)
+    (open_ : ∀ l ∈ c'.limits, l.soft = none) {goal : Goal} (st : goal.ordered = true → stuck = true)
+    (m : Meets c goal f ret) : Meets c' goal f ret := by
+  refine ⟨fun u h => by rw [k.lost]; exact m.1 u h, fun u h => by rw [k.cost]; exact m.2.1 u h, fun p h => ?_,
+    fun o => k.direct g (st o) open_ (m.2.2.2 o)⟩
+  obtain ⟨n, d, d0, lt, all⟩ := m.2.2.1 p h
+  refine ⟨n, d, d0, lt, fun l' hl' ms => ?_⟩
+  obtain ⟨l, hl, e1, e2, _, e4, e5, st, cap, sel⟩ := k.limit l' hl'
+  have top : l.cap * a l.dim ≤ l'.cap * b l.dim := cap.elim (fun e => Nat.le_of_eq e.symm) (·.2)
+  have w := all l hl (k.measured g z hl e1 sel ms)
+  have ld := k.load (ret := ret) e1 e2 e4 e5 (z l hl) st
+  refine cross (k.pos l.dim).2 (m := a l.dim) ?_ ?_ w
+  · rw [Nat.mul_right_comm, Nat.mul_right_comm _ d]
+    exact Nat.mul_le_mul_right _ ld
+  · rw [Nat.mul_right_comm, Nat.mul_right_comm _ n]
+    exact Nat.mul_le_mul_right _ top
+end
+
+namespace Snapshot
+variable (s : Snapshot)
+
+/-- Weight of the optional VMs that f leaves out. -/
+def lost (w : List Nat) (f : Nat → Nat) : Nat :=
+  (s.vms.zipIdx.map fun p => if p.1.optional && f p.2 == 0 then w[p.2]?.getD 0 else 0).sum
+
+/-- Cost of the VMs that f moves from one host to another. -/
+def cost (f : Nat → Nat) : Nat :=
+  (s.vms.zipIdx.map fun p => if p.1.src != 0 && f p.2 != 0 && p.1.src != f p.2 then p.1.cost else 0).sum
+
+/-- The peak is at most n/d. -/
+def Peak (f : Nat → Nat) (ret : List Nat) (n d : Nat) (c : Case) : Prop :=
+  0 < d ∧ ∀ l ∈ c.limits, measured (c.plan f ret) (direct (c.plan f ret)) l = true →
+    load (c.plan f ret) (direct (c.plan f ret)) l * d ≤ l.cap * n
+
+def Ordered (o : Bool) (f : Nat → Nat) (ret : List Nat) (c : Case) : Prop := o = true → Direct (c.plan f ret)
+
+/-- (u, k) is a lower bound in lexicographic order on every plan's weight left
+unplaced and cost. With o it speaks only of plans whose moves have a direct order. -/
+def Cheapest (w : List Nat) (u k : Nat) (o : Bool) : Prop :=
+  ∀ f ret, s.Works [] (Ordered o f ret) f ret → u < s.lost w f ∨ (u = s.lost w f ∧ k ≤ s.cost f)
+
+/-- The same with the peak n/d last, taking the highest over the ways of sharing. -/
+def Best (w : List Nat) (u k n d : Nat) (o : Bool) : Prop :=
+  ∀ f ret n' d', s.Works [] (fun c => Ordered o f ret c ∧ Peak f ret n' d' c) f ret →
+    u < s.lost w f ∨ (u = s.lost w f ∧ (k < s.cost f ∨ (k = s.cost f ∧ n * d' ≤ n' * d)))
 
 /-- Some final assignments may exist, but none can be reached by moving each VM once. -/
-def NoOrder (c : Case) : Prop := ∀ f ret, Good c f ret → ¬ Direct (c.plan f ret)
+def NoOrder : Prop := ∀ f ret, ¬ s.Works [] (Ordered true f ret) f ret
 
-theorem no_order {c : Case} {script : List (Item Ending)}
-    (h : unmet c ⟨[], none, none, none, true⟩ script = true) : NoOrder c :=
-  fun f ret g d => unmet_sound h f ret g ⟨by simp, by simp, by simp, fun _ => d⟩
+variable {s}
 
-theorem cheapest {c : Case} {w : List Nat} {u k : Nat} {o : Bool}
-    (h1 : u = 0 ∨ Unmet c ⟨w, some (u-1), none, none, o⟩)
-    (h2 : k = 0 ∨ Unmet c ⟨w, some u, some (k-1), none, o⟩) : Cheapest c w u k o := by
-  intro f ret g j
-  rcases Nat.lt_trichotomy u (lost c w f) with l | l | l
+/-- No plan of any view meets the goal. -/
+def Unmet (s : Snapshot) (g : Goal) : Prop :=
+  (g.ordered = true → s.pools.isEmpty = true) ∧ ∃ cv, s.covers cv = true ∧ ∀ v ∈ cv.views, Placement.Unmet (v.case s) g
+
+theorem barred (cv : Cover) {g : Goal} (ok : s.covers cv = true) (o : (!g.ordered || s.pools.isEmpty) = true)
+    (h : ∀ v ∈ cv.views, Placement.Unmet (v.case s) g) : s.Unmet g :=
+  ⟨fun e => by simpa [e] using o, cv, ok, h⟩
+
+theorem Unmet.false {g : Goal} (h : s.Unmet g) {f : Nat → Nat} {ret : List Nat} {P : Case → Prop}
+    (w : s.Works [] P f ret) (m : ∀ c, P c → Placement.lost c g.weights f = s.lost g.weights f →
+      ((moved (c.plan f ret)).map VM.cost).sum = s.cost f → Meets c g f ret) : False := by
+  obtain ⟨o, cv, ok, h⟩ := h
+  obtain ⟨v, hv, _, u, q, _, up, z, good, p, k⟩ := covered ok w
+  have good' := k.good good hosts_pos
+  have meets := k.meets good hosts_pos (open_soft _) o (m _ p ?_ ?_)
+  · rw [raise_zero fun k => lift_zero _ _ (z k (by simp))] at good' meets
+    exact h v hv f ret good' meets
+  · unfold Placement.lost Snapshot.lost
+    rw [sum_raise, sum_case]
+    rfl
+  · unfold Snapshot.cost
+    rw [moved, sum_filter, sum_plan, sum_raise, sum_case]
+    rfl
+
+theorem no_order (h : s.Unmet ⟨[], none, none, none, true⟩) : s.NoOrder :=
+  fun _ _ w => h.false w fun _ p _ _ => ⟨by simp, by simp, by simp, p⟩
+
+theorem cheapest {w : List Nat} {u k : Nat} {o : Bool} (h1 : u = 0 ∨ s.Unmet ⟨w, some (u-1), none, none, o⟩)
+    (h2 : k = 0 ∨ s.Unmet ⟨w, some u, some (k-1), none, o⟩) : s.Cheapest w u k o := by
+  intro f ret p
+  rcases Nat.lt_trichotomy u (s.lost w f) with l | l | l
   · exact Or.inl l
   · refine Or.inr ⟨l, ?_⟩
     rcases h2 with z | h2
     · omega
-    · refine Nat.le_of_not_lt fun b => h2 f ret g ⟨?_, ?_, ?_, j⟩
-      · rintro _ ⟨⟩; exact Nat.le_of_eq l.symm
-      · rintro _ ⟨⟩; omega
+    · refine Nat.le_of_not_lt fun b => h2.false p fun c j e1 e2 => ⟨?_, ?_, ?_, j⟩
+      · rintro _ ⟨⟩; rw [e1]; exact Nat.le_of_eq l.symm
+      · rintro _ ⟨⟩; rw [e2]; omega
       · rintro _ ⟨⟩
   · exfalso
     rcases h1 with z | h1
     · omega
-    · refine h1 f ret g ⟨?_, ?_, ?_, j⟩
-      · rintro _ ⟨⟩; show lost c w f ≤ u - 1; omega
+    · refine h1.false p fun c j e1 _ => ⟨?_, ?_, ?_, j⟩
+      · rintro _ ⟨⟩; rw [e1]; show s.lost w f ≤ u - 1; omega
       · rintro _ ⟨⟩
       · rintro _ ⟨⟩
 
-theorem best {c : Case} {w : List Nat} {u k n d : Nat} {o : Bool} (h : Cheapest c w u k o)
-    (h3 : n = 0 ∨ Unmet c ⟨w, some u, some k, some (n,d), o⟩) : Best c w u k n d o := by
-  intro f ret g j m n' d' k' s
-  rcases h f ret g j with l | ⟨e, l⟩
+theorem best {w : List Nat} {u k n d : Nat} {o : Bool} (h : s.Cheapest w u k o)
+    (h3 : n = 0 ∨ s.Unmet ⟨w, some u, some k, some (n,d), o⟩) : s.Best w u k n d o := by
+  intro f ret n' d' p
+  rcases h f ret (fun way hw => by
+    obtain ⟨c, r, up, z, g, j, _⟩ := p way hw
+    exact ⟨c, r, up, z, g, j⟩) with l | ⟨e, l⟩
   · exact Or.inl l
   · refine Or.inr ⟨e, ?_⟩
-    rw [← s.2.1] at l
     rcases Nat.lt_or_eq_of_le l with l | l
     · exact Or.inl l
     · refine Or.inr ⟨l, ?_⟩
       rcases h3 with z | h3
       · simp [z]
-      · refine Nat.le_of_not_lt fun b => h3 f ret g ⟨?_, ?_, ?_, j⟩
-        · rintro _ ⟨⟩; exact Nat.le_of_eq e.symm
-        · rintro _ ⟨⟩; rw [← s.2.1]; exact Nat.le_of_eq l.symm
-        · rintro _ ⟨⟩; exact ⟨n', d', s.2.2.1, b, s.2.2.2.1⟩
+      · refine Nat.le_of_not_lt fun b => h3.false p fun c j e1 e2 => ⟨?_, ?_, ?_, j.1⟩
+        · rintro _ ⟨⟩; rw [e1]; exact Nat.le_of_eq e.symm
+        · rintro _ ⟨⟩; rw [e2]; exact Nat.le_of_eq l.symm
+        · rintro _ ⟨⟩; exact ⟨n', d', j.2.1, b, j.2.2⟩
 
-#print axioms unmet_sound
 #print axioms no_order
 #print axioms best
+end Snapshot
 end Placement
