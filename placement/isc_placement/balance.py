@@ -1,7 +1,8 @@
 """Even out load over hosts: what the goal is worth, and a search by direct moves that needs no solver.
 
 The score of a resource is its weight times the share used on its fullest host, plus how far
-all hosts together are above the target, if it has one. A plan has to pay `min_gain` per move.
+all hosts together are above the target, if it has one. An aim with a guest counts instead how
+many whole guests the load takes the place of, on all hosts. A plan has to pay `min_gain` per move.
 """
 from collections import Counter
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ class Aim:
     weight: Fraction
     target: Fraction | None
     of: list        # The highest of these resources counts, such as one per time step.
+    guest: dict     # What one typical VM needs of each of them, or empty.
 
 
 def read_aims(rows, resources):
@@ -23,19 +25,40 @@ def read_aims(rows, resources):
     out = {}
     for k, row in rows.items():
         require(name(k), "invalid balance")
-        fields(row, [], ["weight", "target", "of"])
-        of = row.get("of", [k])
+        fields(row, [], ["weight", "target", "of", "guest"])
+        guest = row.get("guest", {})
+        require("guest" not in row or type(guest) is dict and guest and not row.keys() & {"of", "target"},
+                "a guest names what it needs of each resource, and takes no of or target")
+        guest = {r: number(x) for r, x in guest.items()}
+        require(all(x > 0 for x in guest.values()), "a guest needs more than 0 of each resource it names")
+        of = list(guest) or row.get("of", [k])
         require(names(of, resources) and of, f"balance: unknown resource {k}")
         weight = number(row.get("weight", 1))
         require(weight > 0, "a balance weight must be above 0")
-        out[k] = Aim(weight, number(row["target"]) if "target" in row else None, of)
+        out[k] = Aim(weight, number(row["target"]) if "target" in row else None, of, guest)
     return out
 
 
-def judge(aims, tops):
+def roof(m, h, r):
+    """What h may hold of r at the end of a plan."""
+    return min(m.capacity[h][r], m.ends.get(h, {}).get(r, m.capacity[h][r]))
+
+
+def fitting(m, aim, h, load):
+    """How many more whole guests fit on h with this load, going by capacity and end limits alone."""
+    return max(0, min((roof(m, h, r)-load[r])//x for r, x in aim.guest.items()))
+
+
+def judge(m, tops):
     """(Score, details per resource) where tops has the highest share of each host per resource."""
     score, out = Fraction(0), {}
-    for k, aim in aims.items():
+    for k, aim in m.balance.items():
+        if aim.guest:
+            score += aim.weight*sum(tops[k].values())
+            empty = dict.fromkeys(aim.guest, 0)
+            left = {h: int(fitting(m, aim, h, empty)-x) for h, x in tops[k].items()}
+            out[k] = dict(guests=sum(left.values()), by_host=left)
+            continue
         h = max(sorted(tops[k]), key=tops[k].get)
         row = out[k] = dict(peak=str(tops[k][h]), host=h)
         part = tops[k][h]
@@ -48,13 +71,13 @@ def judge(aims, tops):
 
 
 def tops(m, loads):
-    return {k: {h: max((loads[h][r]/m.capacity[h][r] for r in aim.of if m.capacity[h][r]), default=Fraction(0)) for h in m.hosts}
+    return {k: {h: Fraction(fitting(m, aim, h, dict.fromkeys(aim.guest, 0))-fitting(m, aim, h, loads[h])) for h in m.hosts} if aim.guest else {h: max((loads[h][r]/m.capacity[h][r] for r in aim.of if m.capacity[h][r]), default=Fraction(0)) for h in m.hosts}
             for k, aim in m.balance.items()}
 
 
 def report(m, before, after, cost):
     """The part of a receipt about balance. before and after are as from tops()."""
-    (old, first), (new, last) = judge(m.balance, before), judge(m.balance, after)
+    (old, first), (new, last) = judge(m, before), judge(m, after)
     return dict(start=str(old), end=str(new), price=str(m.min_gain*cost), value=str(new+m.min_gain*cost),
                 resources={k: dict(start=first[k], end=last[k]) for k in first})
 
@@ -80,6 +103,7 @@ class Descent:
         for v, h in self.at.items():
             self.on[h].add(v)
             self.add(h, self.parts(v, h))
+        self.sharp = True       # Count whole guests only.
         self.moves = Counter(m.service[v] for v, h in self.at.items() if m.current[v] not in (None, h))
 
     def parts(self, v, h):
@@ -96,6 +120,16 @@ class Descent:
         """What h adds to the stand-in goal, after VMs leave and arrive."""
         row, s = self.share[h], self.s
         total = 0
+        if s.guests:
+            load = list(self.load[h])
+            for vs, sign in (less, -1), (more, 1):
+                for v in vs:
+                    part = self.parts(v, h)
+                    for i in s.sized:
+                        load[i] += sign*part[i]
+            for w, sizes, roofs, most in s.guests:
+                left = [(roofs[h][i]-load[i])/x for i, x in sizes]
+                total += w*(most[h]-max(0, int(min(left)//1) if self.sharp else min(left)))
         for w, target, level, of in self.levels:
             top = 0
             for i in of:
@@ -153,7 +187,7 @@ class Descent:
     def run(self, cut, until, rng):
         """Bring hosts towards a level that is `cut` below the highest share, by the best move or exchange each time."""
         s = self.s
-        self.levels = []
+        self.levels, self.sharp = [], rng.random() < .5
         for w, target, of in s.aims:
             top = max(max(self.share[h][i] for i in of) for h in self.hosts)
             self.levels.append((w, target, int(top*(1-cut)), of))

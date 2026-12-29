@@ -205,9 +205,14 @@ class Tape:
         for k, aim in m.balance.items():
             row = tops[1][k]
             high = max(row.values())
+            if aim.guest:
+                steps |= {when[1][k, h] for h, x in row.items() if x}
+                continue
             steps |= {when[1][k, h] for h, x in row.items() if x == high or aim.target is not None and x > aim.target}
         out = report(m, *tops, cost)
         for k, row in out["resources"].items():
+            if m.balance[k].guest:
+                continue
             for at, side in zip(when, ("start", "end")):
                 t = at[k, row[side]["host"]]
                 if t is not None:
@@ -216,11 +221,24 @@ class Tape:
 
     def shares(self, load, end):
         """The highest share of each host per balanced resource, before and after, and the time step of each."""
+        from .balance import fitting, roof
         m, back, tops, when = self.m, {name: r for r, name in self.names.items()}, [], []
         for table, rest in (self.start, m.start), (load, end):
             out, at = {}, {}
             for k, aim in m.balance.items():
                 for h in m.hosts:
+                    if aim.guest:
+                        free = fitting(m, aim, h, dict.fromkeys(aim.guest, 0))
+                        best = Fraction(0), None
+                        for r, x in aim.guest.items():
+                            real, t = Fraction(rest[h][r]) if rest and r not in back else Fraction(0), None
+                            if r in back:
+                                xs = table[h, back[r]]
+                                real = Fraction(max(xs), self.cap[h, back[r]])*m.capacity[h][r] if m.capacity[h][r] else Fraction(0)
+                                t = xs.index(max(xs))
+                            best = max(best, (Fraction(free-max(0, min(free, (roof(m, h, r)-real)//x))), t), key=lambda x: x[0])
+                        out.setdefault(k, {})[h], at[k, h] = best
+                        continue
                     best = Fraction(0), None
                     for r in aim.of:
                         if not m.capacity[h][r]:

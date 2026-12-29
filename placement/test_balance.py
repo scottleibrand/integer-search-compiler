@@ -1,6 +1,8 @@
 """The balance goal: scores, the search against every layout, time series, and proofs."""
 import importlib.util
 import itertools
+import math
+import re
 import shutil
 import unittest
 from collections import Counter
@@ -34,6 +36,12 @@ def score(s, a, moves):
                 load[x["current"], r] += Fraction(d)*(1-Fraction(credit.get(r, 1)))
     total = Fraction(s["objective"]["min_gain"])*moves
     for k, aim in s["objective"]["balance"].items():
+        if "guest" in aim:
+            def fit(h, used):
+                room = [min(Fraction(s["hosts"][h][r]), Fraction(s.get("end_limits", {}).get(h, {}).get(r, 10**6)))-used*load[h, r] for r in aim["guest"]]
+                return max(0, min(math.floor(x/Fraction(g)) for x, g in zip(room, aim["guest"].values())))
+            total += Fraction(aim.get("weight", 1))*sum(fit(h, 0)-fit(h, 1) for h in s["hosts"])
+            continue
         tops = [max((load[h, r]/Fraction(row[r]) for r in aim.get("of", [k]) if Fraction(row[r])), default=0) for h, row in s["hosts"].items()]
         total += Fraction(aim.get("weight", 1))*(max(tops)+(sum(max(0, t-Fraction(aim["target"])) for t in tops) if "target" in aim else 0))
     return total
@@ -70,6 +78,13 @@ def fleet(g):
         s["service_caps"] = dict(p=g.randint(1, 2))
     if g.random() < .15:
         s["retire"] = 1
+    if g.random() < .4 and "retire" not in s:
+        aims["room"] = dict(guest=dict(cpu=g.choice([1, 2, "2.5", 3]), ram=g.choice([1, 2, "0.7"])), weight=g.choice([1, "0.1", "0.05"]))
+        if g.random() < .3:
+            s["end_limits"] = {h: dict(cpu=g.randint(5, 9)) for h in hs if g.random() < .5}
+            s["end_limits"] = {h: x for h, x in s["end_limits"].items() if x["cpu"] < s["hosts"][h]["cpu"]}
+        if g.random() < .3:
+            s["objective"]["balance"] = dict(room=aims["room"])
     if g.random() < .15:
         s["host_failure"] = dict(others=g.choice(["down", "restart"]))
     return s
@@ -106,10 +121,28 @@ class Balance(unittest.TestCase):
         self.assertEqual(r["resources"]["cpu"]["start"], dict(peak="9/10", host="a", above_target="1/2", hosts_above=["a", "c"]))
         self.assertEqual(r["resources"]["ram"]["end"], dict(peak="1/10", host="a"))
 
+    @unittest.skipUnless(HAS_SOLVER, "requires solve extra")
+    def test_room_for_guests(self):
+        """Host a is full on memory with CPU free, and b the other way around. An exchange makes room on both."""
+        from isc_placement.solve import propose
+        x = lambda cpu, ram, h: dict(service=f"{h}{cpu}{ram}", demand=dict(cpu=cpu, ram=ram), current=h)
+        s = dict(hosts=dict(a=dict(cpu=10, ram=10), b=dict(cpu=10, ram=10)),
+                 vms=dict(p=x(1, 5, "a"), q=x(1, 4, "a"), r=x(5, 1, "b"), s=x(4, 1, "b")),
+                 objective=goal("0.5", room=dict(guest=dict(cpu=2, ram=2))))
+        r = propose(s, 5)
+        self.assertTrue(r["proven_optimal"])
+        room = r["receipt"]["balance"]["resources"]["room"]
+        self.assertEqual((room["start"], room["end"], r["receipt"]["moves"]), (
+            dict(guests=0, by_host=dict(a=0, b=0)), dict(guests=4, by_host=dict(a=2, b=2)), 2))
+        self.assertEqual(propose(s | dict(retire=0), 5)["receipt"]["moves"], 2)
+        with self.assertRaisesRegex(ValueError, "retire"):
+            Model(s | dict(retire=1))
+
     def test_invalid(self):
         s = dict(hosts=hosts(a=5), vms=dict(x=vm(1, "a")))
         for objective in (dict(balance=dict(ram={})), dict(min_gain=1), goal(cpu={}), goal(ram=dict(weight=0)), goal(ram=dict(of=[])),
-                          goal(ram=dict(peak=1)), goal(-1, ram={}), goal(ram={}) | dict(peak_over="changed_hosts"), dict(balance={}, min_gain=0)):
+                          goal(ram=dict(peak=1)), goal(a=dict(guest={})), goal(a=dict(guest=dict(ram=0))), goal(a=dict(guest=dict(cpu=1))),
+                          goal(a=dict(guest=dict(ram=1), of=["ram"])), goal(-1, ram={}), goal(ram={}) | dict(peak_over="changed_hosts"), dict(balance={}, min_gain=0)):
             with self.assertRaises(ValueError, msg=objective):
                 Model(s | dict(objective=objective))
 
@@ -224,8 +257,8 @@ def every_step(s):
 class Kernel(unittest.TestCase):
     S = dict(hosts=dict(a=dict(cpu=10, ram=10), b=dict(cpu=20, ram=10), c=dict(cpu=10, ram=10)), vms=dict(
         x=dict(service="x", demand=dict(cpu=6, ram=1), current="a"), y=dict(service="y", demand=dict(cpu=3, ram=1), current="a"),
-        z=dict(service="z", demand=dict(cpu=6, ram=1), current="c")), objective=goal(cpu=dict(weight=2, target="0.5"), ram=dict(weight="0.3")),
-        departure_credit=dict(cpu="0.5"), host_failure=dict(others="down"))
+        z=dict(service="z", demand=dict(cpu=6, ram=1), current="c")), objective=goal(cpu=dict(weight=2, target="0.5"), ram=dict(weight="0.3"), room=dict(guest=dict(cpu=2, ram="1.5"), weight="0.1")),
+        end_limits=dict(b=dict(cpu=12)), departure_credit=dict(cpu="0.5"), host_failure=dict(others="down"))
     PLAN = dict(assign=dict(x="a", y="b", z="c"), retired=[], steps=[dict(vm="y", to="b")])
 
     def judge(self, source, *changes):
@@ -241,6 +274,9 @@ class Kernel(unittest.TestCase):
         self.assertIn("theorem pays", source)
         self.judge(source, ("def last : List (List Rat) := [[mkRat 3 4", "def last : List (List Rat) := [[mkRat 5 8"),
                    ("def first : List (List Rat) := [[mkRat 9 10", "def first : List (List Rat) := [[mkRat 1 1"), ("lastScore : score aims last = mkRat ", "lastScore : score aims last = mkRat 1"))
+        line = re.search(r"^def last : .*$", source, re.M)[0]
+        head, guests = line.rsplit("[", 1)      # They come last.
+        self.judge(source, (line, head+"["+guests.replace("mkRat ", "mkRat 1", 1)))
         with self.assertRaisesRegex(ValueError, "best balance"):
             optimality(self.S, self.PLAN)
 

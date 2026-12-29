@@ -104,9 +104,9 @@ def at_steps(snapshot, steps=None):
     goal = snapshot.get("objective", {})
     if "balance" in goal:       # The highest share at any time step counts.
         aims = goal["balance"]
-        require(type(aims) is dict and all(type(x) is dict and type(x.get("of", [])) is list for x in aims.values()), "invalid balance")
+        require(type(aims) is dict and all(type(x) is dict and type(x.get("of", [])) is list and type(x.get("guest", {})) is dict for x in aims.values()), "invalid balance")
         out["objective"] = out["objective"] | dict(balance={
-            k: x | dict(of=list(spread(dict.fromkeys(x.get("of", [k]))))) for k, x in aims.items()})
+            k: x | (dict(guest=spread(x["guest"])) if "guest" in x else dict(of=list(spread(dict.fromkeys(x.get("of", [k])))))) for k, x in aims.items()})
     names = [k for r in hosts[next(iter(hosts))] for k in ([label(r, t, n) for t in steps] if r in series else [r])]
     require(len(set(names)) == len(names), "a resource name clashes with a time step")
     return out

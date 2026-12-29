@@ -382,6 +382,19 @@ On synthetic fleets with 1,441 time steps, a target of 0.5 and a limit of 60 sec
 49% with 29 moves (11 hosts, 229 VMs), and from 91% to 51% with 61 moves (40 hosts, 600 VMs). The value of the first plan
 was within 4% of the bound. The second had no bound.
 
+To keep hosts usable for new VMs, describe a typical one:
+
+```json
+"balance": {"room": {"guest": {"cpu": 4, "ram": 16, "disk": 100}, "weight": "0.01"}}
+```
+
+A host that is full on memory has no room for it, however much CPU is free. The score is the number of whole guests that
+the load of each host takes the place of, added up over all hosts. So with this weight a move that makes
+room for one more guest is worth 0.01, as much as one percent of a host in the entries above, and can stand next to them.
+The receipt has the `guests` that fit at the `start` and `end`, in total and `by_host`. It counts capacity and end limits, with
+time series at the busiest step of each resource. It leaves out service caps, arrival limits and the room that a `host_failure` needs.
+A guest does not work with `retire`. Several guests can have an entry each.
+
 `--curve N`, or `propose_curve` in `isc_placement.curve`, shares the time over searches with a limit of 1, 2, ... N moves and
 returns a row for each number of moves that buys something: its plan, the score, and the `gain` over the row before.
 `min_gain` does not limit the rows. It only decides which number of moves is `best`.

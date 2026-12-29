@@ -8,56 +8,75 @@ structure Aim where
   weight : Amount
   target : Option Amount
   dims : List Nat
+  /-- What one typical VM needs of each resource. If there is any, an aim counts the whole guests that the load
+  takes the place of, on all hosts together, within the capacity and the end limits. -/
+  guest : List (Nat × Amount)
 
 def highest (xs : List Rat) : Rat := xs.foldl max 0
 
-/-- The highest share of each online host for this aim, where f gives the load of a limit. A share of no capacity is 0. -/
-def Aim.shares (c : Case) (f : Limit → Nat) (a : Aim) : List Rat :=
-  c.online.map fun h => highest <| (c.limits.filter fun l => l.host == h && l.physical && !l.last && a.dims.contains l.dim).map
-    fun l => mkRat (f l) l.cap
+/-- How many guests fit under a limit next to this load, given the units per 1 of each resource. -/
+def Aim.fitting (u : Units) (a : Aim) (l : Limit) (load : Nat) : Nat :=
+  match a.guest.lookup l.dim with
+  | none => 0
+  | some g => (l.cap - load) * g.den / (g.num * (u.of l.dim * (l.stay + l.free)))
+
+/-- The share of a host, given its limits with their loads: the highest load over capacity (0 without capacity),
+or the guests that the tightest limit no longer has room for. -/
+def Aim.share (u : Units) (a : Aim) (rows : List (Limit × Nat)) : Rat :=
+  if a.guest.isEmpty then highest (rows.map fun p => mkRat p.2 p.1.cap) else
+    (fun empty now => ((empty - now : Nat) : Rat)) ((rows.map fun p => a.fitting u p.1 0).min?.getD 0)
+      ((rows.map fun p => a.fitting u p.1 p.2).min?.getD 0)
+
+/-- The limits of a host that matter for an aim. -/
+def Aim.limits (a : Aim) (c : Case) (h : Nat) : List Limit :=
+  c.limits.filter fun l => l.host == h && l.physical && (!l.last || !a.guest.isEmpty) && a.dims.contains l.dim
+
+/-- The share of each online host for this aim, where f gives the load of a limit. -/
+def Aim.shares (u : Units) (c : Case) (f : Limit → Nat) (a : Aim) : List Rat :=
+  c.online.map fun h => a.share u ((a.limits c h).map fun l => (l, f l))
 
 /-- The weight times the share of the fullest host, plus how far all hosts together are above the target. -/
 def Aim.score (a : Aim) (xs : List Rat) : Rat :=
-  a.weight.rat * (highest xs + match a.target with
+  a.weight.rat * if a.guest.isEmpty then highest xs + match a.target with
     | none => 0
-    | some t => (xs.map fun x => max 0 (x - t.rat)).sum)
+    | some t => (xs.map fun x => max 0 (x - t.rat)).sum
+  else xs.sum
 
 def score (aims : List Aim) (table : List (List Rat)) : Rat := ((aims.zip table).map fun p => p.1.score p.2).sum
 
 /-- The plan passes every rule, and these are the shares of the hosts before it and after it. -/
 def Snapshot.Balances (s : Snapshot) (aims : List Aim) (dst ret : List Nat) (trace : Option Trace) (first last : List (List Rat)) : Prop :=
-  ∃ c, s.Reads .equal c ∧ ∃ e, finish (c.follow dst ret trace) = some e ∧ Fits (c.follow dst ret trace) e ∧
-    aims.map (Aim.shares c (start c)) = first ∧
-    aims.map (Aim.shares (c.follow dst ret trace) (load (c.follow dst ret trace) e)) = last
+  ∃ u, s.whole u [] = true ∧ ∃ c, c = s.case u .equal [] ∧ ∃ e, finish (c.follow dst ret trace) = some e ∧ Fits (c.follow dst ret trace) e ∧
+    aims.map (Aim.shares u c (start c)) = first ∧
+    aims.map (Aim.shares u (c.follow dst ret trace) (load (c.follow dst ret trace) e)) = last
 
 /-- `shares` with each host's VMs added up once. g reads the load of a limit from the sums of its host. -/
-def quickShares (c : Case) (row : Nat → List Nat) (g : Limit → List Nat → Nat) (a : Aim) : List Rat :=
-  c.online.map fun h => (fun here => highest <|
-    (c.limits.filter fun l => l.host == h && l.physical && !l.last && a.dims.contains l.dim).map fun l => mkRat (g l here) l.cap) (row h)
+def quickShares (u : Units) (c : Case) (row : Nat → List Nat) (g : Limit → List Nat → Nat) (a : Aim) : List Rat :=
+  c.online.map fun h => (fun here => a.share u ((a.limits c h).map fun l => (l, g l here))) (row h)
 
-theorem quickShares_eq {c : Case} {row : Nat → List Nat} {g : Limit → List Nat → Nat} {f : Limit → Nat}
-    (h : ∀ l, g l (row l.host) = f l) : Aim.shares c f = quickShares c row g := by
+theorem quickShares_eq {u : Units} {c : Case} {row : Nat → List Nat} {g : Limit → List Nat → Nat} {f : Limit → Nat}
+    (h : ∀ l, g l (row l.host) = f l) : Aim.shares u c f = quickShares u c row g := by
   funext a
   unfold Aim.shares quickShares
-  refine List.map_congr_left fun k _ => congrArg highest (List.map_congr_left fun l hl => ?_)
+  refine List.map_congr_left fun k _ => congrArg (a.share u) (List.map_congr_left fun l hl => ?_)
   have e : l.host = k := by
     have := (List.mem_filter.mp hl).2
     simp only [Bool.and_eq_true, beq_iff_eq] at this
     exact this.1.1.1
   rw [← h l, e]
 
-def balanced (aims : List Aim) (c d : Case) (first last : List (List Rat)) : Bool :=
-  (finish d).any fun e => aims.map (quickShares c (residents c) fun l was => was[l.dim]?.getD 0 * (l.stay + l.free)) == first &&
-    aims.map (quickShares d (guests d e) (rowLoad d e)) == last
+def balanced (u : Units) (aims : List Aim) (c d : Case) (first last : List (List Rat)) : Bool :=
+  (finish d).any fun e => aims.map (quickShares u c (residents c) fun l was => was[l.dim]?.getD 0 * (l.stay + l.free)) == first &&
+    aims.map (quickShares u d (guests d e) (rowLoad d e)) == last
 
 /-- `idle` and `sample` are the case without and with the plan written out, which the kernel reads faster. -/
 theorem Snapshot.balances {s : Snapshot} {aims : List Aim} {dst ret : List Nat} {trace : Option Trace} {first last : List (List Rat)}
     {m n d k : Nat} (u : Units) (idle sample : Case) (whole : s.whole u [] = true) (same0 : idle = s.case u .equal [])
     (same : sample = (s.case u .equal []).follow dst ret trace) (ok : quick sample m n d k = true)
-    (h : balanced aims idle sample first last = true) : s.Balances aims dst ret trace first last := by
+    (h : balanced u aims idle sample first last = true) : s.Balances aims dst ret trace first last := by
   subst same0 same
   obtain ⟨e, he, fits, _⟩ := quick_sound ok
-  refine ⟨_, ⟨u, [], whole, rfl⟩, e, he, fits, ?_⟩
+  refine ⟨u, whole, _, rfl, e, he, fits, ?_⟩
   unfold balanced at h
   rw [he, Option.any_some, Bool.and_eq_true, beq_iff_eq, beq_iff_eq, ← quickShares_eq (residents_eq _),
     ← quickShares_eq (rowLoad_eq _ e)] at h

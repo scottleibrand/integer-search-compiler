@@ -589,7 +589,7 @@ def balances(m, plan, receipt, c, trace, score, whole):
     from .balance import judge, tops
     amount = lambda x: f"⟨{x.numerator},{x.denominator}⟩"
     rational = lambda x: f"mkRat {x.numerator} {x.denominator}"
-    aims = array(f'⟨{amount(a.weight)},{maybe(None if a.target is None else amount(a.target))},{array(map(m.resources.index, a.of))}⟩'
+    aims = array(f'⟨{amount(a.weight)},{maybe(None if a.target is None else amount(a.target))},{array(map(m.resources.index, a.of))},{array(f"({m.resources.index(r)},{amount(x)})" for r, x in a.guest.items())}⟩'
                  for a in m.balance.values())
 
     def table(shares):
@@ -619,8 +619,8 @@ theorem evened : fleet.Balances aims final {retired} ({trace}) first last :=
                         f"({name}[p.1]?.bind (·[p.2]?)) := by decide +kernel\n")
         first, last = whole
     for name, shares in zip(names, (first, last)):
-        out += f"theorem {name}Score : score aims {name} = {rational(judge(m.balance, shares)[0])} := by decide +kernel\n"
-    gain = judge(m.balance, first)[0]-judge(m.balance, last)[0]
+        out += f"theorem {name}Score : score aims {name} = {rational(judge(m, shares)[0])} := by decide +kernel\n"
+    gain = judge(m, first)[0]-judge(m, last)[0]
     paid = m.min_gain*receipt.get("sequence_cost", receipt.get("cost", receipt["moves"]))
     if gain >= paid:
         out += (f"/-- The score falls by at least the least gain times the move cost. -/\ntheorem pays : score aims {names[1]} + "

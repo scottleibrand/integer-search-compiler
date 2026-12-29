@@ -151,6 +151,7 @@ class Model:
             from .balance import read_aims
             self.balance, self.min_gain = read_aims(goal["balance"], self.resources), number(goal["min_gain"])
             require(not snapshot.get("pools"), "balance does not support pools")
+            require(not snapshot.get("retire") or not any(aim.guest for aim in self.balance.values()), "a guest does not support retire")
             require(not self.changed_only, "balance counts every host, so it does not support peak_over changed_hosts")
         policy = snapshot.get("existing_violations", "forbid")
         require(policy in ("forbid", "no_worse"), "invalid existing_violations")
