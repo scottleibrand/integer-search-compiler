@@ -1,0 +1,12 @@
+worker bb834022a1310a7e5d14633f5df8012766adb1c128c6bd9d42f64266a2230d54
+Median microseconds per call over nine batches of 31 fresh sizes after warm-up.
+2 17000 [200] {'batch': 18.369, 'single': 84.033, 'predict': 12.42, 'binary': 23.156, 'cached': 0.139}
+2 17000 [7, 19, 97, 211, 997] {'batch': 29.309, 'single': 86.857, 'predict': 10.334, 'binary': 24.387, 'cached': 0.203}
+5 17000 [200] {'batch': 23.491, 'single': 85.869, 'predict': 18.469, 'binary': 47.944, 'cached': 0.225}
+5 17000 [7, 19, 97, 211, 997] {'batch': 62.596, 'single': 119.624, 'predict': 25.737, 'binary': 93.017, 'cached': 0.186}
+8 17000 [200] {'batch': 60.132, 'single': 140.991, 'predict': 68.346, 'binary': 310.12, 'cached': 0.386}
+8 17000 [7, 19, 97, 211, 997] {'batch': 193.491, 'single': 273.229, 'predict': 100.302, 'binary': 541.333, 'cached': 0.41}
+8 1000000 [200] {'batch': 84.41, 'single': 163.166, 'predict': 85.686, 'binary': 634.899, 'cached': 0.409}
+8 1000000 [7, 19, 97, 211, 997] {'batch': 430.346, 'single': 517.535, 'predict': 166.716, 'binary': 1444.397, 'cached': 0.458}
+8 999999691 [200] {'batch': 109.65, 'single': 188.5, 'predict': 115.276, 'binary': 1381.781, 'cached': 0.451}
+8 999999691 [7, 19, 97, 211, 997] {'batch': 525.892, 'single': 541.663, 'predict': 282.717, 'binary': 3486.556, 'cached': 0.601}

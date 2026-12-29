@@ -87,6 +87,11 @@ python3 rank_exact_test.py
   Use d ≥ 3. The proof covers algorithmic equivalence for any inputs. The
   statistical interpretation requires the assumptions below.
 
+The [worker and standalone comparison](../guarded/CUTOFFS.md) measures
+a later change to the wrappers. They now retain fixed table and guide
+constants across calls within one process. The original submissions and
+archived timings above are unchanged.
+
 ## What is being computed
 
 For two independent samples of size m and n, a nonparametric location-shift
