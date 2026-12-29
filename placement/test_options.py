@@ -155,7 +155,13 @@ def judge_split(s, a, retired, way):
                     return None
             elif after > cap and h not in s["offline"]:
                 if not cap:
-                    unit = lcm(*(F(row[r]).denominator for row in [*hosts.values(), *old.values(), *size.values()]))
+                    # The tie break prices a zero capacity in integer model units.
+                    # Partial credit and soft ceilings can refine that unit.
+                    amounts = [F(row[r]) for row in [*hosts.values(), *old.values(), *size.values()]]
+                    keep = 1-F(s["departure_credit"].get(r, 1))
+                    amounts.extend(d[r]*keep for d in size.values())
+                    amounts.extend(F(row[r]) for row in s.get("soft_limits", {}).values() if r in row)
+                    unit = lcm(*(x.denominator for x in amounts))
                     cap_unit = F(1, unit)
                 else:
                     cap_unit = cap
