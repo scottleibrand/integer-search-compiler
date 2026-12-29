@@ -1,0 +1,395 @@
+{
+  "lean": "Lean (version 4.35.0, x86_64-unknown-linux-gnu, commit eb6cafb7290e8bd5f2937522d8d804f58f02bafc, Release)",
+  "source": "78d75fc28b86d60b0da6f8df2f6860c62099ce1edbe5af92c879d1fd45a17348",
+  "build_seconds": 7.159583166998345,
+  "cache_hit": false,
+  "baseline": true,
+  "singles": [
+    {
+      "m": 2,
+      "n": 17000,
+      "expected": 1699,
+      "first_worker_ns": 1414971,
+      "first_ns": {
+        "worker": 604535
+      },
+      "ns": {
+        "worker": [
+          581169,
+          521288,
+          526447,
+          510813,
+          510072,
+          469741,
+          2547515,
+          562752,
+          541470
+        ]
+      },
+      "median_us": {
+        "worker": 526.45
+      }
+    },
+    {
+      "m": 3,
+      "n": 17000,
+      "expected": 5280,
+      "first_worker_ns": 1383523,
+      "first_ns": {
+        "worker": 3110778
+      },
+      "ns": {
+        "worker": [
+          1221088,
+          1161688,
+          3160042,
+          1121877,
+          1110590,
+          3177548,
+          1239706,
+          1100676,
+          1108638
+        ]
+      },
+      "median_us": {
+        "worker": 1161.69
+      }
+    },
+    {
+      "m": 4,
+      "n": 17000,
+      "expected": 10002,
+      "first_worker_ns": 4486649,
+      "first_ns": {
+        "worker": 2102642
+      },
+      "ns": {
+        "worker": [
+          3435228,
+          2601471,
+          2185993,
+          2465602,
+          2245708,
+          2091265,
+          2260641,
+          2395966,
+          3465413
+        ]
+      },
+      "median_us": {
+        "worker": 2395.97
+      }
+    },
+    {
+      "m": 5,
+      "n": 17000,
+      "expected": 15344,
+      "first_worker_ns": 4489454,
+      "first_ns": {
+        "worker": 3479196
+      },
+      "ns": {
+        "worker": [
+          3422869,
+          3423601,
+          3193662,
+          3276453,
+          3069785,
+          3041543,
+          2962813,
+          3207739,
+          3278596
+        ]
+      },
+      "median_us": {
+        "worker": 3207.74
+      }
+    },
+    {
+      "m": 6,
+      "n": 17000,
+      "expected": 21041,
+      "first_worker_ns": 13124287,
+      "first_ns": {
+        "worker": 14193870
+      },
+      "ns": {
+        "worker": [
+          14449646,
+          13995675,
+          14905818,
+          13807015,
+          12844312,
+          14693385,
+          13911442,
+          13794035,
+          13641814
+        ]
+      },
+      "median_us": {
+        "worker": 13911.44
+      }
+    },
+    {
+      "m": 7,
+      "n": 17000,
+      "expected": 26974,
+      "first_worker_ns": 27818839,
+      "first_ns": {
+        "worker": 27129831
+      },
+      "ns": {
+        "worker": [
+          30826310,
+          28080369,
+          30330074,
+          28723878,
+          27295526,
+          27474547,
+          27636893,
+          48582539,
+          31132153
+        ]
+      },
+      "median_us": {
+        "worker": 28723.88
+      }
+    },
+    {
+      "m": 8,
+      "n": 17000,
+      "expected": 33095,
+      "first_worker_ns": 55719161,
+      "first_ns": {
+        "worker": 47803297
+      },
+      "ns": {
+        "worker": [
+          47677686,
+          51458418,
+          68999722,
+          61628268,
+          65482716,
+          67710932,
+          55683861,
+          51874909,
+          53114871
+        ]
+      },
+      "median_us": {
+        "worker": 55683.86
+      }
+    },
+    {
+      "m": 9,
+      "n": 8000,
+      "expected": 18522,
+      "first_worker_ns": 35884565,
+      "first_ns": {
+        "worker": 31054740
+      },
+      "ns": {
+        "worker": [
+          29730383,
+          29058802,
+          28376820,
+          35375466,
+          29463995,
+          49386829,
+          44046176,
+          31375636,
+          31176220
+        ]
+      },
+      "median_us": {
+        "worker": 31176.22
+      }
+    },
+    {
+      "m": 12,
+      "n": 2000,
+      "expected": 6913,
+      "first_worker_ns": 14542866,
+      "first_ns": {
+        "worker": 20950559
+      },
+      "ns": {
+        "worker": [
+          15503944,
+          15379371,
+          22520332,
+          21633607,
+          13240646,
+          31896195,
+          18455614,
+          13177140,
+          20684706
+        ]
+      },
+      "median_us": {
+        "worker": 18455.61
+      }
+    }
+  ],
+  "standalone_build": {
+    "build_seconds": 5.498,
+    "evidence": [
+      "'ShiftCI.intervals_ok' depends on axioms: [propext, Quot.sound]",
+      "'ShiftCI.indices' depends on axioms: [propext, Quot.sound]",
+      "'ShiftCI.crossing' depends on axioms: [propext, Classical.choice, Quot.sound]",
+      "'RankExact.counts_ok' depends on axioms: [propext, Classical.choice, Quot.sound]",
+      "'RankExact.cutoffs_ok' depends on axioms: [propext, Classical.choice, Quot.sound]",
+      "'RankExact.intervals_ok' depends on axioms: [propext, Classical.choice, Quot.sound]",
+      "'ShiftCI.actual' depends on axioms: [propext, Classical.choice, Quot.sound]",
+      "'RankExact.cutoffs_ok' depends on axioms: [propext, Classical.choice, Quot.sound]",
+      "'ShiftCI.order_spec' depends on axioms: [propext, Quot.sound]"
+    ],
+    "source_sha256": "ada5c238556c0c8e9184f1712734e7bc0601ee03a14095848403d1117c036e5c"
+  },
+  "batches": [
+    {
+      "m": 3,
+      "divisor": 40,
+      "size": 64,
+      "first_ns": {
+        "standalone": 4423785
+      },
+      "ns": {
+        "standalone": [
+          189997,
+          159772,
+          151039,
+          121504,
+          120773,
+          97578,
+          92159,
+          92640,
+          99370
+        ]
+      },
+      "median_us": {
+        "standalone": 120.77
+      }
+    },
+    {
+      "m": 5,
+      "divisor": 200,
+      "size": 128,
+      "first_ns": {
+        "standalone": 717126
+      },
+      "ns": {
+        "standalone": [
+          765459,
+          603338,
+          831804,
+          2468080,
+          1382722,
+          596983,
+          588986,
+          478229,
+          495801
+        ]
+      },
+      "median_us": {
+        "standalone": 603.34
+      }
+    },
+    {
+      "m": 6,
+      "divisor": 40,
+      "size": 32,
+      "first_ns": {
+        "standalone": 967514
+      },
+      "ns": {
+        "standalone": [
+          792830,
+          648552,
+          668812,
+          1039908,
+          820411,
+          709709,
+          795503,
+          756024,
+          607510
+        ]
+      },
+      "median_us": {
+        "standalone": 756.02
+      }
+    },
+    {
+      "m": 7,
+      "divisor": 200,
+      "size": 256,
+      "first_ns": {
+        "standalone": 6733210
+      },
+      "ns": {
+        "standalone": [
+          5781590,
+          4128117,
+          5035891,
+          5240140,
+          4395111,
+          8297166,
+          4901413,
+          9138400,
+          5546684
+        ]
+      },
+      "median_us": {
+        "standalone": 5240.14
+      }
+    },
+    {
+      "m": 8,
+      "divisor": 200,
+      "size": 128,
+      "first_ns": {
+        "standalone": 9919011
+      },
+      "ns": {
+        "standalone": [
+          9602933,
+          9602141,
+          10397034,
+          9822105,
+          10247809,
+          9456221,
+          10466720,
+          10568540,
+          15519026
+        ]
+      },
+      "median_us": {
+        "standalone": 10247.81
+      }
+    },
+    {
+      "m": 8,
+      "divisor": 40,
+      "size": 32,
+      "first_ns": {
+        "standalone": 7903145
+      },
+      "ns": {
+        "standalone": [
+          6422460,
+          7693032,
+          7449984,
+          13854167,
+          25438933,
+          7299538,
+          9347947,
+          9351172,
+          8131316
+        ]
+      },
+      "median_us": {
+        "standalone": 8131.32
+      }
+    }
+  ]
+}
