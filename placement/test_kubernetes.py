@@ -1,0 +1,185 @@
+"""The Kubernetes audit on made-up clusters in the format of the API."""
+import importlib.util
+import itertools
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from collections import Counter
+from fractions import Fraction
+from pathlib import Path
+from random import Random
+
+from isc_placement import kubernetes as k8s
+
+HAS_SOLVER = importlib.util.find_spec("ortools")
+GI = 2**30
+
+
+def node(name, cpu="4", memory="16Gi", labels={}, taints=(), ready=True, **spec):
+    return dict(metadata=dict(name=name, labels={k8s.HOSTNAME: name} | labels), spec=dict(taints=list(taints)) | spec, status=dict(
+        allocatable=dict(cpu=cpu, memory=memory, pods="110"), conditions=[dict(type="Ready", status="True" if ready else "Unknown")]))
+
+
+def pod(name, at, owner=("ReplicaSet", "web-1"), cpu="500m", memory="1Gi", labels={}, ready=True, **spec):
+    return dict(metadata=dict(name=name, namespace="d", labels=labels, ownerReferences=[dict(kind=owner[0], name=owner[1], controller=True)] if owner else []),
+                spec=dict(nodeName=at) | dict(containers=[dict(name="c", image="secret/image", env=[dict(name="PASSWORD", value="hunter2")],
+                                                               resources=dict(requests=dict(cpu=cpu, memory=memory)))]) | spec if at else
+                dict(containers=[dict(name="c", resources=dict(requests=dict(cpu=cpu, memory=memory)))]) | spec,
+                status=dict(phase="Running" if at else "Pending", conditions=[dict(type="Ready", status=str(bool(at) and ready))]))
+
+
+def budget(name, labels, healthy, desired, expected):
+    return dict(metadata=dict(name=name, namespace="d"), spec=dict(selector=dict(matchLabels=labels)), status=dict(
+        currentHealthy=healthy, desiredHealthy=desired, disruptionsAllowed=max(0, healthy-desired), expectedPods=expected))
+
+
+def cluster(nodes, pods, budgets=(), **more):
+    raw = {"nodes": nodes, "pods": pods, "poddisruptionbudgets.policy": list(budgets), "persistentvolumeclaims": [], "persistentvolumes": [],
+           "replicasets.apps": [dict(metadata=dict(name="web-1", namespace="d", ownerReferences=[dict(kind="Deployment", name="web", controller=True)]))]} | more
+    return k8s.collect(lambda kind: raw[kind])
+
+
+class Reading(unittest.TestCase):
+    def test_quantities(self):
+        for x, want in (("250m", Fraction(1, 4)), ("1.5Gi", 3*2**29), ("1e3", 1000), ("2", 2), (3, 3), ("1E", 10**18), ("1E2", 100), ("5n", Fraction(5, 10**9)), (".5", Fraction(1, 2))):
+            self.assertEqual(k8s.quantity(x), want)
+        for bad in ("", "1KB", "x", "1 Gi", "1Gi\n2"):
+            with self.assertRaises(ValueError):
+                k8s.quantity(bad)
+
+    def test_requests(self):
+        box = lambda cpu, **x: dict(resources=dict(requests=dict(cpu=cpu))) | x
+        need = lambda **spec: k8s.needs(dict(spec=spec)).get("cpu")
+        self.assertEqual(need(containers=[box("1"), box("250m")]), 1250)
+        self.assertEqual(need(containers=[box("1")], initContainers=[box("3"), box("2")]), 3000)
+        self.assertEqual(need(containers=[box("1")], initContainers=[box("1", restartPolicy="Always"), box("2")]), 3000)     # 1 for the sidecar while the other starts.
+        self.assertEqual(need(containers=[box("4")], initContainers=[box("2"), box("1", restartPolicy="Always")], overhead=dict(cpu="100m")), 5100)
+        self.assertEqual(need(containers=[dict(resources=dict(limits=dict(cpu="2")))]), 2000)       # A limit without a request is one.
+        self.assertEqual(need(containers=[box("1")], resources=dict(requests=dict(cpu="3"))), 3000)
+        self.assertEqual(need(containers=[{}]), None)
+
+    def test_nothing_private_is_kept(self):
+        data = json.dumps(cluster([node("a")], [pod("x", "a", volumes=[dict(name="s", secret=dict(secretName="topsecret"))])]))
+        for word in ("hunter2", "PASSWORD", "secret"):
+            self.assertNotIn(word, data)
+
+    def test_node_rules(self):
+        c = k8s.Cluster(cluster([node("a", labels=dict(disk="ssd", n="5")), node("b", taints=[dict(key="gpu", value="yes", effect="NoSchedule")]), node("c", unschedulable=True),
+                                 node("d", ready=False)], []))
+        rule = lambda *e: dict(affinity=dict(nodeAffinity=dict(requiredDuringSchedulingIgnoredDuringExecution=dict(nodeSelectorTerms=[dict(matchExpressions=list(x)) for x in e]))))
+        e = lambda key, op, *xs: dict(key=key, operator=op, values=list(xs))
+        for spec, want in (({}, "a"), (dict(nodeSelector=dict(disk="ssd")), "a"), (dict(nodeSelector=dict(disk="hdd")), ""),
+                           (dict(tolerations=[dict(key="gpu", operator="Exists")]), "ab"), (dict(tolerations=[dict(key="gpu", value="no")]), "a"),
+                           (dict(tolerations=[dict(operator="Exists")]), "abc"), (dict(tolerations=[dict(operator="Exists", effect="NoExecute")]), "a"),
+                           (rule([e("n", "Gt", "4")]), "a"), (rule([e("n", "Lt", "4")]), ""), (rule([e("disk", "NotIn", "ssd")]), ""), (rule([]), ""),
+                           (rule([e("disk", "In", "hdd")], [e("disk", "Exists")]), "a")):
+            p = pod("p", None, **spec)
+            c.pods, c.binds = dict(p=p), dict(p=[])
+            self.assertEqual("".join(h for h in "abcd" if c.allows("p", h)), want, spec)
+
+
+@unittest.skipUnless(HAS_SOLVER, "requires solve extra")
+class Audit(unittest.TestCase):
+    def test_shared_host(self):
+        """Three etcd members on three nodes, two of them on one physical host."""
+        role = {"node-role.kubernetes.io/control-plane": ""}
+        data = cluster([node(h, labels=role) for h in "abc"], [pod("etcd-"+h, h, ("Node", h)) for h in "abc"]+[pod("w1", "a"), pod("w2", "b")],
+                       [budget("web", dict(app="w"), 0, 0, 0)])
+        r = k8s.audit(data)
+        self.assertEqual(r["losses"], [])
+        self.assertTrue(any("share a physical host" in x for x in r["not_checked"]))
+        r = k8s.audit(data, hosts=dict(a="kvm1", b="kvm1", c="kvm2"))
+        row, = r["losses"]
+        self.assertEqual((row["name"], [(x["kind"], x["lost"], x["of"]) for x in row["majority"]], [x["name"] for x in row["all_replicas"]]),
+                         ("kvm1", [("static", 2, 3), ("control plane nodes", 2, 3)], ["d/web"]))
+        self.assertIn("2 of 3 of static d/etcd, so no majority is left", k8s.text(r))
+        with self.assertRaisesRegex(ValueError, "lacks nodes: c"):
+            k8s.audit(data, hosts=dict(a="kvm1", b="kvm1"))
+
+    def test_budgets(self):
+        x, y = dict(app="x"), dict(app="y")
+        data = cluster([node("a"), node("b")], [pod("x1", "a", labels=x), pod("x2", "b", labels=x), pod("y1", "a", labels=y), pod("y2", "a", labels=y, ready=False), pod("y3", "b", labels=y | dict(two="2"))],
+                       [budget("never", x, 2, 2, 2), budget("now", y, 2, 2, 3), budget("other", dict(two="2"), 1, 0, 1)])
+        r = k8s.audit(data)
+        self.assertEqual({b["name"]: b["always"] for b in r["maintenance"]["budgets"]}, {"d/never": True, "d/now": False})
+        self.assertEqual(r["maintenance"]["two_budgets"], ["d/y3"])
+        self.assertEqual({(x["name"], b["name"], b["left"]) for x in r["losses"] for b in x["budgets"]}, {("a", "d/never", 1), ("b", "d/never", 1), ("a", "d/now", 1), ("b", "d/now", 1)})
+
+    def test_heat(self):
+        """Requests look fine, but two pods use far more than they ask for at the same time."""
+        data = cluster([node("a"), node("b")], [pod("x", "a"), pod("y", "a"), pod("z", "b")])
+        use = lambda *xs: dict(cpu=list(xs), memory=[GI]*len(xs))
+        usage = {"d/x": use(.1, 2.5), "d/y": use(.2, 2), "d/z": use(1, .5)}
+        h = k8s.audit(data, usage=usage)["heat"]
+        row, = h["nodes"]
+        self.assertEqual((row["node"], row["resource"], row["share"], row["time_step"], [x["pod"] for x in row["over_request"]]), ("a", "cpu", 1.125, 1, ["d/x", "d/y"]))
+        self.assertEqual((h["moving_pods"], len(h["moves"])), ("is enough", 1))
+        h = k8s.audit(data, usage=usage | {"d/z": use(1, 3.5)})["heat"]
+        self.assertEqual((h["moving_pods"], "moves" in h), ("is not enough", False))
+        self.assertEqual(k8s.audit(data, usage={"d/x": use(.1, 1)})["heat"]["no_history"], ["d/y", "d/z"])
+        for bad in ({"d/x": dict(cpu=[1])}, {"d/x": use(1), "d/y": use(1, 2)}, {"d/x": use(-1)}):
+            with self.assertRaises(ValueError):
+                k8s.audit(data, usage=bad)
+
+    def test_pending(self):
+        """Free capacity in pieces, a pod that fits nowhere, and rules that rule out every node."""
+        data = cluster([node("a"), node("b")], [pod("x", "a", cpu="1500m"), pod("y", "a", cpu="1"), pod("z", "b", cpu="2"), pod("new", None, cpu="2500m"), pod("huge", None, cpu="5"),
+                                                pod("picky", None, nodeSelector=dict(disk="ssd")), pod("small", None, cpu="100m"),
+                                                pod("spread", None, topologySpreadConstraints=[dict(whenUnsatisfiable="DoNotSchedule")])])
+        r = {x["pod"][2:]: x for x in k8s.audit(data)["pending"]}
+        self.assertEqual({v: x["verdict"] for v, x in r.items()}, dict(new="fits_after_moves", huge="full", picky="no node accepts it", small="fits_now", spread="not judged"))
+        self.assertEqual(len(r["new"]["moves"]), 1)
+
+    def test_lost_nodes_against_every_arrangement(self):
+        g, seen = Random(4), Counter()
+        for i in range(150):
+            hs = "abcd"[:g.randint(3, 4)]
+            nodes = [node(h, cpu=str(g.randint(3, 5)), labels=dict(disk=g.choice(["ssd", "hdd"]))) for h in hs]
+            free, pods = {n["metadata"]["name"]: int(n["status"]["allocatable"]["cpu"]) for n in nodes}, []
+            for j in range(g.randint(5, 10)):
+                h, cpu = g.choice(hs), g.randint(1, 2)
+                app = g.choice(["one", "two"])
+                away = app == "one" and i % 2
+                if free[h] < cpu or away and any(p["spec"]["nodeName"] == h and p["metadata"]["labels"]["app"] == "one" for p in pods):
+                    continue
+                free[h] -= cpu
+                pods.append(pod(f"p{j}", h, g.choice([("ReplicaSet", "web-1")]*5+[("DaemonSet", "ds")]), cpu=str(cpu), labels=dict(app=app), **(
+                    dict(affinity=dict(podAntiAffinity=dict(requiredDuringSchedulingIgnoredDuringExecution=[dict(topologyKey=k8s.HOSTNAME, labelSelector=dict(matchLabels=dict(app="one")))])))
+                    if away else dict(nodeSelector=dict(disk=nodes[hs.index(h)]["metadata"]["labels"]["disk"])) if g.random() < .2 else {})))
+            hosts = {h: g.choice(["k1", "k2", "k3"]) for h in hs}
+            r = k8s.audit(cluster(nodes, pods), hosts=hosts)
+            got = {x["name"]: x["verdict"] for x in r["room"]}
+            for k in set(hosts.values()):
+                left = [h for h in hs if hosts[h] != k]
+                lost = [p for p in pods if hosts[p["spec"]["nodeName"]] == k and p["metadata"]["ownerReferences"][0]["kind"] != "DaemonSet"]
+                want = "fits" if not lost and left else "does not fit" if left else "no node is left"
+                for to in itertools.product(left, repeat=len(lost)) if lost else ():
+                    on = {h: [p for p in pods if p["spec"]["nodeName"] == h]+[p for p, x in zip(lost, to) if x == h] for h in left}
+                    if all(sum(int(p["spec"]["containers"][0]["resources"]["requests"]["cpu"]) for p in on[h]) <= int(nodes[hs.index(h)]["status"]["allocatable"]["cpu"]) and
+                           all(p["spec"].get("nodeSelector", {}).get("disk", d) == d for d in [nodes[hs.index(h)]["metadata"]["labels"]["disk"]] for p in on[h]) and
+                           not any("affinity" in p["spec"] and q is not p and q["metadata"]["labels"]["app"] == "one" for p in on[h] for q in on[h]) for h in left):
+                        want = "fits"
+                        break
+                self.assertEqual(got.get(k, "fits"), want, (k, hosts, r["room"]))
+                seen[want] += 1
+        self.assertGreater(min(seen["fits"], seen["does not fit"]), 30, seen)
+
+    def test_command(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d/"c.json").write_text(json.dumps(cluster([node("a"), node("b")], [pod("x", "a"), pod("y", "a")])))
+            (d/"h.json").write_text(json.dumps(dict(a="k1", b="k2")))
+            run = lambda *a: subprocess.run([sys.executable, "-m", "isc_placement.kubernetes", "audit", str(d/"c.json"), "--seconds", "5", *a], capture_output=True, text=True)
+            r = run("--hosts", str(d/"h.json"))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("host k1 (a): all 2 of Deployment d/web", r.stdout)
+            self.assertIn("NOT CHECKED", r.stdout)
+            self.assertEqual(json.loads(run("--json").stdout)["pods"], 2)
+            (d/"h.json").write_text("{}")
+            self.assertEqual(run("--hosts", str(d/"h.json")).returncode, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

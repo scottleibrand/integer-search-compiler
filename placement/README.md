@@ -111,6 +111,35 @@ and offers `--cpu-ratio` virtual CPUs per thread. Set both to what you accept.
 
 The cluster file has the names and settings of your VMs. Keep it private.
 
+## Auditing a Kubernetes cluster
+
+This reads a cluster and reports what could go wrong. It changes nothing, and does not replace the scheduler. It has been tested on
+made-up clusters in the format of the API, but not on a live one yet.
+
+```sh
+python -m isc_placement.kubernetes collect > cluster.json     # Runs `kubectl get` only.
+python -m isc_placement.kubernetes audit cluster.json --hosts hosts.json --usage usage.json
+```
+
+`collect` leaves out environment variables, commands, images and annotations. The file still has the names and labels of your pods and nodes, so keep it private.
+The two extra files are optional, and the report says what it could not check without them:
+
+* `hosts.json` says which physical host each node is on: `{"node-1": "kvm-7", "node-2": "kvm-7"}`.
+* `usage.json` has the real use of each pod: `{"namespace/pod": {"cpu": [0.2, 1.4], "memory": [1e9, 2e9]}}`, in cores and bytes. All lists have the same length and time steps.
+  Use the highest value of each step. An average hides the peaks.
+
+| Part | What it finds |
+|---|---|
+| One failure takes out too much | a node, physical host or zone with all replicas of a workload, most members of a StatefulSet, static pod or the control plane, or more than a disruption budget allows |
+| No room for the pods of a lost host | whether they have room elsewhere by their requests, if all others stay |
+| Maintenance is blocked | budgets that never allow an eviction, or not now, and pods with two budgets |
+| Pending pods | whether one fits now, after moving others, or not at all |
+| Real load over `--limit` of a node | the pods that use more than they request, and whether moving pods is enough or the cluster is too small |
+
+"Fits" means that a placement exists. The scheduler places one pod at a time and may miss it. "Does not fit" and "is not enough" hold with the pods under
+`kept_in_place` where they are: those with a required spread, rules about zones or being near others, or claims for devices. Pods without a controller,
+static pods and those of a DaemonSet stay too. To move a pod is to restart it, and the report does not check whether budgets allow that. Preferences and priorities are ignored.
+
 ## Failure domains
 
 A rack, a power feed or a zone can take several hosts down at once. Name the domain
