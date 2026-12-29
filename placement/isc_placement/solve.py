@@ -537,16 +537,17 @@ class Search:
         missed, cost, _ = self.rank(plan)
         rows, sure = [], True
         for name, value in [("unplaced", missed)]*bool(self.weight) + [("cost", cost), ("peak", None)]:
-            low = value if status == "OPTIMAL" else bounds.get(name)
+            low = bounds.get(name)
             if name == "peak":
                 value = Fraction(receipt["peak"])
-                if low is not None:
-                    # Each VM can round up once for its load, and once for a kept share.
-                    ticks = low if status != "OPTIMAL" else bounds.get(name, low)
-                    slack = 0 if self.exact else len(self.m.vms)*(1+bool(self.m.sticky))
-                    low = min(value, Fraction(max(0, ticks-slack), self.scale))
-                elif status == "OPTIMAL" and self.exact:
+                if status == "OPTIMAL" and self.exact:
                     low = value
+                elif low is not None:
+                    # Each VM can round up once for its load, and once for a kept share.
+                    slack = 0 if self.exact else len(self.m.vms)*(1+bool(self.m.sticky))
+                    low = min(value, Fraction(max(0, low-slack), self.scale))
+            elif status == "OPTIMAL":
+                low = value
             if not sure:
                 low = None      # The bound assumed a better result for an earlier objective.
             sure = low is not None and low >= value
@@ -754,7 +755,9 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
     cert = shortage(snapshot)
     if cert:
         return dict(result, status="infeasible", shortage=cert)
-    if monotonic() >= deadline:
+    can_stay = (seconds > 0 and bool(m.optional) and not m.retire and not m.pools and
+                all(h is not None or v in m.optional for v, h in m.current.items()))
+    if monotonic() >= deadline and not can_stay:
         return result
     search = Search(m, peak_scale)
     result.update(peak_scale=search.scale, peak_exact=search.exact)
@@ -850,6 +853,18 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
                 easier(lambda v: True, share=2, rounds=4)
         # Then keep only the VMs that blocked each other where they are.
         easier(lambda v: v not in held)
+    if can_stay and not plan and not best and (status == "UNKNOWN" or count["timeouts"]):
+        # Even constructing the initial CP model can consume the whole budget.
+        # Returning no changes is legal only if all hard constraints still pass.
+        stay = dict(assign={v: h for v, h in m.current.items() if h is not None}, retired=[])
+        if not _excluded(stay, cuts):
+            try:
+                check(snapshot, stay)
+            except ValueError:
+                pass
+            else:
+                if usable(stay):
+                    best = stay
     if count["timeouts"]:
         # A skipped plan may have had an order and beaten every later bound.
         result["order_timeouts"] = count["timeouts"]
@@ -961,6 +976,82 @@ def _relative(model, terms):
     return sum(parts), "millionths"
 
 
+def _stationary_repair(search, until):
+    """Price each destination without CP-SAT. Exact for one new required VM
+    with residents fixed, greedy for several. Return a hint, never a proof.
+    """
+    m = search.m
+    if m.retire or m.pools or monotonic() >= until:
+        return None
+    a = dict(m.current)
+    if any(h is not None and h not in m.allowed[v] for v, h in a.items()):
+        return None
+    if any(a[v] is not None and a[v] == a[u] and m.conflict(v, u, a[v]) for v, u in m.apart):
+        return None
+    if any(all(a[v] == h for v, h in row.items()) for row in m.forbidden):
+        return None
+
+    # Keep all quantities in the same integer units as the full relaxation.
+    load = {h: [int(m.start[h][r]*search.unit[r]) for r in m.resources] for h in m.hosts}
+    counts = m.count.copy()
+
+    def excess(h, service, extra=None):
+        for i, r in enumerate(m.resources):
+            over = load[h][i]+(extra[i] if extra else 0)-search.limit[h][i]
+            if over > 0:
+                # m.allowed prevents arrivals on protected resources.
+                yield ("capacity", h, r), over, search.capacity[h][i]
+        if service in m.caps:
+            n = counts.get((h, service), 0)+1-m.slots(h, service)
+            if n > 0:
+                yield ("service_cap", service), n, m.caps[service]
+
+    def extend(old, terms):
+        changes, size = old
+        changes = changes.copy()
+        for key, more, base in terms:
+            if more > changes.get(key, 0):
+                size += Fraction(more-changes.get(key, 0), max(1, base))
+                changes[key] = more
+        return changes, size
+
+    terms = []
+    for h in m.hosts:
+        if any((h, r) in m.over and m.start[h][r] > m.limit[h][r] for r in m.resources):
+            return None     # Protected zero-capacity violation must be cleared.
+        terms.extend(excess(h, None))
+    for (h, service), n in counts.items():
+        if service in m.caps:
+            terms.append((("service_cap", service), n-m.slots(h, service), m.caps[service]))
+    current = extend(({}, Fraction(0)), terms)
+
+    missing = [v for v in m.vms if a[v] is None and v not in m.optional]
+    for v in sorted(missing, key=lambda u: len(m.allowed[u])):
+        conflicts = {a[y if x == v else x] for x, y in m.apart if v in (x, y)}
+        conflicts.update(row[v] for row in m.forbidden if v in row and
+                         all(u == v or a[u] == target for u, target in row.items()))
+        service, extra = m.service[v], search.demand[v]
+        best = None
+        for h in m.allowed[v]:
+            if monotonic() >= until:
+                return None
+            if h in conflicts:
+                continue
+            candidate = extend(current, excess(h, service, extra))
+            key = (len(candidate[0]), candidate[1])
+            if best is None or key < best[0]:
+                best = (key, h, candidate)
+        if best is None:
+            return None
+        _, h, current = best
+        a[v] = h
+        counts[h, service] = counts.get((h, service), 0)+1
+        load[h] = [x+y for x, y in zip(load[h], extra)]
+    raised, size = current
+    return dict(assign=a, retired=[], raised=raised, size=size,
+                mode="skipped" if raised else "exact", refined=not raised)
+
+
 def explain(snapshot, seconds=5, *, workers=1):
     """Fewest limits to raise for required placements, then a relative-increase tie break.
 
@@ -1057,12 +1148,17 @@ def explain(snapshot, seconds=5, *, workers=1):
     empty = set(search.roomy()[:2*m.retire])
     stay = {v: hs if m.current[v] not in hs or m.current[v] in empty else [m.current[v]]+[None]*(v in m.removable)
             for v, hs in every.items()}
-    best = None
-    if stay != every:
+    now = monotonic()
+    best = _stationary_repair(search, now+(deadline-now)/8)
+    if stay != every and (not best or best["raised"]):
         now = monotonic()
-        _, best, _ = attempt(stay, now+(deadline-now)/3, None)
-    status, full, bound = attempt(every, deadline, best)
-    if status == "INFEASIBLE":
+        _, local, _ = attempt(stay, now+(deadline-now)/3, best)
+        best = better(local, best)
+    if best and not best["raised"]:
+        status, full, bound = "OPTIMAL", best, 0
+    else:
+        status, full, bound = attempt(every, deadline, best)
+    if status == "INFEASIBLE" and best is None:
         return dict(result, status="infeasible_unverified", reason="no plan even after relaxing the supported limits")
     best = better(full, best)
     if best is None:

@@ -231,6 +231,7 @@ class Search(unittest.TestCase):
         s = dict(hosts=hosts(a=10, b=10), vms=dict(x=vm(6, "a"), y=vm(4, "a"), n=vm(4)))
         r = propose(s, peak_scale=10)
         self.assertEqual((r["solver_status"], r["proven_optimal"]), ("OPTIMAL", False))     # Rounded.
+        self.assertEqual(r["objectives"][-1]["at_least"], "7/10")
         r = propose(s)
         self.assertTrue(r["proven_optimal"] and all(row["proven"] for row in r["objectives"]))
         self.assertEqual([row["name"] for row in r["objectives"]], ["cost", "peak"])
@@ -240,6 +241,35 @@ class Search(unittest.TestCase):
         self.assertFalse(r["proven_optimal"])
         self.assertEqual(r["objectives"], [dict(name="cost", value="1", at_least="0", proven=False),
                                            dict(name="peak", value="4/5", at_least=None, proven=False)])
+
+    def test_stationary_fallback(self):
+        from isc_placement.solve import propose, Search
+        from unittest.mock import patch
+        s = dict(hosts=hosts(a=2), vms=dict(x=vm(1, "a"), y=vm(2, optional=True)))
+        with patch.object(Search, "build", side_effect=TimeoutError):
+            r = propose(s, executable=True)
+            self.assertEqual(r["plan"], dict(assign=dict(x="a"), steps=[], retired=[]))
+            self.assertFalse(r["proven_optimal"])
+            self.assertEqual(r["receipt"], check(s, r["plan"]))
+            self.assertNotIn("plan", propose(s, accept=lambda p, r: False))
+            self.assertNotIn("plan", propose(s, _cuts=[dict(y=None)]))
+            self.assertNotIn("plan", propose(s | dict(hosts=hosts(a=0))))
+
+    def test_explain_before_solver(self):
+        from isc_placement.solve import explain, Search
+        from unittest.mock import patch
+        s = dict(hosts=hosts(a=8, b=10), vms=dict(x=vm(8, "a"), y=vm(10, "b"), n=vm("1.5")))
+        with patch.object(Search, "build", side_effect=TimeoutError):
+            r = explain(s)
+            self.assertFalse(r["fewest"] or r["relative_optimal"])
+            self.assertEqual(r["raise_limits"], [dict(limit="capacity", host="b", resource="ram", increase="1.5")])
+            self.assertEqual(r["receipt"], check(s | dict(hosts=hosts(a=8, b="11.5")), r["plan"]))
+            r = explain(s | dict(apart=[["n", "y"]], service_caps=dict(s=1)))
+            self.assertEqual(r["plan"]["assign"]["n"], "a")
+            self.assertEqual(len(r["raise_limits"]), 2)
+            protected = s | dict(hosts=hosts(a=7, b=9), existing_violations="no_worse")
+            self.assertEqual(explain(protected)["status"], "unknown")
+            self.assertEqual(explain(s | dict(forbidden_assignments=[dict(x="a")]))["status"], "unknown")
 
     def test_explain_without_proof(self):
         from isc_placement.solve import explain

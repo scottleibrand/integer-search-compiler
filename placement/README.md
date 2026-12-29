@@ -202,6 +202,12 @@ out when priorities are equal. An `at_least` of null means unknown. It is null a
 an unproven objective, because later bounds assume the earlier ones are met.
 These are solver claims. Use [`--optimal`](#when-a-plan-is-the-best-one) for a Lean proof.
 
+If every addition is optional and there are no pool removals or retirements,
+a positive time budget can yield a checked, unchanged plan even if model
+construction times out. This fallback must pass the same exclusions and
+callback as any other plan. The time budget covers search. Checking inputs
+and the final witness can add wall time.
+
 `propose_many(snapshot, limit=20)` yields distinct assignments. `seconds`
 applies to each one. They are in objective order when each search reaches
 `OPTIMAL`. A time-limited search can miss a better plan.
@@ -212,9 +218,12 @@ apart pairs, retirement, forbidden assignments or limits protected by `no_worse`
 Optional VMs may be omitted even when they fit. The receipt checks the plan against
 the revised snapshot and lists any unplaced VMs. A service cap is one limit shared
 across hosts. The `fewest` flag is a solver claim. If it is false, the result is
-the best found and `fewest_at_least` is a lower bound. The search first keeps every VM
-where it is, so it nearly always has some answer. It ignores soft limits and
-the order of moves.
+the best found and `fewest_at_least` is a lower bound. Before building a solver
+model, the search tries each eligible destination for a required addition with
+residents fixed. It takes the cheapest option for each addition in turn. This
+greedy pass skips pools, retirements and forced moves. The solver then tries to
+improve the repair, including by moving existing VMs. Explanations ignore soft
+limits and the order of moves.
 
 Among minimum-count repairs the solver tries to minimize the sum of relative
 increases. A zero limit uses one integer model unit as the denominator. The
@@ -231,9 +240,10 @@ in separate passes.
 
 Limits are always exact. Utilization uses an exact common denominator if one fits
 CP-SAT, else steps of 1/1,000,000. `peak_exact` says which. With rounding,
-each VM contributes less than one extra step on each resource. At `OPTIMAL`,
-the chosen peak can exceed the best peak at the same move cost by at most
-(number of VMs)/`peak_scale`. The receipt's peak is exact either way.
+each VM contributes less than one extra step per resource plus at most
+one more for a retained share. The peak lower bound subtracts this possible
+rounding error even after the solver reaches `OPTIMAL`. The receipt's peak
+is exact either way.
 `solver_bounds` can include a weighted unplaced score, a cost bound and a
 peak bound in solver units, each conditional on preceding goals.
 `order_timeouts` counts inconclusive order searches
