@@ -84,6 +84,33 @@ It says nothing about other possible plans. Use `read(path)` to reject duplicate
   compact Python JSON. Recompute it for comparison. It is unsigned. Keep inputs
   and outputs private, including host IDs in errors and receipts.
 
+## Reading a Proxmox or OpenStack cluster
+
+These read a cluster into a snapshot. They only read, and only print the commands for a plan. They have been tested on made-up data in the
+documented formats, but not on a live cluster yet. Try them on one that does not matter, and please report what goes wrong.
+
+```sh
+python -m isc_placement.proxmox collect > cluster.json        # On a Proxmox node. Uses pvesh.
+python -m isc_placement.proxmox convert cluster.json > snapshot.json
+isc-placement snapshot.json --spare --seconds 60 > result.json   # Or --fit, or --executable with a balance.
+python -m isc_placement.proxmox commands snapshot.json result.json
+```
+
+For OpenStack, put `openstack` in place of `proxmox`. `collect` then needs `openstacksdk` and an administrator's credentials, and
+takes capacity, overcommitment and what each server uses from Placement. `convert --drain HOST` makes every VM leave a host.
+
+A VM that the snapshot cannot describe faithfully stays where it is, and the notes on stderr say why. Examples are local
+disks, passthrough devices, containers, dedicated CPUs, and VMs that have to stay together. Read the notes: they also say what is not checked, such as
+actual load. An answer that a VM does not fit holds with those VMs in place. On Proxmox every node keeps `--reserve-mb` of memory
+and offers `--cpu-ratio` virtual CPUs per thread. Set both to what you accept.
+
+| | Kept as rules |
+|---|---|
+| Proxmox | memory, virtual CPUs, storage each node can reach, HA rules or restricted HA groups |
+| OpenStack | every resource class of Placement, anti-affinity groups, zones, aggregates by extra specs or project, disabled hosts |
+
+The cluster file has the names and settings of your VMs. Keep it private.
+
 ## Failure domains
 
 A rack, a power feed or a zone can take several hosts down at once. Name the domain
@@ -350,6 +377,13 @@ against the snapshot, in up to `--seconds` each. In Python it is `fit(snapshot, 
 Every other VM needs a current host, and the current placement may not break a rule unless `existing_violations` is `no_worse`.
 All limits count, with time series at every step. A `balance` does not affect which moves are made, and `retire` and `pools` are not supported.
 With `--lean` each verdict gets Lean files where Lean can show it: always for a plan, and for the others if a short proof is found.
+
+### How many hosts can be switched off?
+
+`--spare`, or `spare(snapshot)` in `isc_placement.spare`, looks for the most hosts that can be emptied. It returns how many (`hosts`), which (`retired`), and the
+plan with the fewest moves it found, in a working order. No plan can empty more than `at_most`. If the two are equal then `proven` is true, and
+`certified` means that this was checked without the solver. Hosts that are empty already count too. With `--lean` the plan gets a proof, and so does
+the claim that one more is impossible, if a short one is found. It takes no `retire`, `pools` or guests.
 
 ### Why there is no plan
 

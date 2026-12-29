@@ -59,6 +59,7 @@ def main():
     p.add_argument("--explain", action="store_true", help="find the fewest limits to raise")
     p.add_argument("--nights", metavar="SPEC", help="split the plan into nights, given a JSON file with minutes and window")
     p.add_argument("--fit", metavar="REQUESTS", help="judge whether each VM of a JSON file {name: VM} fits, on its own")
+    p.add_argument("--spare", action="store_true", help="find the most hosts that can be emptied, and the moves for it")
     p.add_argument("--curve", type=int, metavar="N", help="find the best balance for each number of moves up to N")
     p.add_argument("--lean", help="write a new Lean replay file")
     p.add_argument("--optimal", action="store_true",
@@ -72,10 +73,26 @@ def main():
         p.error("--nights does not take --explain or --optimal")
     if args.curve is not None and (args.plan or args.explain or args.nights or args.lean):
         p.error("--curve takes no plan, --explain, --nights or --lean. Check the plan of a row to get its Lean replay")
+    if args.spare and (args.plan or args.explain or args.nights or args.optimal or args.fit or args.curve is not None):
+        p.error("--spare takes no plan, --explain, --nights, --optimal, --fit or --curve")
     if args.fit and (args.plan or args.explain or args.nights or args.optimal or args.curve is not None):
         p.error("--fit takes no plan, --explain, --nights, --optimal or --curve")
     try:
         snapshot = read(args.snapshot)
+        if args.spare:
+            solver_needed(p)
+            from .spare import sources, spare
+            result = spare(snapshot, args.seconds, workers=args.workers, peak_scale=args.peak_scale, extra_moves=args.extra_moves)
+            if args.lean:
+                result["lean_files"] = []
+                for i, source in enumerate(sources(snapshot, result)):
+                    path = Path(args.lean)
+                    path = path.with_name(f"{path.stem}-{i+1}{path.suffix}")
+                    with open(path, "x", encoding="utf-8") as f:
+                        f.write(source)
+                    result["lean_files"].append(str(path))
+            print(json.dumps(result, sort_keys=True))
+            return
         if args.fit:
             solver_needed(p)
             from .fit import fit_many, sources
