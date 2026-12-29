@@ -56,3 +56,62 @@ example : accept { sample with jobs := sample.jobs.map (fun j => { j with option
                                  text=True, timeout=60)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertNotIn("sorryAx", run.stdout)
+
+
+@unittest.skipUnless(shutil.which("lean"), "requires Lean")
+class PolicyReplay(unittest.TestCase):
+    def test_extended_policies(self):
+        from isc_placement.proof import optimality
+        from test_refute import lean
+        from test_moves import Soft, go
+
+        fleet = Soft().fleet(departure_credit=dict(ram="0.25"), hard_limits=dict(d=dict(ram=80)),
+                             max_moves_by_service=dict(s=1))
+        moved = dict(assign=dict(here="d", a="d", b="s", rest="s", c="t", other="t"),
+                     retired=[], steps=[go("a", "d")])
+        with self.assertRaisesRegex(ValueError, "explicit steps"):
+            replay(fleet, dict(assign=moved["assign"], retired=[]))
+
+        pool = dict(hosts=hosts(a=8, b=6, c=7), pools=dict(s=dict(remove=1, redistribute=["equal", "proportional"])),
+                    vms=dict(x=vm(6, "a"), y=vm(3, "b"), z=vm(3, "c")))
+        removed = dict(assign=dict(x="a", y="b"), retired=[], removed=["z"])
+        source, proved = optimality(pool, removed)
+        self.assertEqual(proved, [])
+        self.assertEqual(source, replay(pool, removed))
+
+        # The changed rules keep the original numerical assignment and score.
+        # Lean must reject each one independently of the Python parser.
+        cases = [
+            (fleet, moved, """
+example : ¬ Policy.Verified sample { rules with moveCaps := [([0],0)] } 1 17 20 1 := by decide +kernel
+example : ¬ Policy.Verified sample { rules with bands := [⟨1,0,60,65⟩] } 1 17 20 1 := by decide +kernel
+example : ¬ Policy.Verified sample { rules with retained := [(1,1)] } 1 9 10 1 := by decide +kernel
+example : ¬ Policy.Verified sample rules 1 4 5 1 := by decide +kernel
+"""),
+            (pool, removed, """
+-- Lower the proportional load of x from 8 to 7. This would fit, but loses load.
+example : ¬ Policy.Verified sample { rules with scenarios :=
+    [⟨[],[]⟩,⟨[1],[[7],[4],[6]]⟩] } 0 1 1 0 := by decide +kernel
+example : ¬ Policy.Verified sample rules 0 3 4 0 := by decide +kernel
+"""),
+            (dict(hosts=hosts(a=2, b=80), pools=dict(s=dict(remove=1, redistribute="proportional")),
+                  vms=dict(x=vm(1, "a"), y=vm(9, "a"), z=vm(50, "b"))),
+             dict(assign=dict(x="a", z="b"), removed=["y"], retired=[]), """
+example : ¬ Policy.Verified sample rules 0 1 1 0 := by decide +kernel
+"""),
+            (dict(hosts=hosts(a=4, b=5), departure_credit=dict(ram="0.5"), max_moves_by_service=dict(s=2),
+                  vms=dict(x=vm(2, "a"), n=vm(1)), objective=dict(peak_over="changed_hosts")),
+             dict(assign=dict(x="a", n="b"), retired=[], steps=[go("x", "b"), go("x", "a"), go("n", "b")]), """
+-- Two moves count despite the return to the original host. A first placement is free.
+example : ¬ Policy.Verified sample { rules with moveCaps := [([0,1],1)] } 0 3 4 0 := by decide +kernel
+"""),
+        ]
+        chunks = []
+        for i, (snapshot, plan, negative) in enumerate(cases):
+            pre, sep, data = replay(snapshot, plan).partition("def sample : Case")
+            if not chunks:
+                chunks.append(pre)
+            chunks.append(f"namespace Test{i}\n{sep}{data}{negative}\nend Test{i}\n")
+        run = lean("".join(chunks))
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertNotIn("sorryAx", run.stdout)

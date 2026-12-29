@@ -17,11 +17,12 @@ def flag(b):
     return str(b).lower()
 
 
-def numbers(snapshot, m=None):
+def numbers(snapshot, m=None, plan=None):
     """The snapshot as the numeric Case that Lean reads, before any plan is chosen.
 
-    Case has no form for some rules, listed under "omitted". It then states
-    weaker ones, so a proof that no plan exists still covers the snapshot.
+    Rules outside the base case appear under "omitted". A supplied plan
+    enables their numerical replay. Refutations may use weaker constraints
+    only when every pool has to satisfy the equal split.
     """
     m = m or Model(snapshot)
     omitted = [name for name, there in dict(
@@ -32,7 +33,12 @@ def numbers(snapshot, m=None):
     services = sorted(m.caps)
     pools = {k: i+1 for i, k in enumerate(sorted(m.pools))}
     rows = [*m.capacity.values(), *m.before.values(), *m.demand.values()]
-    unit = {r: lcm(*(row[r].denominator for row in rows)) for r in m.resources}
+    splits = m.split(set(plan.get("removed", []))) if plan is not None and omitted else []
+    if splits:
+        rows.extend([*m.soft.values(), *m.hard.values()])
+        for _, demand in splits:
+            rows.extend(demand.values())
+    unit = {r: lcm(*(row[r].denominator for row in rows if r in row)) for r in m.resources}
 
     def quantities(v, table):
         return ([int(table[v][r]*unit[r]) for r in m.resources] +
@@ -49,7 +55,19 @@ def numbers(snapshot, m=None):
                                selected=r in m.peak_resources, sticky=m.keep[r] == 1))
         for i, k in enumerate(services, len(m.resources)):
             limits.append(dict(host=hid[h], dim=i, cap=m.caps[k], physical=False, selected=False, sticky=False))
-    return dict(omitted=omitted, resources=len(m.resources), hid=hid, vid=vid, online=[hid[h] for h in m.hosts], remove=m.retire, jobs=jobs, limits=limits,
+    policy = None
+    if splits:
+        bands = [(hid[h], m.resources.index(r), int(x*unit[r]),
+                  int(m.hard.get(h, {}).get(r, m.capacity[h][r])*unit[r]))
+                 for h in sorted(m.soft) for r, x in sorted(m.soft[h].items())]
+        groups = [([vid[v] for v in m.vms if m.service[v] == service], k)
+                  for service, k in sorted(m.move_caps.items())]
+        scenarios = []
+        for way, demand in splits:
+            prop = sorted(pools[k] for k in m.proportional if way == "proportional" or "equal" not in m.splits[k])
+            scenarios.append((prop, [quantities(v, demand) for v in m.vms] if prop else []))
+        policy = dict(bands=bands, groups=groups, scenarios=scenarios, retained=[m.keep[r] for r in m.resources])
+    return dict(policy=policy, omitted=omitted, resources=len(m.resources), hid=hid, vid=vid, online=[hid[h] for h in m.hosts], remove=m.retire, jobs=jobs, limits=limits,
                 apart=[(vid[a], vid[b]) for a, b in m.apart], no_worse=m.no_worse, max_moves=m.max_moves,
                 forbidden=[sorted((vid[v], hid[h]) for v, h in row.items()) for row in m.forbidden],
                 pools=[(i, m.pools[k][0]) for k, i in pools.items()], changed_only=m.changed_only)
@@ -134,7 +152,11 @@ def optimality(snapshot, plan, *, budget=200_000, seconds=30):
     at the first objective for which the search found no proof.
     """
     weights, missed, cost, peak = objectives(snapshot, plan)
-    c, proved, scripts = numbers(snapshot), [], []
+    c, proved, scripts = numbers(snapshot, plan=plan), [], []
+    if "proportional_pools" in c["omitted"]:
+        # The base lower-bound search assumes equal shares. It cannot justify
+        # a bound for a pool whose only required split is proportional.
+        return replay(snapshot, plan), []
     until = monotonic()+seconds
     for name, goal in zip(("unplaced", "cost", "peak"), goals(weights, missed, cost, peak)):
         items = goal and bound(c, goal, budget=budget, seconds=max(0, until-monotonic()))
@@ -205,8 +227,8 @@ def replay(snapshot, plan=None):
 """
     receipt = check(snapshot, plan)
     pre += "-- plan " + digest(plan) + "\n"
-    c = numbers(snapshot, m)
-    require(not c["omitted"], f"Lean replay of a plan does not cover {', '.join(c['omitted'])}")
+    c = numbers(snapshot, m, plan)
+    require(not m.soft or "steps" in plan, "Lean replay of soft limits needs explicit steps")
     hid, vid = c["hid"], c["vid"]
     trace = "none"
     if "steps" in plan:
@@ -221,6 +243,19 @@ def replay(snapshot, plan=None):
     peak = Fraction(receipt["peak"])
     score = f'{receipt["moves"]} {peak.numerator} {peak.denominator} {receipt.get("cost", receipt["moves"])}'
     case = sample(c, {vid[v]: hid[h] for v, h in plan["assign"].items()}, map(hid.get, plan["retired"]), trace)
+    if c["policy"]:
+        p = c["policy"]
+        rates = array(f"({x.numerator},{x.denominator})" for x in p["retained"])
+        bands = array(f"⟨{h},{i},{lo},{hi}⟩" for h, i, lo, hi in p["bands"])
+        groups = array(f"({array(vs)},{k})" for vs, k in p["groups"])
+        variants = array(f"⟨{array(prop)},{array(map(array, rows))}⟩" for prop, rows in p["scenarios"])
+        lib = Path(__file__).with_name("Policy.lean").read_text(encoding="utf-8")
+        return pre + lib + case + f"""def rules : Placement.Policy.Rules :=
+  ⟨{rates},{bands},{groups},{variants}⟩
+theorem verified : Placement.Policy.Verified sample rules {score} := by
+  decide +kernel
+#print axioms verified
+"""
     return pre + case + f"""theorem verified : ∃ s, finish sample = some s ∧ Fits sample s ∧ Score sample s {score} :=
   quick_sound (by decide +kernel)
 #print axioms verified

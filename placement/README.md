@@ -341,12 +341,25 @@ python -c 'from test_options import run, Random; print(run(Random(20261228), 150
 
 ## Optional Lean replay
 
-Replay of a plan refuses partial departure credit, `max_moves_by_service`, soft
-limits and proportional pools, which the Lean model does not have yet. A proof
-that no plan exists leaves those rules out and names them in the file.
-If no plan meets the looser rules, none meets yours. It needs an equal split in every pool.
+For partial departure credit, service move caps, soft limits or proportional
+pools, [Policy.lean](isc_placement/Policy.lean) checks the numerical witness
+with `decide +kernel`. It computes the retained fraction of every departure
+from admissions and live occupancy. It replays soft and hard ceilings on
+explicit steps, including swaps. Supply steps whenever soft limits are set.
+It checks each requested redistribution by cross multiplication, with the
+same assignment in every scenario, and requires the reported peak to be
+attained when positive. Service caps on moves count detours and exempt a
+new VM's first placement.
 
-Use Lean 4.38.0-rc2. Use fresh output paths. Generation and verification
+The additional policy checks apply to plan replay. Lower bounds on the
+objectives and whole-snapshot refutations use the base model with these
+extra constraints omitted. A proof against that larger set of possible
+plans still applies. For proportional pools, `--optimal` returns plan
+verification alone and `proved_best: []`. The case-split refutation needs
+an equal split in every pool. Python translates inputs to numbers. Lean
+checks those numbers. It does not verify the translation, solver or callbacks.
+
+Tested with Lean 4.35.0 and the base checker also with 4.38.0-rc2. Use fresh output paths. Generation and verification
 are separate. Only run Lean on locally generated, trusted source files.
 
 ```sh
@@ -378,7 +391,7 @@ Add `--optimal` to prove more than validity. The `proved_best` field lists
 the objectives proved in order: `unplaced`, `cost`, `peak`. All three give the
 theorem `optimal`, and the first two give `leastCost`. Each says that no
 choice of destinations, removals and retired hosts scores better under the
-same `Fits` and `Score` rules as plan replay. A plan with detours or swaps
+base `Fits` and `Score` rules. A plan with detours or swaps
 is compared by its final assignment. A shorter list means that the search
 found no proof, not that a better plan exists.
 
