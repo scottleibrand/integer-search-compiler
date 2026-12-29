@@ -58,6 +58,7 @@ structure Price where
   move : Nat
   groups : List Nat
   pools : List Nat
+  areas : List (List Nat)
   rows : List (Nat × Nat)
   t : Nat
   big : Nat
@@ -76,12 +77,25 @@ def priced (c : Case) (p : Price) : List (Limit × Nat) :=
 def toll (c : Case) (p : Price) (x : VM) : Nat :=
   ((c.moveCaps.zip p.groups).map fun z => if x.group = z.1.1 then z.2 else 0).sum
 
+/-- The domains that have a price for x. areas has one list of prices per spread. -/
+def walls (c : Case) (p : Price) (x : VM) : List (List Nat × Nat) :=
+  (c.spreads.zip p.areas).flatMap fun z => if x.service = z.1.service then
+    (z.1.domains.zip z.2).filter fun y => y.2 != 0 else []
+
+/-- Price of being in each domain of h. -/
+def fence (c : Case) (p : Price) (x : VM) (h : Nat) : Nat :=
+  ((walls c p x).map fun y => if y.1.contains h then y.2 else 0).sum
+
+/-- What the domain caps allow, at those prices. -/
+def fences (c : Case) (p : Price) : Nat :=
+  ((c.spreads.zip p.areas).map fun z => ((z.1.domains.zip z.2).map fun y => y.2 * crowdMost c z.1 y.1).sum).sum
+
 def pay (c : Case) (g : Goal) (p : Price) (rs : List (Limit × Nat)) (x : VM) (i h : Nat) : Nat :=
   if h = 0 then
     (if x.optional then p.missed * g.weights[i]?.getD 0 else 0) +
       ((c.pools.zip p.pools).map fun z => if x.pool = z.1.id then z.2 else 0).sum
   else (if x.src ≠ 0 ∧ x.src ≠ h then p.cost * x.cost + p.move + toll c p x else 0) +
-    (rs.map fun r => r.2 * adds x r.1 h).sum
+    (fence c p x h + (rs.map fun r => r.2 * adds x r.1 h).sum)
 
 def choices (c : Case) (q : Known) (x : VM) (i : Nat) : List Nat :=
   match q.find? fun a => a.1 == i with
@@ -107,6 +121,16 @@ def shut (c : Case) (g : Goal) (q : Known) (p : Price) (rs : List (Limit × Nat)
 
 def here (x : VM) (l : Limit) : Nat := held x l * l.free
 
+/-- y stays in the domain hs, or waits there, or has arrived. -/
+def crowds (q : Known) (there vs hs : List Nat) (y : VM) (u : Nat) : Bool :=
+  let ends := q.any fun a => a.1 == u && hs.contains a.2
+  (hs.contains y.src && (vs.contains u || ends)) || (there.contains u && ends)
+
+def fenced (c : Case) (q : Known) (there vs : List Nat) (v h : Nat) (x : VM) : Bool :=
+  c.spreads.any fun p => p.service == x.service && p.domains.any fun hs => hs.contains h && !hs.contains x.src &&
+    (packed c p hs || decide (p.cap < 1 + sumJobs c fun y u =>
+      if y.service == p.service && u != v && crowds q there vs hs y u then 1 else 0))
+
 /-- Whether v cannot arrive at h while vs, and the VMs that q keeps on h, are
 where they started and the VMs in there have arrived. Others only add load. -/
 def blocked (c : Case) (q : Known) (there vs : List Nat) (v h : Nat) (x : VM) : Bool :=
@@ -117,7 +141,8 @@ def blocked (c : Case) (q : Known) (there vs : List Nat) (v h : Nat) (x : VM) : 
       (if rests y u && u != v then here y l else 0) + if came u && u != v then adds y l h else 0)))) ||
   c.apart.any (fun p => (p.1 == v || p.2 == v) && p.1 != p.2 &&
     let u := if p.1 == v then p.2 else p.1
-    came u || (c.jobs[u]?.any fun y => rests y u))
+    came u || (c.jobs[u]?.any fun y => rests y u)) ||
+  fenced c q there vs v h x
 
 /-- Whoever of vs moves first is blocked, or leaves the rest jammed. -/
 def jam (c : Case) (q : Known) : Nat → List Nat → List Nat → Bool
@@ -143,7 +168,7 @@ def ending (c : Case) (g : Goal) (q : Known) : Ending → Bool
     rs.all (fun r => r.1.host != 0) &&
     decide (p.missed * g.missed.getD 0 + p.cost * g.cost.getD 0 + p.move * c.maxMoves.getD 0 +
       ((c.moveCaps.zip p.groups).map fun z => z.2 * z.1.2).sum +
-      ((c.pools.zip p.pools).map fun z => z.2 * z.1.remove).sum +
+      ((c.pools.zip p.pools).map fun z => z.2 * z.1.remove).sum + fences c p +
       (rs.map fun r => r.2 * spare c g q r.1).sum +
       (if p.t = 0 then 0 else
         ((c.online.filter fun h => !used q h).map fun h => p.t - shut c g q p rs h).sum) <
@@ -351,7 +376,8 @@ theorem pay_split (p : Price) (rs : List (Limit × Nat)) (x : VM) (i : Nat) :
       (((c.moveCaps.zip p.groups).map fun z =>
         z.2 * if x.src ≠ 0 ∧ f i ≠ 0 ∧ x.src ≠ f i ∧ x.group = z.1.1 then 1 else 0).sum +
       (((c.pools.zip p.pools).map fun z => z.2 * if x.pool = z.1.id ∧ f i = 0 then 1 else 0).sum +
-      (rs.map fun r => r.2 * adds x r.1 (f i)).sum)))) := by
+      ((if f i = 0 then 0 else fence c p x (f i)) +
+      (rs.map fun r => r.2 * adds x r.1 (f i)).sum))))) := by
   unfold pay
   by_cases z : f i = 0
   · have : ((c.pools.zip p.pools).map fun z => if x.pool = z.1.id then z.2 else 0) =
@@ -375,6 +401,51 @@ theorem pay_split (p : Price) (rs : List (Limit × Nat)) (x : VM) (i : Nat) :
         by_cases e : x.group = y.1.1 <;> simp [e, z, s, d]
       rw [← this]
       simp [z, s, d] <;> omega
+
+theorem fence_eq (p : Price) (x : VM) (h : Nat) : fence c p x h =
+    ((c.spreads.zip p.areas).map fun z => if x.service = z.1.service then
+      ((z.1.domains.zip z.2).map fun y => if y.1.contains h then y.2 else 0).sum else 0).sum := by
+  unfold fence walls
+  induction c.spreads.zip p.areas with
+  | nil => rfl
+  | cons z zs ih =>
+    rw [List.flatMap_cons, List.map_append, List.sum_append_nat, ih, List.map_cons, List.sum_cons]
+    congr 1
+    split
+    · rw [sum_filter]
+      congr 1
+      apply List.map_congr_left
+      intro y _
+      by_cases e : y.2 = 0 <;> simp [e]
+    · rfl
+
+theorem fence_ok (k : Good c f ret) {p : Price} :
+    (sumJobs c fun x i => if f i = 0 then 0 else fence c p x (f i)) ≤ fences c p := by
+  refine Nat.le_trans (sumJobs_le (h := fun x i => fence c p x (f i)) fun x i _ => by split <;> omega) ?_
+  simp only [fence_eq]
+  unfold fences sumJobs
+  rw [← sum_swap (c.spreads.zip p.areas) c.jobs.zipIdx (fun z y => if y.1.service = z.1.service then
+    ((z.1.domains.zip z.2).map fun w => if w.1.contains (f y.2) then w.2 else 0).sum else 0)]
+  refine sum_map_le fun z hz => ?_
+  have e : (c.jobs.zipIdx.map fun y => if y.1.service = z.1.service then
+      ((z.1.domains.zip z.2).map fun w => if w.1.contains (f y.2) then w.2 else 0).sum else 0) =
+      c.jobs.zipIdx.map fun y => ((z.1.domains.zip z.2).map fun w =>
+        w.2 * if w.1.contains (f y.2) && y.1.service == z.1.service then 1 else 0).sum := by
+    apply List.map_congr_left
+    intro y _
+    by_cases s : y.1.service = z.1.service
+    · rw [ite_eq_left s]
+      congr 1
+      apply List.map_congr_left
+      intro w _
+      by_cases d : w.1.contains (f y.2) = true <;> simp only [d, s, beq_self_eq_true, Bool.and_self, ite_true,
+        Nat.mul_one, Bool.false_and, Bool.false_eq_true, ite_false, Nat.mul_zero]
+    · simp [s, sum_zero]
+  rw [e, ← sum_swap (z.1.domains.zip z.2) c.jobs.zipIdx (fun w y =>
+    w.2 * if w.1.contains (f y.2) && y.1.service == z.1.service then 1 else 0)]
+  refine sum_map_le fun w hw => ?_
+  rw [sum_mul]
+  exact Nat.mul_le_mul_left _ (spread_ok k (List.of_mem_zip hz).1 (List.of_mem_zip hw).1)
 
 theorem price_sound (k : Good c f ret) (a : Agrees c q f) (m : Meets c g f ret) (p : Price) :
     ending c g q (.price p) = false := by
@@ -419,7 +490,8 @@ theorem price_sound (k : Good c f ret) (a : Agrees c q f) (m : Meets c g f ret) 
         omega
     -- Weigh every constraint by its price.
     have high := sumJobs_le (c := c) fun x i _ => pay_split (c := c) (f := f) (g := g) p rs x i
-    rw [sumJobs_add, sumJobs_add, sumJobs_add, sumJobs_add, sumJobs_add] at high
+    rw [sumJobs_add, sumJobs_add, sumJobs_add, sumJobs_add, sumJobs_add, sumJobs_add] at high
+    have s7 := fence_ok (p := p) k
     have s1 : (sumJobs c fun x i => p.missed * (if x.optional && f i == 0 then g.weights[i]?.getD 0 else 0)) ≤
         p.missed * g.missed.getD 0 := by
       unfold sumJobs
@@ -576,8 +648,8 @@ theorem track_step {s e : State} {m : Nat → Bool} (t : Track c f s m) {w : Nat
         | true => simp [place, q] at at_w
       have hostok := ok
       simp only [allowedArrival, get_plan, k, Option.map_some, Bool.and_eq_true, okHost, bne_iff_ne] at hostok
-      refine ⟨x, rfl, mw, hostok.1.1.1.1.1, ?_, ok, ?_⟩
-      · have := hostok.1.1.2
+      refine ⟨x, rfl, mw, hostok.1.1.1.1.1.1, ?_, ok, ?_⟩
+      · have := hostok.1.1.1.2
         simpa [Case.plan] using this
       · have old : s.loc[w]?.getD 0 = x.src := by simp [t.get, k, place, mw]
         have loc : s.loc.set w (f w) = c.jobs.zipIdx.map fun p => place f (fun i => m i || i == w) p.1 p.2 := by
@@ -615,8 +687,77 @@ theorem share_le {A B M : Bool} {src h goal k w : Nat} (z : h ≠ 0) (a : A = tr
       (if M = true ∧ src ≠ 0 ∧ src = h then k else 0) := by
   cases A <;> cases B <;> cases M <;> by_cases i : src = h <;> simp_all <;> omega
 
+theorem fenced_sound (a : Agrees c q f) {s e : State} {m : Nat → Bool} {there vs : List Nat} {v : Nat} {x : VM}
+    (t : Track c f e (fun i => m i || i == v)) (hx : c.jobs[v]? = some x) (old : s.loc[v]? = some x.src)
+    (gone : ∀ u ∈ there, m u = true) (wait : ∀ u ∈ vs, m u = false)
+    (ok : ∀ p ∈ c.spreads, entry (c.plan f ret) s e v (f v) (put f x v) p = true) :
+    fenced c q there vs v (f v) x = false := by
+  cases b : fenced c q there vs v (f v) x with
+  | false => rfl
+  | true =>
+    exfalso
+    obtain ⟨p, hp, b⟩ := List.any_eq_true.mp b
+    rw [Bool.and_eq_true, List.any_eq_true] at b
+    obtain ⟨k, hs, hd, b⟩ := b
+    rw [Bool.and_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at b
+    obtain ⟨⟨inn, out⟩, b⟩ := b
+    have w := ok p hp
+    unfold entry at w
+    rw [show (p.service != (put f x v).service) = false by simpa [put, bne] using k, Bool.false_or, List.all_eq_true] at w
+    have w := w hs hd
+    rw [inn, old, Option.getD_some, out, crowd_src] at w
+    simp only [Bool.not_true, Bool.false_or, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at w
+    rw [Bool.or_eq_true] at b
+    rcases b with b | b
+    · have o : packed c p hs = false := w.1
+      rw [o] at b
+      contradiction
+    · refine Nat.not_lt_of_ge (Nat.le_trans ?_ w.2) (of_decide_eq_true b)
+      have here_ : ((c.plan f ret).jobs.zip e.loc).filter (fun z => z.1.service == p.service && hs.contains z.2) =
+          (c.jobs.zipIdx.map fun z => (put f z.1 z.2, place f (fun i => m i || i == v) z.1 z.2)).filter
+            fun z => z.1.service == p.service && hs.contains z.2 := by
+        rw [t.loc, plan_jobs, List.zip_map']
+      rw [here_, length_filter_sum, List.map_map]
+      have one := sum_update (n := 0) (xs := c.jobs) (v := v) (x := x)
+        (g := fun y u => if y.service == p.service && u != v && crowds q there vs hs y u then 1 else 0)
+        (h := fun y u => if u = v then 1 else
+          if y.service == p.service && u != v && crowds q there vs hs y u then 1 else 0)
+        hx (by intro y i n; simp [show i ≠ v by omega]) (by simp)
+      simp only [Nat.zero_add, ite_true] at one
+      unfold sumJobs
+      rw [← one]
+      refine sum_map_le fun z hz => ?_
+      have hz := List.mem_zipIdx_iff_getElem?.mp hz
+      obtain ⟨y, u⟩ := z
+      simp only [Function.comp_def, put]
+      by_cases n : u = v
+      · subst n
+        obtain rfl := Option.some.inj (hx.symm.trans hz)
+        have k' : x.service = p.service := by simpa using (beq_iff_eq.mp k).symm
+        simp only [place, beq_self_eq_true, Bool.or_true, ite_true, inn, k', Bool.and_self]
+        exact Nat.le_refl _
+      · rw [ite_eq_right n]
+        split
+        · rename_i r
+          simp only [Bool.and_eq_true, crowds, Bool.or_eq_true, List.contains_iff_mem, List.any_eq_true, beq_iff_eq] at r
+          have stays : (∃ z, z ∈ q ∧ z.1 = u ∧ z.2 ∈ hs) → f u ∈ hs := by
+            rintro ⟨z, hz, e, d⟩
+            have := (a z hz).1
+            rw [e] at this
+            rwa [this]
+          have : place f (fun i => m i || i == v) y u ∈ hs := by
+            unfold place
+            rcases r.2 with ⟨r1, r2 | r2⟩ | ⟨r1, r2⟩
+            · simpa [wait u r2, n] using r1
+            · split
+              · exact stays r2
+              · exact r1
+            · simpa [gone u r1] using stays r2
+          simp [this, r.1.1]
+        · omega
+
 theorem blocked_sound (a : Agrees c q f) {s e : State} {m : Nat → Bool} {there vs : List Nat} {v : Nat} {x : VM}
-    (t : Track c f e (fun i => m i || i == v)) (hx : c.jobs[v]? = some x) (hv : v ∈ vs) (away : x.src ≠ f v)
+    (t : Track c f e (fun i => m i || i == v)) (hx : c.jobs[v]? = some x) (old : s.loc[v]? = some x.src) (hv : v ∈ vs) (away : x.src ≠ f v)
     (z : f v ≠ 0) (open_ : f v ∉ ret) (gone : ∀ u ∈ there, m u = true) (wait : ∀ u ∈ vs, m u = false)
     (b : blocked c q there vs v (f v) x = true) : allowedArrival (c.plan f ret) s e v (f v) = false := by
   cases ok : allowedArrival (c.plan f ret) s e v (f v) with
@@ -624,7 +765,7 @@ theorem blocked_sound (a : Agrees c q f) {s e : State} {m : Nat → Bool} {there
   | true =>
     exfalso
     simp only [allowedArrival, get_plan, hx, Option.map_some, Bool.and_eq_true, List.all_eq_true] at ok
-    obtain ⟨⟨_, rows⟩, pairs⟩ := ok
+    obtain ⟨⟨⟨_, rows⟩, pairs⟩, doors⟩ := ok
     have stays {y : VM} {u : Nat} (hy : c.jobs[u]? = some y) (n : u ≠ v)
         (r : (y.src == f v && (vs.contains u || (q.contains (u, f v) && !there.contains u))) = true) :
         place f (fun i => m i || i == v) y u = f v := by
@@ -640,7 +781,8 @@ theorem blocked_sound (a : Agrees c q f) {s e : State} {m : Nat → Bool} {there
         (m u || u == v) = true ∧ f u = f v := by
       simp only [Bool.and_eq_true, List.contains_iff_mem] at r
       exact ⟨by simp [gone u r.1], a.val (by simpa using r.2)⟩
-    simp only [blocked, Bool.or_eq_true, List.any_eq_true] at b
+    have shut_ := fenced_sound (q := q) (there := there) (vs := vs) a t hx old gone wait doors
+    simp only [blocked, shut_, Bool.or_false, Bool.or_eq_true, List.any_eq_true] at b
     rcases b with ⟨l, hl, b⟩ | ⟨⟨p1, p2⟩, hp, b⟩
     · rw [Bool.and_eq_true, Bool.and_eq_true, beq_iff_eq, bne_iff_ne, Bool.or_eq_true] at b
       obtain ⟨⟨host, need⟩, b⟩ := b
@@ -794,7 +936,7 @@ theorem jam_run (a : Agrees c q f) {n : Nat} : ∀ {there vs ops : List Nat} {s 
         rw [hx, ← val] at k3
         simp only [Bool.and_eq_true, bne_iff_ne, Bool.or_eq_true] at k3
         rcases k3.2 with b | b
-        · rw [blocked_sound a t' hx mem k3.1 z op gone wait b] at ok
+        · rw [blocked_sound a t' hx (by rw [t.get, hx]; simp [place, mw]) mem k3.1 z op gone wait b] at ok
           contradiction
         · refine ih b t' ?_ ?_ h
           · intro u hu
@@ -844,6 +986,12 @@ theorem unmet_sound {c : Case} {g : Goal} {script : List (Item Ending)} (h : unm
 section
 variable {c c' : Case} {f : Nat → Nat} {ret : List Nat} {a b δ : Nat → Nat} {stuck : Bool}
 
+theorem zip_spots (d : Case) (loc : List Nat) (k : Nat) (hs : List Nat) :
+    ((d.jobs.zip loc).filter fun z => z.1.service == k && hs.contains z.2).length =
+    (((d.jobs.map spot3).zip loc).filter fun z => z.1.1 == k && hs.contains z.2).length := by
+  rw [List.zip_map_left, List.filter_map, List.length_map]
+  rfl
+
 theorem Link.allowed (k : Link c c' f a b δ stuck) (g : Good c f ret)
     (st : stuck = true) (open_ : ∀ l ∈ c'.limits, l.soft = none) {s next : State} {v : Nat}
     (h : allowedArrival (c.plan f ret) s next v (((c.plan f ret).jobs[v]?.map VM.dst).getD 0) = true) :
@@ -860,8 +1008,8 @@ theorem Link.allowed (k : Link c c' f a b δ stuck) (g : Good c f ret)
     generalize c'.jobs[v]'(by rw [k.size]; exact lt) = x' at hx'
     have t := k.twin v x x' hx hx'
     simp only [hx, Option.map_some, Option.getD_some, Bool.and_eq_true, List.all_eq_true] at h ⊢
-    obtain ⟨⟨h1, h2⟩, h3⟩ := h
-    refine ⟨⟨?_, fun l' hl' => ?_⟩, ?_⟩
+    obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
+    refine ⟨⟨⟨?_, fun l' hl' => ?_⟩, ?_⟩, ?_⟩
     · simp only [okHost, Case.plan, put, Bool.and_eq_true, bne_iff_ne, List.contains_iff_mem] at h1 ⊢
       rw [k.online]
       exact ⟨⟨h1.1.1, t.allowed h1.1.1.1 h1.1.2⟩, h1.2⟩
@@ -902,6 +1050,13 @@ theorem Link.allowed (k : Link c c' f a b δ stuck) (g : Good c f ret)
             · exact k.live g st next hl e1 e2 e4 e5
     · rw [show (c'.plan f ret).apart = (c.plan f ret).apart from k.apart]
       exact h3
+    · intro p hp
+      have w := h4 p (by rw [show (c.plan f ret).spreads = (c'.plan f ret).spreads from k.spreads.symm]; exact hp)
+      unfold entry at w ⊢
+      simp only [zip_spots, crowd_spots] at w ⊢
+      rw [k.spots, show (c'.plan f ret).noWorse = (c.plan f ret).noWorse from k.noWorse,
+        show (put f x' v).service = (put f x v).service from t.service]
+      exact w
 
 theorem Link.direct (k : Link c c' f a b δ stuck) (g : Good c f ret)
     (st : stuck = true) (open_ : ∀ l ∈ c'.limits, l.soft = none) (d : Direct (c.plan f ret)) : Direct (c'.plan f ret) := by

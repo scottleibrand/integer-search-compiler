@@ -55,7 +55,8 @@ class Model:
         fields(snapshot, ["hosts", "vms"], ["service_caps", "apart", "offline", "retire",
                                            "existing_violations", "forbidden_assignments", "max_moves",
                                            "objective", "pools", "departure_credit",
-                                           "max_moves_by_service", "soft_limits", "hard_limits"])
+                                           "max_moves_by_service", "soft_limits", "hard_limits",
+                                           "domains", "domain_caps"])
         self.snapshot = snapshot
         hosts, vms = snapshot["hosts"], snapshot["vms"]
         require(type(hosts) is dict and hosts and all(map(name, hosts)), "invalid hosts")
@@ -99,6 +100,7 @@ class Model:
         self.caps = snapshot.get("service_caps", {})
         require(type(self.caps) is dict and all(name(k) and type(n) is int and n >= 0
                 for k, n in self.caps.items()), "invalid service caps")
+        self.spread(snapshot.get("domains", {}), snapshot.get("domain_caps", {}))
         self.apart = snapshot.get("apart", [])
         require(type(self.apart) is list and all(names(pair, vms) and len(pair) == 2
                 for pair in self.apart), "invalid apart pairs")
@@ -148,6 +150,49 @@ class Model:
         self.sticky = {r for r, k in self.keep.items() if k}
         require(not (self.sticky and self.pools), "pools need departure credit")
         self.excuse()
+
+    def spread(self, domains, caps):
+        """Failure domains such as racks, and the most VMs of a service that each may hold.
+
+        zones maps a service to its [(kind, {online host: domain}, cap)]. A VM
+        on an offline host counts toward no domain.
+        """
+        hosts = self.capacity
+        require(type(domains) is dict and all(
+                name(k) and type(row) is dict and row.keys() == hosts.keys() and all(map(name, row.values()))
+                for k, row in domains.items()), "domains need a name for every host")
+        require(type(caps) is dict and all(
+                k in domains and type(row) is dict and all(name(s) and type(n) is int and n >= 0 for s, n in row.items())
+                for k, row in caps.items()), "invalid domain_caps")
+        self.zones = {}
+        for k in sorted(caps):
+            where = {h: domains[k][h] for h in self.hosts}
+            for s, n in caps[k].items():
+                self.zones.setdefault(s, []).append((k, where, n))
+        self.members = {}       # Only of services with a domain cap.
+        for v in self.vms:
+            if self.service[v] in self.zones:
+                self.members.setdefault(self.service[v], []).append(v)
+
+    def crowd(self, s, where, at):
+        """The VMs of service s in each domain when VM v is on at.get(v)."""
+        found = {}
+        for v in self.members.get(s, ()):
+            if at.get(v) in where:
+                found.setdefault(where[at[v]], []).append(v)
+        return found
+
+    def crossings(self, v, src, dst):
+        """The (kind, domain, service, cap, hosts) that v leaves and enters by going from src to dst."""
+        s, left, entered = self.service[v], [], []
+        for k, where, n in self.zones.get(s, ()):
+            a, b = where.get(src), where.get(dst)
+            if a != b:
+                if a is not None:
+                    left.append((k, a, s, n, where))
+                if b is not None:
+                    entered.append((k, b, s, n, where))
+        return left, entered
 
     def share(self, pools):
         """Give each member of a shrinking pool the demand it has once the others leave.
@@ -224,7 +269,7 @@ class Model:
                 for r, x in self.before[v].items():
                     self.start[h][r] += x
         self.limit = {h: dict(self.capacity[h]) for h in self.hosts}
-        self.over, self.over_service, self.together = set(), set(), set()
+        self.over, self.over_service, self.together, self.over_zone = set(), set(), set(), {}
         self.reach = dict(self.allowed)     # Destinations if exceeded limits could be raised.
         if not self.no_worse:
             return
@@ -240,6 +285,14 @@ class Model:
         # A pair that already shares a host may stay there, but not meet elsewhere.
         self.together = {(a, b, self.current[a]) for a, b in self.apart
                          if self.current[a] in self.start and self.current[a] == self.current[b]}
+        # A domain that starts over its cap takes none in from outside.
+        self.over_zone = {(k, z, s): vs for s, rows in self.zones.items() for k, where, n in rows
+                          for z, vs in self.crowd(s, where, self.current).items() if len(vs) > n}
+        if self.over_zone:
+            for v in (v for vs in self.members.values() for v in vs):
+                self.allowed[v] = [h for h in self.allowed[v] if not any(
+                    zone[:3] in self.over_zone for zone in self.crossings(v, self.current[v], h)[1])]
+            self.reach = dict(self.allowed)
         for v, hosts in self.allowed.items():
             self.allowed[v] = [h for h in hosts if h == self.current[v] or not (
                 (h, self.service[v]) in self.over_service or
@@ -296,6 +349,13 @@ def check(snapshot, plan):
         k = (h, service)
         counts[k] = counts.get(k, 0) + 1
         require(service not in m.caps or counts[k] <= m.slots(h, service), f"{h}: {service} cap")
+    crowds = {}
+    for s, rows in m.zones.items():
+        for k, where, n in rows:
+            for z, vs in m.crowd(s, where, a).items():
+                crowds[k, z, s] = len(vs)
+                old = m.over_zone.get((k, z, s))
+                require(set(vs) <= set(old) if old else len(vs) <= n, f"{k} {z}: {s} cap")
     for way, loads in tables.items():
         for h, row in loads.items():
             for r, x in row.items():
@@ -345,6 +405,8 @@ def check(snapshot, plan):
                   end=str(loads[h][r])) for h, r in sorted(m.over)] +
             [dict(host=h, service=s, limit=m.caps[s], start=m.count[h, s], end=counts.get((h, s), 0))
              for h, s in sorted(m.over_service)] +
+            [dict(domain=k, name=z, service=s, limit=next(n for kind, _, n in m.zones[s] if kind == k),
+                  start=len(vs), end=crowds.get((k, z, s), 0)) for (k, z, s), vs in sorted(m.over_zone.items())] +
             [dict(host=h, apart=[v, u], end=a.get(v) == a.get(u) == h) for v, u, h in sorted(m.together)])
     if "steps" in plan:
         result.update(steps=len(plan["steps"]), sequence_moves=moved, sequence_cost=spent)
@@ -377,6 +439,10 @@ class State:
         s = m.service[v]
         if (h, s) in m.over_service or (s in m.caps and sum(m.service[u] == s for u in others) >= m.caps[s]):
             return f"{s} cap"
+        for k, z, _, n, where in m.crossings(v, self.at.get(v), h)[1]:
+            here = m.crowd(s, where, self.at).get(z, ())
+            if (k, z, s) in m.over_zone or len(here)-(leaving in here) >= n:
+                return f"{s} cap in {k} {z}"
         for a, b in m.apart:
             u = b if v == a else a if v == b else None
             if u in others:
@@ -507,26 +573,29 @@ def _order(snapshot, plan, budget=20_000, *, until=float("inf")):
     steps, dead, tries = [], set(), 0
 
     def components():
-        # A move changes only its two endpoints. Disjoint host components
-        # therefore admit a joint order iff each admits its own order.
+        # A move changes only its two endpoints and the domains it leaves and enters.
+        # Components that share none admit a joint order iff each admits its own.
         incident = {}
         for v, dst in a.items():
             src = m.current[v]
             if src != dst and (src in state.on or m.soft):
-                incident.setdefault(src, []).append(v)
-                incident.setdefault(dst, []).append(v)
-        for h in set(incident) - set(state.on):     # Unknown sources connect nothing.
-            del incident[h]
-        for h in m.hosts:
+                for end in ends(v):
+                    incident.setdefault(end, []).append(v)
+        for h in [*incident]:
             if h not in incident:
                 continue
             group, todo = set(), [h]
             while todo:
-                here = todo.pop()
-                for v in incident.pop(here, ()):
-                    group.add(v)
-                    todo.append(a[v] if m.current[v] == here else m.current[v])
+                for v in incident.pop(todo.pop(), ()):
+                    if v not in group:
+                        group.add(v)
+                        todo.extend(ends(v))
             yield group
+
+    def ends(v):
+        left, entered = m.crossings(v, m.current[v], a[v])
+        # Unknown sources connect nothing.
+        return [h for h in (m.current[v], a[v]) if h in state.on] + [zone[:3] for zone in left+entered]
 
     def move(v):
         state.put(v, a[v])
@@ -543,9 +612,12 @@ def _order(snapshot, plan, budget=20_000, *, until=float("inf")):
         """Whether the pending moves have an order. None means that this try used up its share of the budget."""
         nonlocal budget, tries
         n = len(steps)
-        while not m.soft:     # Arrivals at a host with nothing left to depart are always safe.
+        while not m.soft:     # Arrivals where nothing is left to depart are always safe.
             sources = {m.current[v] for v in pending}
-            safe = [v for v in sorted(pending) if a[v] not in sources]
+            if m.zones:
+                sources |= {zone[:3] for v in pending for zone in m.crossings(v, m.current[v], a[v])[0]}
+            safe = [v for v in sorted(pending) if a[v] not in sources and not (m.zones and any(
+                zone[:3] in sources for zone in m.crossings(v, m.current[v], a[v])[1]))]
             if not safe:
                 break
             for v in safe:
@@ -581,8 +653,9 @@ def _order(snapshot, plan, budget=20_000, *, until=float("inf")):
     try:
         for pending in sorted(components(), key=len):     # Small groups settle quickly.
             dead.clear()
-            touched = {m.current[v] for v in pending} | {a[v] for v in pending}
-            group = {v: a.get(v) for v in m.vms if m.current[v] in touched}
+            touched = {end for v in pending for end in ends(v)}
+            group = {v: a.get(v) for v in m.vms if m.current[v] in touched or any(
+                (k, where.get(m.current[v]), m.service[v]) in touched for k, where, _ in m.zones.get(m.service[v], ()))}
             # A deadlock at the start is quick to find, and the search below could miss it for long.
             core = _deadlock(m, group, until=until)
             if core:
@@ -611,8 +684,8 @@ def _deadlock(m, sent, *, until=float("inf")):
     """The fewest VMs of sent found that block each other, as {VM: destination}, or None.
 
     Take the first of a group of movers to go. Its destination still holds the
-    VMs that stay there and those of the group that have yet to leave. If that
-    is too much for every member, none can go first. Arrivals only add load, so
+    VMs that stay there and those of the group that have yet to leave. The same
+    goes for the domains it enters. If that is too much for every member, none can go first. Arrivals only add load, so
     this holds in every plan that sends the same VMs to the same places.
     """
     homes = {}
@@ -622,6 +695,9 @@ def _deadlock(m, sent, *, until=float("inf")):
     for a, b in m.apart:
         limits.setdefault(a, set()).add(b)
         limits.setdefault(b, set()).add(a)
+
+    crowded = {(k, z, s): vs for s, rows in m.zones.items() for k, where, _ in rows
+               for z, vs in m.crowd(s, where, m.current).items()}
 
     def stuck(known):
         group = {v for v, h in known.items() if h not in (None, m.current[v])}
@@ -633,6 +709,10 @@ def _deadlock(m, sent, *, until=float("inf")):
                 if limits.get(v, set()) & set(here):
                     continue
                 if s in m.caps and sum(m.service[u] == s for u in here) >= m.caps[s]:
+                    continue
+                if any(sum(u in known and (u in group or where.get(known[u]) == z)
+                           for u in crowded.get((k, z, s), ())) >= n
+                       for k, z, _, n, where in m.crossings(v, m.current[v], h)[1]):
                     continue
                 if any(x and m.start[h][r]*m.keep[r]+x+sum(m.demand[u][r] for u in here)*(1-m.keep[r]) > m.capacity[h][r]
                        for r, x in m.demand[v].items()):
@@ -648,6 +728,9 @@ def _deadlock(m, sent, *, until=float("inf")):
         return None
     ends = {sent[v] for v in core}
     known = {v: h for v, h in sent.items() if v in core or (m.current[v] == h and h in ends)}
+    for v in core:
+        for k, z, s, _, where in m.crossings(v, m.current[v], sent[v])[1]:
+            known.update((u, sent[u]) for u in crowded.get((k, z, s), ()) if u in sent and where.get(sent[u]) == z)
     # A reciprocal pair is the smallest possible deadlock in a feasible final
     # assignment. Look for one before greedy deletion can lose it to a longer cycle.
     edges = {}

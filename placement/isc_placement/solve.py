@@ -70,27 +70,34 @@ def _reachable(m, plan, weight, until):
     """As much of a plan as can be carried out: {assign, retired, steps}, or None. Heuristic.
 
     For each new VM, make room at its destination by moves of the plan, each of
-    which may first need room at its own destination. Moves that help no new
-    VM are left out. The caller has to check the result.
+    which may first need room at its own destination. VMs that may not stay
+    where they are move too. Moves that help neither are left out. The caller has to check the result.
     """
     a = plan["assign"]
     new = sorted((v for v in a if m.current[v] is None), key=lambda v: (-weight.get(v, 0), v))
+    due = {v for v, h in m.current.items() if h is not None and h not in m.allowed[v]}
     rng, best = Random(0), None
 
     def attempt(rank):
         state, steps, left = State(m, plan["retired"]), [], 2_000
         around = {h: [v for v in on if a.get(v) not in (None, h)] for h, on in state.on.items()}
 
+        def near(v, h):
+            """VMs that the plan moves out of h, or out of a domain that v enters."""
+            more = {u for k, z, s, _, where in m.crossings(v, m.current[v], h)[1] for u in m.members[s]
+                    if u != v and where.get(m.current[u]) == z != where.get(a.get(u, m.current[u]))}
+            return around[h]+sorted(more-set(around[h]))
+
         def go(v, path):
             """Move v to its destination, after whatever that needs. False leaves the state as it was."""
             nonlocal left
             h, n = a[v], len(steps)
             while state.problem(v, h) is not None:
-                for u in sorted(around[h], key=rank):
+                for u in sorted(near(v, h), key=rank):
                     if left <= 0 or monotonic() >= until:
                         break
                     left -= 1
-                    if state.at[u] == h and u not in path and go(u, path | {u}):
+                    if state.at[u] == m.current[u] and u not in path and go(u, path | {u}):
                         break
                 else:
                     u = None
@@ -104,9 +111,9 @@ def _reachable(m, plan, weight, until):
             return True
         placed = set()
         while True:
-            more = {v for v in new if v not in placed and go(v, {v})}
+            more = {v for v in [*sorted(due-set(steps)), *new] if v not in placed and v not in steps and go(v, {v})}
             if not more:
-                return steps
+                return steps if due <= set(steps) else None
             placed |= more
 
     def score(steps):
@@ -128,7 +135,7 @@ def _reachable(m, plan, weight, until):
             break
     if best is None:
         return None
-    for v in [v for v in reversed(best) if m.current[v] is not None]:
+    for v in [v for v in reversed(best) if m.current[v] is not None and v not in due]:
         if monotonic() >= until:
             break
         less = [u for u in best if u != v]
@@ -427,6 +434,15 @@ class Search:
                 else:
                     at_most(groups.get(s, []), m.slots(h, s)-used.get(s, 0), ("service_cap", s))
 
+        for s, zones in m.zones.items():
+            for k, zone, n in zones:
+                for z in sorted(set(zone.values())):
+                    if (k, z, s) in m.over_zone:
+                        continue        # No option leads into it, so it cannot grow.
+                    vs = m.members.get(s, ())
+                    at_most([(1, x[v, h]) for v in vs for h in options[v] if zone.get(h) == z and (v, h) in x],
+                            n-sum(zone.get(fixed.get(v)) == z for v in vs))
+
         def exclude(row):
             """Not every VM of row on its given host under the specified retirements."""
             lits = []
@@ -558,6 +574,26 @@ class Search:
             for old, new, room in rows:
                 model.add(sum(d*(1-gone.get((u, rounds-1), 0)) for d, u in zip(old, homes[h]) if d) +
                           sum(d*var for d, (_, var) in zip(new, here) if d) <= room)
+        for s, zones in m.zones.items():
+            for k, where, n in zones:
+                home = m.crowd(s, where, m.current)
+                for z in sorted(set(where.values())):
+                    inside = {v: sum(x.get((v, h), 0) for h in where if where[h] == z) + (where.get(fixed.get(v)) == z)
+                              for v in m.members.get(s, ())}
+                    old = home.get(z, ())
+                    new = [v for v in inside if v not in old and v in movers]
+                    if not new or (k, z, s) in m.over_zone or len(old)+len(new) <= n:
+                        continue
+                    for r in range(1, rounds+1):
+                        terms = []
+                        for v in old:       # Still there, or never leaves the domain.
+                            terms.append(model.new_bool_var(""))
+                            model.add(terms[-1] >= inside[v])
+                            model.add(terms[-1] >= 1-gone.get((v, r-1), 0))
+                        for v in new:
+                            terms.append(model.new_bool_var(""))
+                            model.add(terms[-1] >= inside[v]+gone[v, r]-1)
+                        model.add(sum(terms) <= n)
 
     def proportional(self, model, x, fixed, peak, until):
         """Limits and peak once survivors take load in proportion to their own, for each choice of removed VMs."""
@@ -910,6 +946,11 @@ class Search:
             h = m.current[a]
             if h in homes and h == m.current[b] and m.conflict(a, b, h):
                 hurt.add(h)
+        for s, zones in m.zones.items():
+            for k, where, n in zones:
+                for z, vs in m.crowd(s, where, m.current).items():
+                    if len(vs) > n and (k, z, s) not in m.over_zone:
+                        hurt.update(m.current[v] for v in vs)
         return hurt, bound
 
 
@@ -961,11 +1002,12 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
             return
         now = monotonic()
         part = _reachable(m, plan, search.weight, now+max((deadline-now)/16, grace))
-        if part is None or _excluded(part, cuts) or best and search.rank(best) <= search.rank(part):
-            return
         try:
-            check(snapshot, part)
+            if part is None or _excluded(part, cuts) or not check(snapshot, part):
+                return
         except ValueError:
+            return
+        if best and search.rank(best) <= search.rank(part):
             return
         if accept is None or evaluate(part) is True:
             best = part
@@ -1261,7 +1303,7 @@ def _stationary_repair(search, until):
     with residents fixed, greedy for several. Return a hint, never a proof.
     """
     m = search.m
-    if m.retire or m.pools or monotonic() >= until:
+    if m.retire or m.pools or m.zones or monotonic() >= until:
         return None
     a = dict(m.current)
     if any(h is not None and h not in m.allowed[v] for v, h in a.items()):
@@ -1338,7 +1380,7 @@ def explain(snapshot, seconds=5, *, workers=1, plan=None):
     The returned plan passes check() on the snapshot with those limits raised.
     That this is the fewest is the solver's claim, made only if fewest is true.
     Otherwise it is the best found, and fewest_at_least is a lower bound.
-    Eligibility, apart pairs, retirement and forbidden assignments are never
+    Eligibility, apart pairs, domain caps, retirement and forbidden assignments are never
     relaxed. Soft limits and the order of moves do not affect the choice.
 
     plan is a known plan for this snapshot, such as one from propose(). It

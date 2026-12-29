@@ -256,6 +256,44 @@ class Kernel(unittest.TestCase):
             (4, "Cheapest weights 0 3 true", "Cheapest weights 0 3 false"),
             (0, "⟨1,0,9,", "⟨1,0,0,")])             # a wrong translation of the snapshot
 
+    def test_domains(self):
+        racks = dict(domains=dict(rack=dict(a="r1", b="r1", c="r2", d="r2")), domain_caps=dict(rack=dict(web=1)))
+        big, web = hosts(a=9, b=9, c=9, d=9), dict(service="web")
+        many = racks | dict(hosts=big, vms={v: vm(1, **web) for v in "xyz"})
+        # r1 starts over its cap, so n cannot enter, and r2 has no room.
+        over = racks | dict(hosts=hosts(a=9, b=9, c=1, d=1), existing_violations="no_worse",
+                            vms=dict(x=vm(1, "a", **web), y=vm(1, "b", **web), n=vm(2, **web)))
+        trade = racks | dict(hosts=big, vms=dict(x=vm(1, "a", ["c"], **web), y=vm(1, "c", ["b"], **web)))
+        # One of each service has to change racks. The prices of the racks add up to that.
+        apart = racks | dict(hosts=big, domain_caps=dict(rack={f"s{i}": 1 for i in range(8)}), vms={
+            f"{v}{i}": vm(1, h, service=f"s{i}") for i in range(8) for v, h in (("x", "a"), ("y", "b"))})
+        plan = dict(assign={v: "ab"[v[0] == "y"] if int(v[1]) % 2 == (v[0] == "y") else "cd"[v[0] == "y"]
+                            for v in apart["vms"]}, retired=[])
+        self.assertEqual(check(apart, plan)["moves"], 8)
+        self.assertEqual(script(numbers(many)), [".stop (.spread 0 [0,1])"])
+        self.assertIn(".stop (.entry 0 0)", script(numbers(over)))
+        self.assertTrue(unordered(trade))
+        self.assertIsNone(refutation(trade))
+        best, proved, _ = optimality(apart, plan)
+        self.assertEqual(proved, ["unplaced", "cost", "peak"])
+        self.assertLess(len(best)-len(library(*SEARCH, "Optimal")), 20_000)
+        steps = [dict(swap=["x", "y"])]
+
+        def swap(s):
+            return replay(s, dict(assign=dict(x="c", y="a"), retired=[], steps=steps))
+        swapped = trade | dict(vms=dict(x=vm(1, "a", **web), y=vm(1, "c", **web)))
+
+        def move(s):
+            return replay(s, dict(assign=dict(x="d", y="c"), retired=[], steps=[go("x", "d")]))
+        two = swapped | dict(domain_caps=dict(rack=dict(web=2)))
+        self.verify([refutation(many), refutation(over), unordered(trade), best, swap(swapped), move(two)], [
+            forged(refutation, many, many | dict(domain_caps=dict(rack=dict(web=2)))),
+            forged(refutation, over, over | dict(domain_caps=dict(rack=dict(web=3)))),
+            forged(unordered, trade, trade | dict(domain_caps=dict(rack=dict(web=2)))),
+            forged(move, two, swapped),
+            (0, "[[[1,2],[3,4]]]", "[[[1],[2,3,4]]]"),        # a wrong translation of the snapshot
+            (3, "Cheapest weights 0 8 false", "Cheapest weights 0 9 false")])
+
     def test_choices(self):
         """Proportional shares that need one proof per choice of removed VMs."""
         web = dict(web=dict(remove=1, redistribute="proportional"))

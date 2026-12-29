@@ -220,6 +220,13 @@ class Search(unittest.TestCase):
         part = _reachable(Model(s), plan, dict(n=1, m=1), float("inf"))
         self.assertEqual(part["steps"], [go("t", "e"), go("r", "d"), go("m", "c"), go("n", "a")])
         self.assertEqual(check(s, part)["unplaced"], [])
+        # A VM on an offline host has to leave, whether or not that helps a new VM.
+        s["vms"]["w"] = vm(1, "f")
+        s |= dict(hosts=s["hosts"] | hosts(f=9), offline=["f"])
+        plan["assign"]["w"] = "e"
+        part = _reachable(Model(s), plan, dict(n=1, m=1), float("inf"))
+        self.assertIn(go("w", "e"), part["steps"])
+        self.assertEqual(check(s, part)["unplaced"], [])
 
     def test_layout_search_leaves_time_to_order(self):
         """A layout search that runs to its limit must not cost every plan its order."""

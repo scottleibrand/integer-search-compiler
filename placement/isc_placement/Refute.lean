@@ -28,6 +28,8 @@ inductive Reason where
   | moves (t : Nat)
   | group (g cap : Nat)
   | room (d t : Nat) (hosts : List Nat)
+  | spread (k : Nat) (js : List Nat)
+  | entry (k j : Nat)
 
 /-- A step of a proof script. R lists the ways a branch can end. -/
 inductive Item (R : Type) where
@@ -71,6 +73,13 @@ def inside (c : Case) (q : Known) (hs : List Nat) (x : VM) (i : Nat) : Bool :=
 def rows (c : Case) (d : Nat) (hs : List Nat) : List Limit :=
   c.limits.filter fun l => l.dim == d && hs.contains l.host
 
+def packed (c : Case) (p : Spread) (hs : List Nat) : Bool :=
+  c.noWorse && decide (p.cap < crowd (ofService c p.service) hs VM.src)
+
+/-- The most VMs of the service that a domain permits in a final state. -/
+def crowdMost (c : Case) (p : Spread) (hs : List Nat) : Nat :=
+  if packed c p hs then crowd (ofService c p.service) hs VM.src else p.cap
+
 def reason (c : Case) (q : Known) : Reason → Bool
   | .limit k => match c.limits[k]? with
     | none => false
@@ -112,6 +121,18 @@ def reason (c : Case) (q : Known) : Reason → Bool
     decide (rs.map Limit.host).Nodup && hs.all (fun h => h != 0 && (rs.map Limit.host).contains h) &&
     decide ((c.online.length - c.remove) * t + (rs.map fun l => most c l - t).sum <
       sumJobs c fun x i => if inside c q hs x i && x.pool == 0 then x.quantities[d]?.getD 0 * unit else 0)
+  | .spread k js => match c.spreads[k]? with
+    | none => false
+    | some p =>
+      let ds := js.filterMap fun j => p.domains[j]?
+      decide ((ds.map (crowdMost c p)).sum <
+        sumJobs c fun x i => if x.service == p.service && inside c q ds.flatten x i then 1 else 0)
+  | .entry k j => match c.spreads[k]? with
+    | none => false
+    | some p => match p.domains[j]? with
+      | none => false
+      | some hs => packed c p hs && c.jobs.zipIdx.any fun a =>
+        a.1.service == p.service && !hs.contains a.1.src && inside c q hs a.1 a.2
 
 /-- Read one refutation of everything that agrees with q, and return the unread items. -/
 def refute {R : Type} (c : Case) (ends : Known → R → Bool) : Nat → Known → List (Item R) → Option (List (Item R))
@@ -422,7 +443,7 @@ theorem row_sound (g : Good c f ret) (a : Agrees c q f) (k : Nat) : reason c q (
     split at e
     · contradiction
     · rename_i r hr
-      obtain ⟨p, hp, n⟩ := g.2.2.2.2.2.2.2.2.2 r (List.mem_of_getElem? hr)
+      obtain ⟨p, hp, n⟩ := g.2.2.2.2.2.2.2.2.2.1 r (List.mem_of_getElem? hr)
       obtain ⟨v, x, hx⟩ := a.job (show (p.1, p.2) ∈ q by simpa using List.all_eq_true.mp e p hp)
       apply n
       simp [get_plan, hx, put, v]
@@ -744,6 +765,129 @@ theorem group_sound (g : Good c f ret) (a : Agrees c q f) (k cap : Nat) : reason
       simp [put, t.2, m]
     · omega
 
+theorem inside_ok (g : Good c f ret) (a : Agrees c q f) {hs : List Nat} {x : VM} {i : Nat}
+    (h : c.jobs[i]? = some x) (w : inside c q hs x i = true) : f i ∈ hs := by
+  simp only [inside, Bool.or_eq_true, Bool.and_eq_true, List.all_eq_true, List.any_eq_true, beq_iff_eq,
+    List.contains_iff_mem] at w
+  rcases w with w | ⟨p, hp, r, m⟩
+  · exact w.2 _ (option_ok g h)
+  · have v := (a p hp).1
+    rw [r] at v
+    rwa [v]
+
+theorem ofService_plan (k : Nat) : ofService (c.plan f ret) k =
+    (c.jobs.zipIdx.filter fun p => p.1.service == k).map fun p => put f p.1 p.2 := by
+  rw [ofService, plan_jobs, List.filter_map]
+  rfl
+
+theorem crowd_src (k : Nat) (hs : List Nat) :
+    crowd (ofService (c.plan f ret) k) hs VM.src = crowd (ofService c k) hs VM.src := by
+  simp only [crowd, ofService, List.filter_filter, length_filter_sum]
+  rw [sum_plan, sum_jobs]
+  rfl
+
+theorem crowd_dst (k : Nat) (hs : List Nat) : crowd (ofService (c.plan f ret) k) hs VM.dst =
+    sumJobs c fun x i => if hs.contains (f i) && x.service == k then 1 else 0 := by
+  simp only [crowd, ofService, List.filter_filter, length_filter_sum]
+  rw [sum_plan]
+  rfl
+
+theorem crowd_le {xs : List VM} {hs : List Nat} (h : ∀ x ∈ xs, x.dst ∈ hs → x.src ∈ hs) :
+    crowd xs hs VM.dst ≤ crowd xs hs VM.src := by
+  simp only [crowd, length_filter_sum]
+  refine sum_map_le fun x hx => ?_
+  have := h x hx
+  by_cases a : x.dst ∈ hs <;> by_cases b : x.src ∈ hs <;> simp_all
+
+/-- A domain that starts over its cap takes none in from outside. -/
+theorem stays_inside (g : Good c f ret) {p : Spread} (hp : p ∈ c.spreads) {hs : List Nat} (hd : hs ∈ p.domains)
+    (o : packed c p hs = true) {i : Nat} {x : VM} (h : c.jobs[i]? = some x) (k : x.service = p.service)
+    (d : f i ∈ hs) : x.src ∈ hs := by
+  have w := List.all_eq_true.mp (g.2.2.2.2.2.2.2.2.2.2 p hp) hs hd
+  unfold settled at w
+  rw [crowd_src, show ((c.plan f ret).noWorse && decide (p.cap < crowd (ofService c p.service) hs VM.src)) = true from o,
+    ite_eq_left rfl, List.all_eq_true] at w
+  have m : put f x i ∈ ofService (c.plan f ret) p.service := by
+    refine List.mem_filter.mpr ⟨List.mem_iff_getElem?.mpr ⟨i, by simp [get_plan, h]⟩, ?_⟩
+    simp [put, k]
+  have := w _ m
+  simpa [put, d] using this
+
+theorem spread_ok (g : Good c f ret) {p : Spread} (hp : p ∈ c.spreads) {hs : List Nat} (hd : hs ∈ p.domains) :
+    (sumJobs c fun x i => if hs.contains (f i) && x.service == p.service then 1 else 0) ≤ crowdMost c p hs := by
+  rw [← crowd_dst (ret := ret)]
+  unfold crowdMost
+  split
+  · rename_i o
+    rw [← crowd_src (f := f) (ret := ret)]
+    refine crowd_le fun y hy d => ?_
+    obtain ⟨hy, k⟩ := List.mem_filter.mp hy
+    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hy
+    rw [get_plan] at hi
+    cases h : c.jobs[i]? with
+    | none => simp [h] at hi
+    | some x =>
+      simp only [h, Option.map_some, Option.some.injEq] at hi
+      subst hi
+      exact stays_inside (x := x) g hp hd o h (by simpa [put] using k) d
+  · rename_i o
+    have w := List.all_eq_true.mp (g.2.2.2.2.2.2.2.2.2.2 p hp) hs hd
+    unfold settled at w
+    rw [crowd_src, show ((c.plan f ret).noWorse && decide (p.cap < crowd (ofService c p.service) hs VM.src)) = false
+      from Bool.eq_false_iff.mpr o, ite_eq_right (by simp)] at w
+    exact of_decide_eq_true w
+
+theorem spread_sound (g : Good c f ret) (a : Agrees c q f) (k : Nat) (js : List Nat) :
+    reason c q (.spread k js) = false := by
+  cases e : reason c q (.spread k js) with
+  | false => rfl
+  | true =>
+    exfalso
+    simp only [reason] at e
+    split at e
+    · contradiction
+    · rename_i p hp
+      have hp := List.mem_of_getElem? hp
+      refine Nat.not_lt_of_ge ?_ (of_decide_eq_true e)
+      have sub : ∀ hs ∈ js.filterMap fun j => p.domains[j]?, hs ∈ p.domains := by
+        intro hs m
+        obtain ⟨j, _, hj⟩ := List.mem_filterMap.mp m
+        exact List.mem_of_getElem? hj
+      generalize js.filterMap (fun j => p.domains[j]?) = ds at sub
+      refine Nat.le_trans ?_ (sum_map_le fun hs m => spread_ok g hp (sub hs m))
+      unfold sumJobs
+      rw [sum_swap ds c.jobs.zipIdx fun hs z => if hs.contains (f z.2) && z.1.service == p.service then 1 else 0]
+      refine sumJobs_le (c := c) (g := fun x i =>
+        if x.service == p.service && inside c q ds.flatten x i then 1 else 0) (h := fun x i => (ds.map fun hs =>
+        if hs.contains (f i) && x.service == p.service then 1 else 0).sum) fun x i h => ?_
+      split
+      · rename_i w
+        rw [Bool.and_eq_true] at w
+        obtain ⟨hs, m, inn⟩ := List.mem_flatten.mp (inside_ok g a h w.2)
+        refine Nat.le_trans ?_ (single_le (fun hs => if hs.contains (f i) && x.service == p.service then 1 else 0) m)
+        simp [inn, w.1]
+      · omega
+
+theorem entry_sound (g : Good c f ret) (a : Agrees c q f) (k j : Nat) : reason c q (.entry k j) = false := by
+  cases e : reason c q (.entry k j) with
+  | false => rfl
+  | true =>
+    exfalso
+    simp only [reason] at e
+    split at e
+    · contradiction
+    · rename_i p hp
+      split at e
+      · contradiction
+      · rename_i hs hd
+        rw [Bool.and_eq_true, List.any_eq_true] at e
+        obtain ⟨o, z, hz, e⟩ := e
+        simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at e
+        have h := List.mem_zipIdx_iff_getElem?.mp hz
+        have := stays_inside g (List.mem_of_getElem? hp) (List.mem_of_getElem? hd) o h e.1.1 (inside_ok g a h e.2)
+        have no := e.1.2
+        simp [this] at no
+
 theorem reason_sound (g : Good c f ret) (a : Agrees c q f) (r : Reason) : reason c q r = false := by
   cases r with
   | limit k => exact limit_sound g a k
@@ -755,6 +899,8 @@ theorem reason_sound (g : Good c f ret) (a : Agrees c q f) (r : Reason) : reason
   | moves t => exact moves_sound g a t
   | group k cap => exact group_sound g a k cap
   | room d t hs => exact room_sound g a d t hs
+  | spread k js => exact spread_sound g a k js
+  | entry k j => exact entry_sound g a k j
 
 theorem fold_some {α β : Type} {step : β → α → Option β} {xs : List α} {s e : β}
     (h : xs.foldlM step s = some e) : ∀ x ∈ xs, ∃ a b, step a x = some b := by

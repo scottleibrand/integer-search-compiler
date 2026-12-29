@@ -12,6 +12,7 @@ structure VM where
   optional : Bool
   pool : Nat
   group : Nat
+  service : Nat
 
 /-- A VM that uses q of dimension dim loads its host by q*(stay+free). Once it
 leaves, q*stay remains. With a pair (soft, hard), a step may pass soft only to
@@ -32,6 +33,12 @@ inductive Share where
   | proportional
   | any
   deriving DecidableEq
+
+/-- At most cap VMs of the service in each domain, which is a list of hosts such as a rack. -/
+structure Spread where
+  service : Nat
+  cap : Nat
+  domains : List (List Nat)
 
 structure Pool where
   id : Nat
@@ -58,6 +65,7 @@ structure Case where
   maxMoves : Option Nat
   moveCaps : List (Nat × Nat)
   forbidden : List (List (Nat × Nat))
+  spreads : List Spread
   pools : List Pool
   changedOnly : Bool
   trace : Option Trace
@@ -108,6 +116,21 @@ def separated (c : Case) (p : Nat × Nat) : Bool :=
   separatedAt atEnd p ||
     (c.noWorse && atStart[p.1]? == atEnd[p.1]? && atStart[p.2]? == atEnd[p.2]?)
 
+def crowd (xs : List VM) (hs : List Nat) (at_ : VM → Nat) : Nat := (xs.filter fun x => hs.contains (at_ x)).length
+
+/-- xs are the VMs of a service. A domain that starts over its cap takes none in
+from outside. Moves within it are free. -/
+def settled (noWorse : Bool) (cap : Nat) (xs : List VM) (hs : List Nat) : Bool :=
+  if noWorse && decide (cap < crowd xs hs VM.src) then
+    xs.all fun x => !hs.contains x.dst || hs.contains x.src
+  else decide (crowd xs hs VM.dst ≤ cap)
+
+def ofService (c : Case) (k : Nat) : List VM := c.jobs.filter fun x => x.service == k
+
+def spreadOK (c : Case) (p : Spread) : Bool :=
+  let xs := ofService c p.service
+  p.domains.all (settled c.noWorse p.cap xs)
+
 -- `left` lists each departure from a host and `log` each migration.
 structure State where
   loc : List Nat
@@ -138,6 +161,12 @@ def relieves (c : Case) (s next : State) (v : Nat) (l : Limit) : Bool :=
       decide (live c next l < hard ∧ live c next l * r.cap < live c s r * l.cap ∧
         live c next r < live c s r)
 
+/-- Whether v may enter each domain of host h that it was not in before. -/
+def entry (c : Case) (s next : State) (v h : Nat) (x : VM) (p : Spread) : Bool :=
+  p.service != x.service || p.domains.all fun hs => !hs.contains h || hs.contains (s.loc[v]?.getD 0) ||
+    (!(c.noWorse && decide (p.cap < crowd (ofService c p.service) hs VM.src)) &&
+      decide (((c.jobs.zip next.loc).filter fun q => q.1.service == p.service && hs.contains q.2).length ≤ p.cap))
+
 def allowedArrival (c : Case) (s next : State) (v h : Nat) : Bool :=
   match c.jobs[v]? with
   | none => false
@@ -145,7 +174,8 @@ def allowedArrival (c : Case) (s next : State) (v h : Nat) : Bool :=
     okHost c x h &&
     c.limits.all (fun l => l.host != h || ((qty x l == 0 ||
       (!over c l && decide (load c next l ≤ l.cap))) && relieves c s next v l)) &&
-    c.apart.all (fun p => (p.1 != v && p.2 != v) || separatedAt next.loc p)
+    c.apart.all (fun p => (p.1 != v && p.2 != v) || separatedAt next.loc p) &&
+    c.spreads.all (entry c s next v h x)
 
 -- A swap tests both arrivals in the same simultaneous successor.
 def arrive (c : Case) (s : State) (v h : Nat) : State :=
@@ -220,7 +250,8 @@ def Fits (c : Case) (s : State) : Prop :=
   (∀ l ∈ c.limits, Within c s l) ∧
   (∀ k ∈ c.maxMoves.toList, (moved c).length ≤ k ∧ s.moves ≤ k) ∧
   (∀ p ∈ c.moveCaps, GroupOK c s p) ∧
-  ∀ row ∈ c.forbidden, ∃ p ∈ row, (c.jobs[p.1]?.map VM.dst) ≠ some p.2
+  (∀ row ∈ c.forbidden, ∃ p ∈ row, (c.jobs[p.1]?.map VM.dst) ≠ some p.2) ∧
+  ∀ p ∈ c.spreads, spreadOK c p = true
 
 def Score (c : Case) (s : State) (moves num den cost : Nat) : Prop :=
   moves = (moved c).length ∧ cost = ((moved c).map VM.cost).sum ∧
@@ -238,6 +269,7 @@ def accept (c : Case) (moves num den cost : Nat) : Bool :=
     c.maxMoves.toList.all (fun k => decide ((moved c).length ≤ k ∧ s.moves ≤ k)) &&
     c.moveCaps.all (fun p => decide (GroupOK c s p)) &&
     c.forbidden.all (fun row => row.any fun p => c.jobs[p.1]?.map VM.dst != some p.2) &&
+    c.spreads.all (spreadOK c) &&
     moves == (moved c).length && cost == ((moved c).map VM.cost).sum &&
     decide (0 < den) &&
     c.limits.all (fun l => decide (measured c s l = true → load c s l * den ≤ l.cap * num)) &&
@@ -320,6 +352,7 @@ def quick (c : Case) (moves num den cost : Nat) : Bool :=
     c.maxMoves.toList.all (fun k => decide ((moved c).length ≤ k ∧ s.moves ≤ k)) &&
     c.moveCaps.all (fun p => decide (GroupOK c s p)) &&
     c.forbidden.all (fun row => row.any fun p => c.jobs[p.1]?.map VM.dst != some p.2) &&
+    c.spreads.all (spreadOK c) &&
     moves == (moved c).length && cost == ((moved c).map VM.cost).sum &&
     decide (0 < den) && scan c s num den c.limits 0 (residents c 0) (guests c s 0) (num == 0)
 
@@ -409,8 +442,8 @@ theorem quick_sound {c : Case} {m n d w : Nat} (h : quick c m n d w = true) :
     obtain ⟨all, tight⟩ := scan_sound k
     simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true, List.any_eq_true,
       List.contains_iff_mem, bne_iff_ne] at h
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨a, b⟩, c'⟩, d'⟩, e'⟩, f⟩, g⟩, y⟩, i⟩, j⟩, q⟩, r⟩ := h
-    exact ⟨s, rfl, ⟨a, b, c', d', e', f, fun l hl => (all l hl).1, g, y, i⟩,
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨a, b⟩, c'⟩, d'⟩, e'⟩, f⟩, g⟩, y⟩, i⟩, i'⟩, j⟩, q⟩, r⟩ := h
+    exact ⟨s, rfl, ⟨a, b, c', d', e', f, fun l hl => (all l hl).1, g, y, i, i'⟩,
       j, q, r, fun l hl => (all l hl).2, by simpa using tight⟩
 
 -- Every proposed distribution of a forced total over a vector of upper

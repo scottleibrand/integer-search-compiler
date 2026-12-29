@@ -72,7 +72,12 @@ class Bounder(Refuter):
     def blocked(self, v, there, wait, stay):
         """Whether v cannot arrive while wait and stay are where they started and there have arrived."""
         h = self.at[v]
-        rests = [u for u in (*wait, *stay) if u != v and self.jobs[u]["src"] == h]
+        rests = {u for u in (*wait, *stay) if u != v and self.jobs[u]["src"] == h and (u in wait or self.at[u] == h)}
+        for _, j, where, most, packed in self.crossed(v, h):
+            if packed or most <= sum(u != v and (
+                    where.get(self.jobs[u]["src"]) == j and (u in wait or u in stay and where.get(self.at[u]) == j) or
+                    u in there and where.get(self.at[u]) == j) for u in self.members[self.jobs[v]["service"]]):
+                return True
         came = [u for u in there if self.at[u] == h]
         for k in self.rows.get(h, ()):
             l = self.limits[k]
@@ -85,13 +90,25 @@ class Bounder(Refuter):
         others = {*rests, *came}
         return any(u in others and u != v for _, u in self.partners.get(v, ()))
 
+    def settled(self):
+        """Known VMs that stay on their host, or in one of their domains."""
+        return {v for v, h in self.at.items() if h and (h == self.jobs[v]["src"] or any(
+            where.get(h) == where.get(self.jobs[v]["src"]) for _, where, *_ in self.zones.get(self.jobs[v]["service"], ())))}
+
+    def ends(self, v):
+        """The hosts and domains whose room depends on when v moves."""
+        src, dst = self.jobs[v]["src"], self.at[v]
+        return {h for h in (src, dst) if h} | {
+            (k, j) for k, where, *_ in self.zones.get(self.jobs[v]["service"], ())
+            if where.get(src) != where.get(dst) for j in (where.get(src), where.get(dst)) if j is not None}
+
     def movers(self):
         return {v for v, h in self.at.items() if h and h != self.jobs[v]["src"]}
 
     def deadlock(self):
         """Few VMs that block each other whichever goes first, whatever the others do."""
         group = self.movers()
-        stay = {v for v, h in self.at.items() if h and h == self.jobs[v]["src"]}
+        stay = self.settled()
 
         def shrink(group, stay):
             while True:
@@ -102,8 +119,8 @@ class Bounder(Refuter):
         group = shrink(group, stay)
         if not group:
             return None
-        ends = {self.at[v] for v in group}
-        stay = {v for v in stay if self.at[v] in ends}
+        ends, crowded = {self.at[v] for v in group}, {self.jobs[v]["service"] for v in group} & self.zones.keys()
+        stay = {v for v in stay-group if self.at[v] in ends or self.jobs[v]["service"] in crowded}
         for v in sorted(group | stay, key=lambda v: (v in group, v)):
             if v in stay:
                 if shrink(group, stay-{v}) == group:
@@ -116,12 +133,12 @@ class Bounder(Refuter):
         """Try every order of moves that share hosts. Lean repeats the same walk."""
         if not self.goal["ordered"]:
             return None
-        todo, stay = self.movers(), {v for v, h in self.at.items() if h and h == self.jobs[v]["src"]}
+        todo, stay = self.movers(), self.settled()
         while todo:
             group, grew = {todo.pop()}, True
             while grew:
-                ends = {h for v in group for h in (self.at[v], self.jobs[v]["src"]) if h}
-                more = {v for v in todo if {self.at[v], self.jobs[v]["src"]} & ends}
+                ends = set().union(*map(self.ends, group))
+                more = {v for v in todo if self.ends(v) & ends}
                 todo -= more
                 group |= more
                 grew = bool(more)
@@ -137,7 +154,7 @@ class Bounder(Refuter):
         return None
 
     def candidates(self, roofs):
-        none = dict(missed=0, cost=0, move=0, groups=[0]*len(self.c["move_caps"]), pools=[0]*len(self.c["pools"]), rows={})
+        none = dict(missed=0, cost=0, move=0, groups=[0]*len(self.c["move_caps"]), pools=[0]*len(self.c["pools"]), areas={}, rows={})
         if self.goal["missed"] is not None:
             yield none | dict(missed=1)
         if self.goal["cost"] is not None:
@@ -172,6 +189,9 @@ class Bounder(Refuter):
         left += sum(w*n for (_, n), w in zip(c["move_caps"], p["groups"]))
         left += p["cost"]*(g["cost"] or 0) + p["move"]*(c["max_moves"] or 0)
         left += sum(w*self.spare(k, roofs) for k, w in rows.items())
+        areas = {(k, j): w for (k, j), w in p["areas"].items() if w}
+        left += sum(w*most[j] for zones in self.zones.values() for k, _, most, _ in zones
+                    for j in range(len(most)) if (w := areas.get((k, j))))
         shut = {h: sum(w*self.spare(k, roofs) for k, w in on.get(h, ())) for h in self.online if h not in self.on}
         total, stuck = 0, []
         for v, x in enumerate(jobs):
@@ -182,6 +202,8 @@ class Bounder(Refuter):
                     pay = p["cost"]*x["cost"]+p["move"]+toll.get(x["group"], 0) if src and src != h else 0
                     for k, w in on.get(h, ()):
                         pay += w*self.adds(v, k)
+                    if areas:
+                        pay += sum(areas.get((k, where[h]), 0) for k, where, *_ in self.zones.get(x["service"], ()))
                 else:
                     pay = (p["missed"]*g["weights"][v] if x["optional"] and p["missed"] else 0) + fee.get(x["pool"], 0)
                 best = pay if best is None else min(best, pay)
@@ -202,10 +224,12 @@ class Bounder(Refuter):
         t = sorted(shut.values())[c["remove"]-1] if 0 < c["remove"] <= len(shut) else 0
         if left+sum(max(0, t-w) for w in shut.values()) >= total+c["remove"]*t:
             return None
+        fences = [[areas.get((k, j), 0) for j in range(len(c["domains"][kind]))] for k, (kind, *_) in enumerate(c["spreads"])]
+        fences = ",".join(f"[{','.join(map(str, ws))}]" for ws in fences) if areas else ""
         prices = ",".join(f"({k},{w})" for k, w in sorted(rows.items()))
         return (f'.price ⟨{p["missed"]},{p["cost"]},{p["move"]},[{",".join(map(str, p["groups"]))}],'
                 f'[{",".join(map(str, p["pools"]))}],'
-                f'[{prices}],{t},{2*big}⟩')
+                f'[{fences}],[{prices}],{t},{2*big}⟩')
 
     def program(self, roofs):
         """Whole-number prices from a linear relaxation. False if it has a solution, None without OR-Tools."""
@@ -240,6 +264,12 @@ class Bounder(Refuter):
             named["move"] = limit(c["max_moves"])
         groups = {i: limit(n) for i, n in c["move_caps"]}
         pools = {i: limit(r) for i, r, *_ in c["pools"]}
+        areas = {}
+        for s, zones in self.zones.items():
+            for k, where, most, _ in zones:
+                for j, n in enumerate(most):
+                    if sum(any(where.get(h) == j for h in self.choices(v)) for v in self.members.get(s, ())) > n:
+                        areas[k, j] = limit(n)
         possible = {}
         for v, x in enumerate(self.jobs):
             for h in self.choices(v):
@@ -277,6 +307,10 @@ class Bounder(Refuter):
                     r = lp.Constraint(-inf, 1)
                     r.SetCoefficient(a, 1)
                     r.SetCoefficient(off[h], 1)
+                for k, where, *_ in self.zones.get(x["service"], ()):
+                    if (k, where[h]) in areas:
+                        r, size = areas[k, where[h]]
+                        r.SetCoefficient(a, 1/size)
                 for k in self.rows.get(h, ()):
                     if k in rows:
                         amount = self.adds(v, k)
@@ -288,7 +322,7 @@ class Bounder(Refuter):
             raise _Stop
         if z.solution_value() < 1e-9:
             return False
-        every = [*named.values(), *groups.values(), *pools.values(), *rows.values()]
+        every = [*named.values(), *groups.values(), *pools.values(), *areas.values(), *rows.values()]
         scale = 10**6*max((size for _, size in every), default=1)
 
         def whole(entry):
@@ -296,7 +330,8 @@ class Bounder(Refuter):
             return max(0, round(-r.dual_value()/size*scale))
         return dict(missed=0, cost=0, move=0) | {k: whole(r) for k, r in named.items()} | dict(
             groups=[whole(groups[i]) for i, _ in c["move_caps"]],
-            pools=[whole(pools[i]) for i, *_ in c["pools"]], rows={k: whole(r) for k, r in rows.items()})
+            pools=[whole(pools[i]) for i, *_ in c["pools"]], areas={k: whole(r) for k, r in areas.items()},
+            rows={k: whole(r) for k, r in rows.items()})
 
 
 def bound(case, goal, *, budget=200_000, seconds=5):

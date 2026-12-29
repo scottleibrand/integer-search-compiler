@@ -53,7 +53,21 @@ def extend(rng, s):
         if rng.random() < .5:
             s["hard_limits"] = {h: {r: x for r in row if (x := rng.choice(range(1, 7))) and
                                     F(row[r]) <= x <= F(s["hosts"][h][r])} for h, row in s["soft_limits"].items()}
+    return racks(rng, s) if rng.random() < .5 else s
+
+
+def racks(rng, s):
+    """Add one or two kinds of failure domain with caps."""
+    s["domains"] = {k: {h: rng.choice("xy") for h in s["hosts"]} for k in rng.choice([["rack"], ["rack", "power"]])}
+    s["domain_caps"] = {k: {j: rng.randrange(3) for j in "01" if rng.random() < .7} for k in s["domains"]}
     return s
+
+
+def zones(s):
+    """(service, cap, online hosts) of each capped domain."""
+    return [(k, cap, {h for h in s["hosts"] if row[h] == z and h not in s["offline"]})
+            for kind, row in s.get("domains", {}).items() for k, cap in s["domain_caps"].get(kind, {}).items()
+            for z in set(row.values())]
 
 
 def walk(s, a, steps, retired):
@@ -87,6 +101,11 @@ def walk(s, a, steps, retired):
             return False
         if any(v in pair and set(pair)-{v} <= on[h] for pair in s["apart"]):
             return False
+        for service, cap, hs in zones(s):
+            if k == service and h in hs and src not in hs and (
+                    sum(vms[u]["service"] == k for g in hs for u in on[g]) >= cap or
+                    no_worse and sum(vms[u]["service"] == k and vms[u]["current"] in hs for u in vms) > cap):
+                return False
         for r in RESOURCES:
             load[h][r] += size[v][r]
             if src:
@@ -135,6 +154,11 @@ def judge_split(s, a, retired, way):
         return None
     if any(all(a[v] == h for v, h in row.items()) for row in s["forbidden_assignments"]):
         return None
+    for service, cap, hs in zones(s):
+        was = {v for v in vms if vms[v]["service"] == service and vms[v]["current"] in hs}
+        now = {v for v in here if vms[v]["service"] == service and here[v] in hs}
+        if now-was if no_worse and len(was) > cap else len(now) > cap:
+            return None
     over, moved = {}, [v for v in here if vms[v]["current"] not in (None, here[v])]
     touched, peak = set(), F(0)
     def final(h, r):
@@ -375,7 +399,7 @@ class Oracle(unittest.TestCase):
             self.assertIn(kind, seen)
 
     def test_new_options(self):
-        seen = run(Random(24), 150, new=True)
+        seen = run(Random(24), 300, new=True)
         for kind in ("feasible", "infeasible", "unplaced", "split", "relaxed", "small_cut"):
             self.assertIn(kind, seen)
 

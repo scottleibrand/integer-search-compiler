@@ -23,7 +23,8 @@ It says nothing about other possible plans. Use `read(path)` to reject duplicate
 * Each VM has a service, demand and optional current host (absent or null means
   new, no move). Optional eligible lists default to all hosts. Empty means none.
 * Optional service_caps apply per host. Missing services have no cap. Each apart
-  pair forbids colocation. Offline hosts cannot receive VMs. The plan names
+  pair forbids colocation. `domain_caps` spreads a service over racks, power feeds
+  or zones, see [below](#failure-domains). Offline hosts cannot receive VMs. The plan names
   exactly retire additional distinct online hosts to remove (default zero).
 * Assign every required VM exactly once, except for removed pool members.
   By default peak is the maximum load/capacity over all
@@ -76,6 +77,23 @@ It says nothing about other possible plans. Use `read(path)` to reject duplicate
 * The receipt contains exact rational strings and SHA-256 identifiers for sorted
   compact Python JSON. Recompute it for comparison. It is unsigned. Keep inputs
   and outputs private, including host IDs in errors and receipts.
+
+## Failure domains
+
+A rack, a power feed or a zone can take several hosts down at once. Name the domain
+of every host, then cap how many VMs of a service each domain may hold:
+
+```json
+"domains": {"rack": {"h1": "r1", "h2": "r1", "h3": "r2"},
+            "power": {"h1": "A", "h2": "B", "h3": "A"}},
+"domain_caps": {"rack": {"web": 1}, "power": {"web": 2}}
+```
+
+Every cap holds in the final state and after each step. A swap counts as one step, and
+moves within a domain are always allowed. VMs on offline hosts count toward no domain. Under
+`no_worse`, a domain that starts over its cap may keep the VMs it has and shift them
+between its hosts, but takes in no others of that service. `explain` never raises
+these caps. If one of them is what makes a plan impossible, it reports no plan.
 
 ## Order of moves
 
@@ -230,7 +248,7 @@ applies to each one. They are in objective order when each search reaches
 
 `explain(snapshot)` (CLI `--explain`) tries to raise as few capacities, service caps
 and move limits as possible to place the required VMs. It never relaxes eligibility,
-apart pairs, retirement or forbidden assignments. A limit that `no_worse` protects
+apart pairs, domain caps, retirement or forbidden assignments. A limit that `no_worse` protects
 can be raised too, but the raise must then cover the load the host starts with.
 Optional VMs may be omitted even when they fit. The receipt checks the plan against
 the revised snapshot and lists any unplaced VMs. A service cap is one limit shared
@@ -478,7 +496,7 @@ Without a plan, `--lean` proves `NoPlan` for the entire snapshot. For every
 choice of destinations, omitted VMs, removed pool members and retired hosts,
 the same `Fits` rules used for plan replay fail. [Refute.lean](isc_placement/Refute.lean)
 checks a script of case splits. Each branch ends in one conflict: a host
-limit, an apart pair, a forbidden combination, a pool size, too few hosts,
+limit, an apart pair, a domain cap, a forbidden combination, a pool size, too few hosts,
 too many retained loads, the move limit, or total demand for a set of hosts.
 The [search](isc_placement/refute.py) that writes the script is untrusted and
 drops VMs that play no part in the conflict. [Tests](test_refute.py) require

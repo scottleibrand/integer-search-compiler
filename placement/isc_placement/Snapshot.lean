@@ -29,6 +29,8 @@ structure Band where
   soft : Amount
   hard : Amount
 
+/-- `domains` has one list per kind of domain, such as racks. It holds the hosts of each domain.
+An entry (kind, service, n) of `domainCaps` allows n VMs of the service in each. -/
 structure Snapshot where
   capacity : List (List Amount)
   offline : List Nat
@@ -40,6 +42,8 @@ structure Snapshot where
   maxMoves : Option Nat
   moveCaps : List (Nat × Nat)
   forbidden : List (List (Nat × Nat))
+  domains : List (List (List Nat))
+  domainCaps : List (Nat × Nat × Nat)
   pools : List Shrink
   credit : List Amount
   bands : List Band
@@ -91,7 +95,8 @@ def job (u : Units) (q : List (Nat × List Nat)) (x : Request) (i : Nat) : VM :=
   let pool := spot (s.pools.map (·.service)) x.service
   { src := x.src, dst := 0, allowed := x.allowed, before := own ++ service,
     quantities := (if pool == 0 then own else (q.lookup i).getD own) ++ service,
-    cost := x.cost, optional := x.optional, pool := pool, group := spot (s.moveCaps.map (·.1)) x.service }
+    cost := x.cost, optional := x.optional, pool := pool, group := spot (s.moveCaps.map (·.1)) x.service,
+    service := x.service }
 
 /-- The snapshot's ways of sharing. A pool that lacks one uses its own. -/
 def ways : List Share :=
@@ -102,11 +107,16 @@ def ways : List Share :=
 def _root_.Placement.Shrink.share (p : Shrink) (way : Share) : Share :=
   if p.ways.contains way then way else p.ways.headD .equal
 
+/-- Only online hosts count toward a domain. -/
+def spread (p : Nat × Nat × Nat) : Spread :=
+  ⟨p.2.1, p.2.2, (s.domains.getD p.1 []).map (·.filter fun h => !s.offline.contains h)⟩
+
 def case (u : Units) (way : Share) (q : List (Nat × List Nat)) : Case :=
   { online := s.online, retired := [], remove := s.retire,
     jobs := s.vms.zipIdx.map fun p => s.job u q p.1 p.2,
     apart := s.apart, limits := s.rows.map (s.limit u), noWorse := s.noWorse, maxMoves := s.maxMoves,
     moveCaps := s.moveCaps.zipIdx.map fun p => (p.2+1, p.1.2), forbidden := s.forbidden,
+    spreads := s.domainCaps.map s.spread,
     pools := s.pools.zipIdx.map fun p => ⟨p.2+1, p.1.remove, p.1.share way⟩,
     changedOnly := s.changedOnly, trace := none }
 
@@ -118,6 +128,7 @@ def whole (u : Units) (q : List (Nat × List Nat)) : Bool :=
   s.bands.all (fun b => b.soft.whole (u.of b.dim) && b.hard.whole (u.of b.dim)) &&
   s.credit.all (fun a => 0 < a.den && a.num ≤ a.den && (s.pools.isEmpty || a.num == a.den)) &&
   decide (s.pools.map (·.service)).Nodup && s.pools.all (fun p => !p.ways.isEmpty && !p.ways.contains .any) &&
+  s.domainCaps.all (fun p => p.1 < s.domains.length) && s.domains.all (·.all fun hs => !hs.contains 0) &&
   q.all fun p => p.2.length == n
 
 /-- c states the snapshot in some whole units, with some new quantities for pool members.

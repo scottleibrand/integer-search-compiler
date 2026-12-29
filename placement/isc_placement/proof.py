@@ -31,6 +31,7 @@ def numbers(snapshot, m=None, way=None, demand=None):
     vid = {v: i for i, v in enumerate(m.vms)}
     services, watched = sorted(m.caps), {k: i+1 for i, k in enumerate(sorted(m.move_caps))}
     pools = {k: i+1 for i, k in enumerate(sorted(m.pools))}
+    sid = {k: i for i, k in enumerate(sorted({*m.service.values(), *m.caps, *m.move_caps, *m.pools, *m.zones}))}
     share = {k: way if way in ways else ways[0] for k, ways in m.splits.items()}
     demand = demand or {v: (m.before if share.get(m.service[v]) == "proportional" else m.demand)[v] for v in m.vms}
     soft = [{r: x} for table in (m.soft, m.hard) for row in table.values() for r, x in row.items()]
@@ -45,7 +46,7 @@ def numbers(snapshot, m=None, way=None, demand=None):
                  allowed=[hid[h] for h in sorted(snapshot["vms"][v].get("eligible", m.capacity))],
                  before=quantities(v, m.before), after=quantities(v, demand), cost=m.cost[v],
                  optional=v in m.optional, pool=pools.get(m.service[v], 0),
-                 group=watched.get(m.service[v], 0)) for v in m.vms]
+                 group=watched.get(m.service[v], 0), service=sid[m.service[v]]) for v in m.vms]
     limits = []
     for h in m.hosts:
         for i, r in enumerate(m.resources):
@@ -58,11 +59,16 @@ def numbers(snapshot, m=None, way=None, demand=None):
         for i, k in enumerate(services, len(m.resources)):
             limits.append(dict(host=hid[h], dim=i, cap=m.caps[k], physical=False, selected=False,
                                stay=0, free=1, soft=None))
+    raw = snapshot.get("domains", {})
+    kinds = {k: i for i, k in enumerate(sorted(raw))}
+    domains = [[[hid[h] for h in sorted(raw[k]) if raw[k][h] == z] for z in sorted(set(raw[k].values()))] for k in kinds]
     return dict(units=[unit[r] for r in m.resources], resources=len(m.resources), hid=hid, vid=vid,
                 online=[hid[h] for h in m.hosts],
                 remove=m.retire, jobs=jobs, limits=limits, apart=[(vid[a], vid[b]) for a, b in m.apart],
                 no_worse=m.no_worse, max_moves=m.max_moves, move_caps=[(i, m.move_caps[k]) for k, i in watched.items()],
                 forbidden=[sorted((vid[v], hid[h]) for v, h in row.items()) for row in m.forbidden],
+                domains=domains, sid=sid,
+                spreads=[(kinds[k], sid[s], n) for s in sorted(m.zones) for k, _, n in m.zones[s]],
                 pools=[(i, m.pools[k][0], share[k]) for k, i in pools.items()], changed_only=m.changed_only)
 
 
@@ -77,8 +83,7 @@ def maybe(x):
 def stated(snapshot, m):
     """Lean source of the snapshot itself, with names numbered in sorted order and amounts as fractions."""
     c, amount = numbers(snapshot, m), lambda x: f"⟨{x.numerator},{x.denominator}⟩"
-    sid = {k: i for i, k in enumerate(sorted({*m.service.values(), *m.caps, *m.move_caps, *m.pools}))}
-    lists = {}
+    sid, lists = c["sid"], {}
 
     def shared(xs):
         return array(xs) if len(xs) < 8 else lists.setdefault(tuple(xs), f"allowed{len(lists)}")
@@ -96,7 +101,8 @@ def stated(snapshot, m):
    {array(c["hid"][h] for h in sorted(m.offline))}, {m.retire},
    {vms},
    {pairs(c["apart"])}, {pairs((sid[k], m.caps[k]) for k in sorted(m.caps))}, {flag(m.no_worse)}, {maybe(m.max_moves)}, {pairs((sid[k], m.move_caps[k]) for k in sorted(m.move_caps))},
-   {array(map(pairs, c["forbidden"]))}, {pools}, {array(amount(1-m.keep[r]) for r in m.resources)}, {bands},
+   {array(map(pairs, c["forbidden"]))}, {array(array(map(array, zones)) for zones in c["domains"])},
+   {array(f"({k},{s},{n})" for k, s, n in c["spreads"])}, {pools}, {array(amount(1-m.keep[r]) for r in m.resources)}, {bands},
    {array(i for i, r in enumerate(m.resources) if r in m.peak_resources)}, {flag(m.changed_only)}⟩
 """
 
@@ -247,16 +253,19 @@ def sample(c, assign=(), retired=(), trace="none", name="sample"):
         return "("+"".join(f"{x}::" for x in row[:n])+shared(row[n:])+")"
 
     jobs = array(f'⟨{x["src"]},{assign.get(i, 0)},{shared(x["allowed"])},{amounts(x["before"])},'
-                 f'{amounts(x["after"])},{x["cost"]},{flag(x["optional"])},{x["pool"]},{x["group"]}⟩'
+                 f'{amounts(x["after"])},{x["cost"]},{flag(x["optional"])},{x["pool"]},{x["group"]},{x["service"]}⟩'
                  for i, x in enumerate(c["jobs"]))
     limits = array(f'⟨{l["host"]},{l["dim"]},{l["cap"]},{flag(l["physical"])},{flag(l["selected"])},'
                    f'{l["stay"]},{l["free"]},{maybe(l["soft"] and "({},{})".format(*l["soft"]))}⟩' for l in c["limits"])
 
+    up = set(c["online"])
+    spreads = [f'⟨{s},{n},{array(array(h for h in hs if h in up) for hs in c["domains"][k])}⟩' for k, s, n in c["spreads"]]
     shared = "".join(f"def {k} : List Nat := {array(hs)}\n" for hs, k in lists.items())
     return shared + f"""def {name} : Case :=
   ⟨{array(c["online"])},{array(retired)},{c["remove"]},
    {jobs}, {pairs(c["apart"])}, {limits},
-   {flag(c["no_worse"])}, {maybe(c["max_moves"])}, {pairs(c["move_caps"])}, {array(map(pairs, c["forbidden"]))}, {array(f"⟨{i},{n},.{how}⟩" for i, n, how in c["pools"])}, {flag(c["changed_only"])}, {trace}⟩
+   {flag(c["no_worse"])}, {maybe(c["max_moves"])}, {pairs(c["move_caps"])}, {array(map(pairs, c["forbidden"]))},
+   {array(spreads)}, {array(f"⟨{i},{n},.{how}⟩" for i, n, how in c["pools"])}, {flag(c["changed_only"])}, {trace}⟩
 """
 
 

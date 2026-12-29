@@ -73,8 +73,8 @@ proofs, none of which need Mathlib.
 
 | Model | What Lean establishes | Evidence specific to a snapshot |
 |---|---|---|
-| [Placement](placement/isc_placement/Placement.lean) | The executable checker accepts exactly the plans that satisfy every final-state rule with the stated moves, cost and peak. Steps are replayed under capacity, soft and hard limits | One plan per way of sharing pools, with its explicit steps if given |
-| [Snapshot](placement/isc_placement/Snapshot.lean) | Amounts, departure credit, service counts, soft limits and pool shares follow from the snapshot as stated | The snapshot with numbers for names, and units that make every amount whole |
+| [Placement](placement/isc_placement/Placement.lean) | The executable checker accepts exactly the plans that satisfy every final-state rule with the stated moves, cost and peak. Steps are replayed under capacity, soft and hard limits and domain caps | One plan per way of sharing pools, with its explicit steps if given |
+| [Snapshot](placement/isc_placement/Snapshot.lean) | Amounts, departure credit, service counts, domains, soft limits and pool shares follow from the snapshot as stated | The snapshot with numbers for names, and units that make every amount whole |
 | [Refute](placement/isc_placement/Refute.lean) | An accepted script rules out every destination and every choice of retired hosts | One script per case |
 | [Cover](placement/isc_placement/Cover.lean) | Every plan of the snapshot, in any units, is a plan of some searched case, with the same cost and no higher peak | The cases, one per choice of removed VMs if proportional shares need it. A case can hold two ways of sharing |
 | [Optimal](placement/isc_placement/Optimal.lean) | No plan leaves less weight unplaced, or ties and costs less, or ties again with a lower peak. If needed, only among plans with a direct order of moves. Or no plan has such an order | One script per objective and case |

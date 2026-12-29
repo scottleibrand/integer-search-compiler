@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from isc_placement import Model, check, check_sequence, order
+from isc_placement import Model, _order, check, check_sequence, order
 from isc_placement.packing import verify
 from isc_placement.proof import replay
 from isc_placement.solve import Search, explain, propose, propose_many, shortage
@@ -107,6 +107,52 @@ class Policy(unittest.TestCase):
 
 
 @unittest.skipUnless(importlib.util.find_spec("ortools"), "install solve extra")
+class Domains(unittest.TestCase):
+    """Two racks of two hosts. At most one web VM each."""
+    S = dict(hosts=hosts(a=9, b=9, c=9, d=9), domains=dict(rack=dict(a="r1", b="r1", c="r2", d="r2")),
+             domain_caps=dict(rack=dict(web=1)))
+
+    def refuse(self, why, f, *args):
+        with self.assertRaisesRegex(ValueError, why):
+            f(*args)
+
+    def test_rules(self):
+        web = dict(service="web")
+        s = self.S | dict(vms=dict(x=vm(1, "a", **web), y=vm(1, "c", **web), z=vm(1, "a")))
+        check(s, dict(assign=dict(x="b", y="d", z="b"), retired=[]))
+        self.refuse("rack r1: web cap", check, s, dict(assign=dict(x="a", y="b", z="a"), retired=[]))
+        # Moves within a rack are free. Between racks each one has to wait for the other.
+        check_sequence(s, [dict(vm="x", to="b"), dict(vm="y", to="d"), dict(vm="x", to="a")])
+        self.refuse("web cap in rack r2", check_sequence, s, [dict(vm="x", to="d")])
+        check_sequence(s, [dict(swap=["x", "y"])])
+        traded = dict(assign=dict(x="c", y="a", z="a"), retired=[])
+        self.assertIsNone(order(s, traded))
+        self.assertEqual(_order(s, traded)[1], dict(x="c", y="a"))
+        # A VM on an offline host counts toward no rack.
+        gone = s | dict(offline=["c"])
+        steps = order(gone, dict(assign=dict(x="d", y="b", z="a"), retired=[]))
+        self.assertEqual(steps, [dict(vm="x", to="d"), dict(vm="y", to="b")])
+
+    def test_existing_violation(self):
+        web = dict(service="web")
+        s = self.S | dict(vms=dict(x=vm(1, "a", **web), y=vm(1, "b", **web), z=vm(1, "c", **web)))
+        stay = dict(assign=dict(x="a", y="b", z="c"), retired=[])
+        self.refuse("rack r1: web cap", check, s, stay)
+        s["existing_violations"] = "no_worse"
+        self.assertEqual(check(s, stay)["existing_violations"], [
+            dict(domain="rack", name="r1", service="web", limit=1, start=2, end=2)])
+        check(s, dict(assign=dict(x="b", y="a", z="c"), retired=[]))       # within the rack
+        # Both left, but z may still not enter.
+        self.refuse("z: forbidden destination", check, s, dict(assign=dict(x="c", y="d", z="a"), retired=[]))
+
+    def test_input(self):
+        s = self.S | dict(vms={})
+        for change in (dict(domains=dict(rack=dict(a="r1"))), dict(domains=dict(rack=dict(a=1, b=1, c=1, d=1))),
+                       dict(domain_caps=dict(row=dict(web=1))), dict(domain_caps=dict(rack=dict(web=-1))),
+                       dict(domain_caps=dict(rack=1))):
+            self.refuse("domain", check, s | change, dict(assign={}, retired=[]))
+
+
 class Solve(unittest.TestCase):
     def test_unlike_capacities(self):
         s = dict(hosts=hosts(**{f"h{i}": c for i, c in enumerate([1009, 1013, 1019, 1021, 1031, 1033])}), vms=dict(a=vm(10)))

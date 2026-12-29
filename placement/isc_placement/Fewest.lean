@@ -32,8 +32,8 @@ def climbs (c : Case) (n : Nat) (es : List Cited) : Bool :=
 variable {c : Case} {f : Nat → Nat} {ret : List Nat} {up : Key → Nat} {ks : List Key}
 
 theorem cite_good (g : Good (c.raise up) f ret) (same : ∀ k ∈ ks, up k = 0) : Good (c.cite ks) f ret := by
-  obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10⟩ := g
-  refine ⟨g1, g2, g3, g4, ?_, g6, ?_, ?_, ?_, g10⟩
+  obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11⟩ := g
+  refine ⟨g1, g2, g3, g4, ?_, g6, ?_, ?_, ?_, g10, g11⟩
   · intro p hp
     have w := g5 p hp
     simp only [poolOK, Case.plan, Case.raise, Case.cite, Bool.and_eq_true, List.all_eq_true, List.mem_map] at w ⊢

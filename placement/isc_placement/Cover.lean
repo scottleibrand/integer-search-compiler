@@ -13,6 +13,7 @@ structure Twin (a b δ : Nat → Nat) (used : Nat → Prop) (stuck : Bool) (goal
   before : ∀ d, used d → x'.before.getD (δ d) 0 * b d = x.before.getD d 0 * a d
   after : goal ≠ 0 ∨ stuck = true → ∀ d, used d → x'.quantities.getD (δ d) 0 * b d ≤ x.quantities.getD d 0 * a d
   loner : x.pool = 0 → x'.before = x'.quantities
+  service : x'.service = x.service
 
 /-- The second case may allow more, and leaves soft limits and shares open. -/
 structure Link (c c' : Case) (f : Nat → Nat) (a b δ : Nat → Nat) (stuck : Bool) : Prop where
@@ -22,6 +23,7 @@ structure Link (c c' : Case) (f : Nat → Nat) (a b δ : Nat → Nat) (stuck : B
   apart : c'.apart = c.apart
   noWorse : c'.noWorse = c.noWorse
   forbidden : c'.forbidden = c.forbidden
+  spreads : c'.spreads = c.spreads
   size : c'.jobs.length = c.jobs.length
   twin : ∀ i x x', c.jobs[i]? = some x → c'.jobs[i]? = some x' → Twin a b δ (fun d => ∃ l ∈ c.limits, l.dim = d) stuck (f i) x x'
   limit : ∀ l' ∈ c'.limits, ∃ l ∈ c.limits, l'.host = l.host ∧ l'.dim = δ l.dim ∧ l'.physical = l.physical ∧
@@ -179,6 +181,40 @@ theorem Link.src (k : Link c c' f a b δ stuck) (i : Nat) :
     obtain ⟨x, hx, t⟩ := k.get h
     simp [hx, put, t.src]
 
+/-- What domain caps read of a VM. -/
+def spot3 (x : VM) : Nat × Nat × Nat := (x.service, x.src, x.dst)
+
+theorem Link.spots (k : Link c c' f a b δ stuck) :
+    (c'.plan f ret).jobs.map spot3 = (c.plan f ret).jobs.map spot3 := by
+  apply List.ext_getElem?
+  intro i
+  rw [List.getElem?_map, List.getElem?_map, get_plan, get_plan]
+  cases h : c'.jobs[i]? with
+  | none =>
+    have : c.jobs[i]? = none := by
+      rw [List.getElem?_eq_none_iff] at h ⊢
+      rwa [← k.size]
+    simp [this]
+  | some x' =>
+    obtain ⟨x, hx, t⟩ := k.get h
+    simp [hx, put, spot3, t.src, t.service]
+
+theorem crowd_spots (d : Case) (k : Nat) (hs : List Nat) : crowd (ofService d k) hs VM.src =
+    ((d.jobs.map spot3).filter fun t => hs.contains t.2.1 && t.1 == k).length := by
+  simp only [crowd, ofService, List.filter_filter, List.filter_map, Function.comp_def, spot3, List.length_map]
+
+theorem spread_spots (d : Case) (p : Spread) : spreadOK d p = p.domains.all fun hs =>
+    if d.noWorse && decide (p.cap < ((d.jobs.map spot3).filter fun t => hs.contains t.2.1 && t.1 == p.service).length) then
+      (d.jobs.map spot3).all fun t => !(t.1 == p.service) || (!hs.contains t.2.2 || hs.contains t.2.1)
+    else decide (((d.jobs.map spot3).filter fun t => hs.contains t.2.2 && t.1 == p.service).length ≤ p.cap) := by
+  unfold spreadOK
+  refine congrArg p.domains.all (funext fun hs => ?_)
+  unfold settled
+  rw [crowd_spots]
+  congr 1
+  · simp only [ofService, List.all_filter, List.all_map, Function.comp_def, spot3]
+  · simp only [crowd, ofService, List.filter_filter, List.filter_map, Function.comp_def, spot3, List.length_map]
+
 theorem valid_put {x : VM} {i : Nat} : validJob (c.plan f ret) (put f x i) = true ↔
     (x.optional = true → x.src = 0 ∧ x.pool = 0) ∧
     (f i = 0 → x.optional = true ∨ (x.pool ≠ 0 ∧ x.src ≠ 0)) ∧
@@ -216,14 +252,14 @@ theorem cross {x y x' y' m n : Nat} (n0 : 0 < n) (hx : x' * n ≤ x * m) (hy : y
 
 /-- A plan that fits the first case fits the second. -/
 theorem Link.good (k : Link c c' f a b δ stuck) (g : Good c f ret) (z : ∀ l ∈ c.limits, l.host ≠ 0) : Good c' f ret := by
-  have ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10⟩ := g
+  have ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11⟩ := g
   have mv : (Placement.moved (c'.plan f ret)).length = (Placement.moved (c.plan f ret)).length :=
     k.moved _ _ fun i x x' hx hx' => by simp [put, (k.twin i x x' hx hx').src]
   have dst : (c'.plan f ret).jobs.map VM.dst = (c.plan f ret).jobs.map VM.dst :=
     List.ext_getElem? fun i => by simpa using k.dst i
   have src : (c'.plan f ret).jobs.map VM.src = (c.plan f ret).jobs.map VM.src :=
     List.ext_getElem? fun i => by simpa using k.src i
-  refine ⟨g1, g2.trans k.remove.symm, fun h m => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨g1, g2.trans k.remove.symm, fun h m => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · show h ∈ c'.online
     rw [k.online]; exact g3 h m
   · intro y hy
@@ -364,6 +400,11 @@ theorem Link.good (k : Link c c' f a b δ stuck) (g : Good c f ret) (z : ∀ l �
   · intro row hr
     obtain ⟨p, hp, ne⟩ := g10 row (by rw [show (c.plan f ret).forbidden = c'.forbidden from k.forbidden.symm]; exact hr)
     exact ⟨p, hp, by rw [k.dst]; exact ne⟩
+  · intro p hp
+    have w := g11 p (by rw [show (c.plan f ret).spreads = c'.spreads from k.spreads.symm]; exact hp)
+    rw [spread_spots] at w ⊢
+    rw [k.spots, show (c'.plan f ret).noWorse = (c.plan f ret).noWorse from k.noWorse]
+    exact w
 
 theorem live_plan {c c' : Case} {s : State} {l l' : Limit} {m n : Nat} (size : c'.jobs.length = c.jobs.length)
     (h : l'.host = l.host) (st : l'.stay = l.stay) (fr : l'.free = l.free)
@@ -638,7 +679,7 @@ structure Whole (s : Snapshot) (u : Units) (q : List (Nat × List Nat)) : Prop w
 theorem whole_iff (h : s.whole u q = true) : Whole s u q := by
   simp only [Snapshot.whole, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq,
     Bool.or_eq_true, List.isEmpty_iff, Bool.not_eq_true', List.isEmpty_eq_false_iff] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, _⟩, _⟩, h9⟩ := h
   refine ⟨h1, fun d => ?_, fun xs m => ⟨(h3 xs m).1, fun d x e => ?_⟩, fun v m => ⟨(h4 v m).1, fun d x e => ?_⟩,
     fun x m => ⟨(h6 x m).1.1, (h6 x m).1.2, (h6 x m).2⟩, h7, fun p m => ⟨(h8 p m).1, by simpa using (h8 p m).2⟩, h9⟩
   · unfold Units.of
@@ -1051,7 +1092,7 @@ theorem view_link (w : Whole s u q) (wv : Whole s v.units v.q)
   have alone {r : Request} {i : Nat} {u' : Units} {q' : List (Nat × List Nat)}
       (z : spot (s.pools.map (·.service)) r.service = 0) :
       (s.job u' q' r i).before = (s.job u' q' r i).quantities := by simp [Snapshot.job, z]
-  refine ⟨fun d => ⟨wv.pos d, w.pos d⟩, rfl, rfl, rfl, rfl, rfl, by simp [View.lone, Case.raise, Snapshot.case],
+  refine ⟨fun d => ⟨wv.pos d, w.pos d⟩, rfl, rfl, rfl, rfl, rfl, rfl, by simp [View.lone, Case.raise, Snapshot.case],
     ?_, ?_, ?_, ?_, ?_, rfl, ?_, ?_, ?_⟩
   · intro i x x' hx hx'
     obtain ⟨r, hr, rfl⟩ := job_get (way := v.way) hx
@@ -1066,7 +1107,7 @@ theorem view_link (w : Whole s u q) (wv : Whole s v.units v.q)
     have len := wants_length wv mem i
     have len' := wants_length w mem i
     have lb (u' : Units) : (tally u' r.demand).length = s.credit.length := by simp [tally, (w.demand r mem).1]
-    refine ⟨rfl, rfl, rfl, rfl, rfl, fun z a => ?_, fun d _ => before_cross w wv mem i d, fun n d _ => ?_, alone⟩
+    refine ⟨rfl, rfl, rfl, rfl, rfl, fun z a => ?_, fun d _ => before_cross w wv mem i d, fun n d _ => ?_, alone, rfl⟩
     · have : v.shut i = false := by
         unfold View.shut
         cases h : v.gone with
@@ -1441,6 +1482,7 @@ structure Mates (n : Nat) (a b : Case) : Prop where
   apart : b.apart = a.apart
   noWorse : b.noWorse = a.noWorse
   forbidden : b.forbidden = a.forbidden
+  spreads : b.spreads = a.spreads
   maxMoves : b.maxMoves = a.maxMoves
   moveCaps : b.moveCaps = a.moveCaps
   pools : b.pools = a.pools
@@ -1448,6 +1490,7 @@ structure Mates (n : Nat) (a b : Case) : Prop where
   twin : ∀ (i : Nat) (x y : VM), a.jobs[i]? = some x → b.jobs[i]? = some y → x.before.length = n ∧ x.quantities.length = n ∧
     y.src = x.src ∧ y.cost = x.cost ∧ y.optional = x.optional ∧ y.pool = x.pool ∧ y.group = x.group ∧
     y.allowed = x.allowed ∧ (x.pool = 0 → x.before = x.quantities ∧ y.before = y.quantities)
+  kind : ∀ (i : Nat) (x y : VM), a.jobs[i]? = some x → b.jobs[i]? = some y → y.service = x.service
   dims : ∀ l ∈ a.limits, l.dim < n ∧ l.stay = 0 ∧ l.host ≠ 0
   stay : ∀ l ∈ b.limits, l.stay = 0 ∧ l.host ≠ 0
   share : ∀ p ∈ a.pools, p.share = .any
@@ -1488,13 +1531,13 @@ def Case.second (n : Nat) (a b : Case) : Case :=
   { a.join n b with limits := (b.limits.filter (·.physical)).map fun l => { l with dim := l.dim + n, selected := l.fair b a } }
 
 theorem first_link (t : Mates n a b) : Link a (a.first n b) f (fun _ => 1) (fun _ => 1) (fun d => d) false := by
-  refine ⟨fun _ => ⟨Nat.one_pos, Nat.one_pos⟩, rfl, rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_, rfl, by simp, ?_, ?_⟩
+  refine ⟨fun _ => ⟨Nat.one_pos, Nat.one_pos⟩, rfl, rfl, rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_, rfl, by simp, ?_, ?_⟩
   · simp [Case.first, Case.join, t.size]
   · intro i x z hx hz
     obtain ⟨x', y, hx', hy, rfl⟩ := join_get (n := n) hz
     obtain rfl := Option.some.inj (hx.symm.trans hx')
     have w := t.twin i x y hx hy
-    refine ⟨rfl, rfl, rfl, rfl, rfl, fun _ h => h, ?_, ?_, fun p => ?_⟩
+    refine ⟨rfl, rfl, rfl, rfl, rfl, fun _ h => h, ?_, ?_, fun p => ?_, rfl⟩
     · rintro _ ⟨l, hl, rfl⟩
       have := (t.dims l hl).1
       simp only [List.getD_eq_getElem?_getD]
@@ -1530,7 +1573,7 @@ theorem first_link (t : Mates n a b) : Link a (a.first n b) f (fun _ => 1) (fun 
     exact this
 
 theorem second_link (t : Mates n a b) : Link b (a.second n b) f (fun _ => 1) (fun _ => 1) (· + n) false := by
-  refine ⟨fun _ => ⟨Nat.one_pos, Nat.one_pos⟩, t.online.symm, t.remove.symm, t.apart.symm, t.noWorse.symm, t.forbidden.symm,
+  refine ⟨fun _ => ⟨Nat.one_pos, Nat.one_pos⟩, t.online.symm, t.remove.symm, t.apart.symm, t.noWorse.symm, t.forbidden.symm, t.spreads.symm,
     ?_, ?_, ?_, ?_, ?_, ?_, t.changed.symm, by simp, ?_, ?_⟩
   · simp [Case.second, Case.join, t.size]
   · intro i y z hy hz
@@ -1538,7 +1581,7 @@ theorem second_link (t : Mates n a b) : Link b (a.second n b) f (fun _ => 1) (fu
     obtain rfl := Option.some.inj (hy.symm.trans hy')
     have w := t.twin i x y hx hy
     refine ⟨w.2.2.1.symm, w.2.2.2.1.symm, w.2.2.2.2.1.symm, w.2.2.2.2.2.1.symm, w.2.2.2.2.2.2.1.symm,
-      fun _ h => by rw [w.2.2.2.2.2.2.2.1] at h; exact h, fun d _ => ?_, fun _ d _ => ?_, fun p => ?_⟩
+      fun _ h => by rw [w.2.2.2.2.2.2.2.1] at h; exact h, fun d _ => ?_, fun _ d _ => ?_, fun p => ?_, (t.kind i x y hx hy).symm⟩
     · simp only [List.getD_eq_getElem?_getD]
       rw [List.getElem?_append_right (by omega), w.1, Nat.add_sub_cancel]
     · simp only [List.getD_eq_getElem?_getD]
@@ -1565,9 +1608,9 @@ theorem second_link (t : Mates n a b) : Link b (a.second n b) f (fun _ => 1) (fu
     exact absurd (this.symm.trans ph) (by simp)
 
 theorem join_good (t : Mates n a b) (ga : Good a f ret) (gb : Good b f ret) : Good (a.join n b) f ret := by
-  have ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10⟩ := (first_link (f := f) t).good ga fun l hl => (t.dims l hl).2.2
+  have ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11⟩ := (first_link (f := f) t).good ga fun l hl => (t.dims l hl).2.2
   have h := (second_link (f := f) t).good gb fun l hl => (t.stay l hl).2
-  refine ⟨g1, g2, g3, g4, fun p hp => ?_, g6, fun l hl => ?_, g8, g9, g10⟩
+  refine ⟨g1, g2, g3, g4, fun p hp => ?_, g6, fun l hl => ?_, g8, g9, g10, g11⟩
   · have x := g5 p hp
     have y := h.2.2.2.2.1 p hp
     simp only [poolOK, Bool.and_eq_true, List.all_eq_true] at x y ⊢
@@ -1603,7 +1646,7 @@ theorem lone_mates {v : View} {o : Half} (w : Whole s v.units v.q) (w' : Whole s
     obtain ⟨_, _, rfl⟩ := List.mem_map.mp hl
     rfl
   refine ⟨⟨soft v, soft (v.mate o)⟩, by simp [View.lone, Snapshot.case, View.mate],
-    rfl, rfl, rfl, rfl, rfl, rfl, rfl, by simp [View.lone, Snapshot.case, View.mate, Function.comp_def], rfl, ?_, fun l hl => ⟨?_, stay v w l hl, pos v l hl⟩,
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, by simp [View.lone, Snapshot.case, View.mate, Function.comp_def], rfl, ?_, ?_, fun l hl => ⟨?_, stay v w l hl, pos v l hl⟩,
     fun l hl => ⟨stay (v.mate o) w' l hl, pos _ l hl⟩, ?_, ?_⟩
   · intro i x y hx hy
     simp only [View.lone, List.getElem?_map, List.getElem?_zipIdx, Option.map_map] at hx hy
@@ -1620,6 +1663,14 @@ theorem lone_mates {v : View} {o : Half} (w : Whole s v.units v.q) (w' : Whole s
         simp [Snapshot.job, p]
       · show (s.job o.units o.q r i).before = (s.job o.units o.q r i).quantities
         simp [Snapshot.job, p]
+  · intro i x y hx hy
+    simp only [View.lone, List.getElem?_map, List.getElem?_zipIdx, Option.map_map] at hx hy
+    cases hr : s.vms[i]? with
+    | none => simp [hr] at hx
+    | some r =>
+      simp only [hr, Option.map_some, Function.comp, Option.some.injEq, Nat.zero_add] at hx hy
+      subst hx hy
+      rfl
   · obtain ⟨l, h, rfl⟩ := List.mem_map.mp hl
     obtain ⟨r, hr, rfl⟩ := List.mem_map.mp h
     obtain ⟨host, _, hr⟩ := List.mem_flatMap.mp hr

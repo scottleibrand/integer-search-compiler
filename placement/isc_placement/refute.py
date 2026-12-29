@@ -46,6 +46,34 @@ class Refuter:
             for v, h in row:
                 self.banned.setdefault((v, h), []).append((k, row))
         self.at, self.on = {}, {}
+        self.zones, self.members = {}, {}     # service -> [(spread, {host: domain}, most VMs, whether it starts over)]
+        for v, x in enumerate(self.jobs):
+            self.members.setdefault(x["service"], []).append(v)
+        for k, (kind, s, cap) in enumerate(case["spreads"]):
+            where = {h: j for j, hs in enumerate(case["domains"][kind]) for h in hs if h in on}
+            begin = [0]*len(case["domains"][kind])
+            for v in self.members.get(s, ()):
+                if self.jobs[v]["src"] in where:
+                    begin[where[self.jobs[v]["src"]]] += 1
+            packed = [case["no_worse"] and n > cap for n in begin]
+            self.zones.setdefault(s, []).append((k, where, [n if p else cap for n, p in zip(begin, packed)], packed))
+
+    def crossed(self, v, h):
+        """The domains v would enter by going to h: (spread, domain, where, most, whether it starts over)."""
+        x = self.jobs[v]
+        return [(k, where[h], where, most[where[h]], packed[where[h]])
+                for k, where, most, packed in self.zones.get(x["service"], ())
+                if h in where and where[h] != where.get(x["src"])]
+
+    def within(self, s, where, js):
+        """VMs of service s that must end in the domains js: those without another option, and the other known ones."""
+        sure, known = [], []
+        for u in self.members[s]:
+            if self.must[u] and self.options[u] and all(where[g] in js for g in self.options[u]):
+                sure.append(u)
+            elif where.get(self.at.get(u)) in js:
+                known.append(u)
+        return sure, known
 
     def adds(self, v, k):
         """Load that v adds to limit k by being on its host, beyond what the host's own VMs leave behind."""
@@ -86,6 +114,15 @@ class Refuter:
             for k, u in self.partners.get(v, ()):
                 if self.at.get(u) == h and not (c["no_worse"] and x["src"] == h == self.jobs[u]["src"]):
                     return f".apart {k}", {(u, h)}
+            for k, j, _, _, packed in self.crossed(v, h):
+                if packed:
+                    return f".entry {k} {j}", set()
+            for k, where, most, _ in self.zones.get(x["service"], ()):
+                j = where[h]
+                sure, known = self.within(x["service"], where, {j})
+                short = most[j]-len(sure)+(v in sure)       # How many others may join v.
+                if len(known) >= max(0, short):
+                    return f".spread {k} [{j}]", {(u, self.at[u]) for u in known[:max(0, short)]}
             if h not in self.on and len(self.on)+1+c["remove"] > len(self.online):
                 return (f".hosts [{','.join(map(str, [h, *self.on]))}]",
                         {(us[0], g) for g, us in self.on.items()})
@@ -137,6 +174,14 @@ class Refuter:
         for g, most in c["move_caps"]:
             if self.leavers(g) > most:
                 return f".group {g} {most}", set()
+        for s, zones in self.zones.items():
+            for k, where, most, _ in zones:
+                sets = {frozenset(where.values())}
+                sets |= {frozenset(where[h] for h in self.options[v]) for v in self.members.get(s, ()) if self.must[v]}
+                for js in sets:
+                    sure, known = self.within(s, where, js) if s in self.members else ([], [])
+                    if len(sure)+len(known) > sum(most[j] for j in js):
+                        return f".spread {k} [{','.join(map(str, sorted(js)))}]", {(u, self.at[u]) for u in known}
         keep = len(self.online)-c["remove"]
         if c["max_moves"] is not None:
             count, rest = self.stuck, dict.fromkeys((h for h in self.online if h not in self.on), 0)
