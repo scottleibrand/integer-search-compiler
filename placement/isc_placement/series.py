@@ -6,9 +6,11 @@ list with one amount per time step. host_load may give the measured load of a
 host in the same way. What its VMs do not explain stays on the host.
 """
 from collections import Counter
+from copy import deepcopy
 from fractions import Fraction
 from time import monotonic
 from . import Model, State, changed, check, digest, number, require
+from .advice import explained
 from .failures import recoveries, survive
 from .tape import Tape
 
@@ -224,6 +226,23 @@ def check_series(snapshot, plan):
     return _receipt(snapshot, plan, Tape(snapshot))
 
 
+def busiest(tape):
+    """The busiest time of every host, to begin with."""
+    return {max(range(tape.n), key=tape.start[h, r].__getitem__) for h in tape.m.hosts for r in tape.series}
+
+
+def accepted(accept, snapshot, plan, steps=None):
+    """Whether the caller's accept() takes a plan. It sees what it gets during a search: a time series by its steps, one resource each."""
+    if timed(snapshot):
+        plan, snapshot = whole(snapshot, plan), at_steps(snapshot, steps)
+    small, plan = ({k: x for k, x in y.items() if k not in ("host_failure", "recovery")} for y in (snapshot, plan))
+    try:
+        receipt = check(small, plan)
+    except ValueError:
+        return False
+    return accept(deepcopy(plan), receipt) is True
+
+
 def _receipt(snapshot, given, tape, until=float("inf"), brief=False):
     """brief leaves out the check of host failures by check(), which can take long, and any report on them."""
     plan = given
@@ -332,6 +351,7 @@ def overcounted(snapshot, tape=None):
     return out
 
 
+@explained
 def propose_series(snapshot, seconds=60, *, _start=None, **options):
     """propose() for a timed snapshot.
 
@@ -357,8 +377,7 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
             spent[stage] += monotonic()-began
     tape = clock("reading", Tape, snapshot)
     m = tape.m
-    # Start with the busiest time of every host.
-    used = {max(range(n), key=tape.start[h, r].__getitem__) for h in m.hosts for r in series}
+    used = busiest(tape)
     extra = dict(time_steps=n)
     more = overcounted(snapshot, tape)
     if more:
@@ -369,7 +388,7 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
     try:
         # Without a better plan, leaving everything as it is may do.
         if _start or not m.retire and not m.pools and all(h is not None or v in m.optional for v, h in m.current.items()):
-            stay = _start or bare(snapshot, dict(assign={v: h for v, h in m.current.items() if h is not None}, retired=[]))
+            stay = bare(snapshot, _start or dict(assign={v: h for v, h in m.current.items() if h is not None}, retired=[]))
             try:
                 stay = clock("checking", settle, snapshot, stay, tape, until)
                 clock("checking", _receipt, snapshot, stay, tape, until, True)
@@ -431,7 +450,8 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
             plan = {k: x for k, x in plan.items() if k != "steps"}
         return dict(status="feasible", snapshot_sha256=digest(snapshot), proven_optimal=False, plan=plan,
                     receipt=clock("receipt", _receipt, snapshot, plan, tape, until, True))
-    if m.balance and not late and options.get("accept") is None:
+    accept = options.get("accept")
+    if m.balance and not late:
         try:
             best = good and started(good)
             half = monotonic()+(until-monotonic())/2
@@ -441,6 +461,8 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
                 try:
                     now = started(clock("checking", settle, snapshot, bare(snapshot, plan), tape, half), half)
                 except ValueError:
+                    continue
+                if accept and not accepted(accept, snapshot, plan, used):
                     continue
                 if not best or score(now) < score(best):
                     best, good = now, now["plan"]

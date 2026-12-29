@@ -3,15 +3,17 @@ from fractions import Fraction
 from time import monotonic
 
 from . import check, digest, require
+from .advice import explained
 
 
+@explained
 def propose_curve(snapshot, seconds=60, moves=10, **options):
     """Search with a limit of 1, 2, ... moves, up to `moves` or for the numbers in it.
 
     Return a row for each number of moves that buys something. min_gain does not limit the rows.
     It only decides which of them is `best`. Every plan passes check() on the snapshot itself.
     """
-    from .series import check_series, propose_series, timed
+    from .series import accepted, check_series, propose_series, timed
     from .solve import Search, propose
     from . import Model
     goal = snapshot.get("objective", {})
@@ -24,7 +26,7 @@ def propose_curve(snapshot, seconds=60, moves=10, **options):
     judge = check_series if series else check
     small = {k: x for k, x in snapshot.items()}
     if series:
-        from .series import at_steps
+        from .series import at_steps, bare
         small = at_steps(snapshot, {0})
     m = Model(small)
     weight, gain = Search(m, 1).weight, m.min_gain
@@ -32,6 +34,8 @@ def propose_curve(snapshot, seconds=60, moves=10, **options):
     found = {}      # Moves -> (rank, plan, receipt, limit it is proved best for).
 
     def note(plan, receipt, proven=None):
+        if series:
+            plan = bare(snapshot, plan)
         n = receipt["moves"] if "sequence_moves" not in receipt else receipt["sequence_moves"]
         key = sum(weight[v] for v in receipt.get("unplaced", ())), Fraction(receipt["balance"]["end"]), receipt.get("sequence_cost", receipt.get("cost", receipt["moves"]))
         if n not in found or key < found[n][0]:
@@ -47,24 +51,28 @@ def propose_curve(snapshot, seconds=60, moves=10, **options):
     if not found or None in m.current.values():
         counts.insert(0, 0)     # New VMs may fit without a move.
     last, tried, reason = None, [], None
-    free = snapshot | dict(objective=goal | dict(min_gain=0))
-    if options.get("accept") is None:       # Good plans for every number of moves at once, to begin with.
-        from .quick import quick
-        if series:
-            from .series import settle
-            from .tape import Tape
-            tape = Tape(free)
-        for _, plan in quick(tape.m if series else Model(free), monotonic()+(until-monotonic())/6, tape if series else None, max(counts, default=0)):
-            if monotonic() >= until-seconds/2:
-                break
-            if len(plan["steps"]) in found and len(plan["steps"]) in quickly:
-                continue        # They come best first.
-            try:
-                plan = settle(snapshot, plan, tape, until) if series else plan
-                note(plan, judge(snapshot, plan))
-                quickly.add(len(plan["steps"]))
-            except (ValueError, TimeoutError):
-                continue
+    judged, free = None, snapshot | dict(objective=goal | dict(min_gain=0))
+    accept = options.get("accept")
+    # Good plans for every number of moves at once, to begin with.
+    from .quick import quick
+    if series:
+        from .series import busiest, settle
+        from .tape import Tape
+        tape = Tape(free)
+        judged = busiest(tape)
+    for _, plan in quick(tape.m if series else Model(free), monotonic()+(until-monotonic())/6, tape if series else None, max(counts, default=0)):
+        if monotonic() >= until-seconds/2:
+            break
+        if len(plan["steps"]) in found and len(plan["steps"]) in quickly:
+            continue        # They come best first.
+        if accept and not accepted(accept, snapshot, plan, judged):
+            continue
+        try:
+            plan = settle(snapshot, bare(snapshot, plan), tape, until) if series else plan
+            note(plan, judge(snapshot, plan))
+            quickly.add(len(plan["steps"]))
+        except (ValueError, TimeoutError):
+            continue
     for i, n in enumerate(counts):
         left = until-monotonic()
         if left <= 0:
@@ -91,6 +99,8 @@ def propose_curve(snapshot, seconds=60, moves=10, **options):
             else:
                 at[step["vm"]] = step["to"]
             short = dict(assign={v: h for v, h in at.items() if h is not None}, retired=plan["retired"], steps=steps[:k])
+            if accept and not accepted(accept, snapshot, short, judged):
+                continue
             try:
                 note(short, judge(snapshot, short))
             except ValueError:

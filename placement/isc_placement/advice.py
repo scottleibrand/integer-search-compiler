@@ -1,9 +1,10 @@
 """Say in plain words why there is no plan, or which moves block each other."""
 from fractions import Fraction
+from functools import wraps
 from random import Random
 from time import monotonic
 
-from . import State
+from . import Model, State
 
 
 def shortfall(cert):
@@ -26,6 +27,47 @@ def wording(changes):
             text = c["limit"]+(f" of service {c['service']}" if "service" in c else "")
         out.append(f"{text} by {c['increase']}"+(f" at time step {c['time_step']}" if "time_step" in c else ""))
     return "; ".join(out)
+
+
+def start_over(snapshot):
+    """Limits that the current placement exceeds already, by host and resource, each at its worst time step."""
+    from .series import timed
+    rows = []
+    if timed(snapshot):
+        from .tape import Tape
+        tape = Tape(snapshot)
+        m, back = tape.m, {name: r for r, name in tape.names.items()}
+    else:
+        m, back, tape = Model(snapshot), {}, None
+    for h in m.hosts:
+        for name in m.resources:
+            r = back.get(name)
+            for kind, limit in ("capacity", None if m.no_worse else m.capacity[h][name]), ("end_limits", m.ends.get(h, {}).get(name)):
+                if limit is None:
+                    continue
+                load, t = (Fraction(max(tape.start[h, r]), tape.unit[r]), tape.start[h, r].index(max(tape.start[h, r]))) if r else (m.start[h][name], None)
+                if load > limit:
+                    rows.append(dict(host=h, resource=r or name, kind=kind, load=str(load), limit=str(limit)) | ({} if t is None else dict(time_step=t)))
+    return rows
+
+
+def explained(search):
+    """Add starts_over to a result without a plan, if the current placement is over a limit that a plan has to meet."""
+    @wraps(search)
+    def run(snapshot, *args, **options):
+        result = search(snapshot, *args, **options)
+        if options.get("_brief") or "plan" in result or "unchanged" in result or result.get("curve"):
+            return result
+        rows = start_over(snapshot)
+        if not rows:
+            return result
+        if "over a limit already" in result.get("reason", ""):
+            return result | dict(starts_over=rows)
+        first = "; ".join(f"{x['host']}: {x['resource']} {float(Fraction(x['load'])):g} of {float(Fraction(x['limit'])):g}" +
+                          (f" at time step {x['time_step']}" if "time_step" in x else "")+(" (end limit)" if x["kind"] == "end_limits" else "") for x in rows[:3])
+        return result | dict(starts_over=rows, reason=(result.get("reason", "")+". " if result.get("reason") else "") +
+                             f"The current placement is over a limit already: {first}"+(f", and {len(rows)-3} more" if len(rows) > 3 else ""))
+    return run
 
 
 def why_none(snapshot, until, workers, failing=()):

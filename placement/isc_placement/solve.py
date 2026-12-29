@@ -10,7 +10,7 @@ from time import monotonic
 from . import Model, State, blocked, changed, check, digest, _order, require, run_steps
 from .failures import Aftermath, NoRoom, after
 from .detours import _detour
-from .advice import shortfall, where_stuck, why_none
+from .advice import explained, shortfall, where_stuck, why_none
 from .balance import Descent, fitting, roof
 from .quick import quick
 from .limited import limited
@@ -264,7 +264,7 @@ class Search:
         most = [{h: int(fitting(m, a, h, dict.fromkeys(a.guest, 0))) for h in m.hosts} for a in rooms]
         full = sum(a.weight*sum(row.values())+a.keep_weight*a.keep for a, row in zip(rooms, most))
         spread = lcm(*(a.target.denominator for a in aims if a.target is not None))
-        for scale, exact in ((self.scale, self.exact), (ROUNDED, False)):
+        for scale, exact in ((self.scale, self.exact), (ROUNDED, False), (10_000, False), (1_000, False)):
             if exact:
                 scale = lcm(scale, spread)
             times = lcm((m.min_gain*scale).denominator, *(x.denominator for a in m.balance.values() for x in (a.weight, a.keep_weight)))
@@ -521,8 +521,8 @@ class Search:
                     top = max(top, high)
                     if sure and empty is None:
                         floor = max(floor, start)
-                    if m.balance:
-                        shares[h, i] = high, start, pairs, empty
+                    if m.balance:       # The host cannot hold more than its limit, and each VM rounds up twice at most. weigh() counts on that.
+                        shares[h, i] = min(high, ceil_div(self.limit[h][i]*self.scale, cap)+2*len(m.vms)), start, pairs, empty
                     elif pairs or not sure or empty is not None:
                         rows.append((high, start, pairs, None if sure else h, empty))
             groups = {}
@@ -1482,6 +1482,7 @@ class Search:
         return hurt, bound
 
 
+@explained
 def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False, accept=None, extra_moves=0, _cuts=(), _start=None, _brief=False):
     """Least move cost first, then least peak. Every returned plan passes check().
 
@@ -1989,7 +1990,7 @@ def plainly(snapshot, result):
     even = "balance" in receipt
     if not receipt.get("unplaced") and not even:
         return result | dict(reason="every VM has a place, but time ran out before this was shown to be the best plan")
-    if receipt["moves"] or receipt.get("steps") or any(snapshot["vms"][v].get("current") is None for v in result["plan"]["assign"]):
+    if receipt["moves"] or receipt.get("steps") or any(snapshot["vms"].get(v, dict(current=True)).get("current") is None for v in result["plan"]["assign"]):
         return result | dict(reason="time ran out, so a better plan may exist")
     gone = ("plan", "receipt", "objectives", "proven_optimal", "solver_bounds", "blocked")
     return {k: x for k, x in result.items() if k not in gone} | dict(

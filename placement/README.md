@@ -75,7 +75,7 @@ It says nothing about other possible plans. Use `read(path)` to reject duplicate
   capacity, that a step may exceed only to relieve a hotter host. See
   [below](#soft-limits).
 * `"end_limits": {"b": {"cpu": 82}}` sets the most that a host may carry once the plan is done.
-* `"arrival_limits": {"b": {"ram": 126}}` sets the most that a host may carry right after a VM moves to it. See
+* `"arrival_limits": {"b": {"ram": 126}}` sets the most that a host may carry right after a VM moves to it, so capacity minus 2 keeps 2 free after any arrival or exchange. See
   [room for moves](#room-for-moves).
 * `"host_failure": {"takeover": {"gw": ["nic"]}}` requires that any one host may fail once the plan is done. See
   [surviving a host failure](#surviving-a-host-failure).
@@ -125,8 +125,12 @@ python -m isc_placement.kubernetes audit cluster.json --hosts hosts.json --usage
 The two extra files are optional, and the report says what it could not check without them:
 
 * `hosts.json` says which physical host each node is on: `{"node-1": "kvm-7", "node-2": "kvm-7"}`.
-* `usage.json` has the real use of each pod: `{"namespace/pod": {"cpu": [0.2, 1.4], "memory": [1e9, 2e9]}}`, in cores and bytes. All lists have the same length and time steps.
-  Use the highest value of each step. An average hides the peaks.
+* `usage.json` comes from the cluster's Prometheus: after `kubectl port-forward` to it, run `python -m isc_placement.kubernetes usage http://localhost:9090 > usage.json`.
+  It reads the container metrics of cAdvisor and keeps the highest value of each pod in every five minutes, where CPU is an average over four samples, for `--days` and `--step`. `--scrape` is the
+  time between samples. Prometheus forgets, so save the file and pass it to the next run with `--add` to look back further.
+* You can also write `usage.json` yourself. It has the real use of each pod: `{"namespace/pod": {"cpu": [0.2, 1.4], "memory": [1e9, 2e9]}}`, in cores and bytes. All lists have the same length and time steps.
+  Use the highest value of each step. An average hides the peaks. `null` stands for no data. A pod can also have `"requests": {"cpu": 0.5, "memory": 1e9}`, which
+  replace those in `cluster.json`.
 
 | Part | What it finds |
 |---|---|
@@ -441,6 +445,9 @@ An infeasible result has a `reason`. If higher limits would help, `raise_limits`
 step for [time series](#loads-that-vary-over-time). They come from the search behind `--explain`, in the time
 that is left. The reason says so if there was none, and whether fewer limits might do.
 
+If the current placement is over a limit already, `starts_over` lists the host, resource, load, limit and worst time step, and the reason names the first three. This leaves out limits
+that `existing_violations` lets it exceed.
+
 If a layout fits but no order was found for it, `fits_without_order` has the layout, the `steps` that can be carried out,
 and then for each `blocked` move what is in its way (`why`) and how much of each resource its host lacks (`short`).
 With a [balance](#evening-out-the-load) this can come next to a plan that has an order but scores worse. With time
@@ -614,7 +621,8 @@ with the planner owner before drawing conclusions from a replay.
 | `accept=f` | call `f(plan, receipt)` on each finished plan, and go on searching if it returns False |
 
 With `accept=f`, the callback gets a copy of the checked plan, including
-`steps` automatically except for final-only pool plans. Return `True` to accept.
+`steps` automatically except for final-only pool plans. With time series it sees one resource for each time step that the search uses, and with
+`propose_curve` it judges every plan but the one that changes nothing. Return `True` to accept.
 On `False` the solver tries other direct orders within a budget, then considers
 other assignments and retirement choices. If that order search runs out of
 time or work, the result loses any optimality or impossibility claim.
@@ -681,7 +689,7 @@ then minimizes total move cost (the number of moves by default), then the peak,
 in separate passes.
 
 Limits are always exact. Utilization uses an exact common denominator if one fits
-CP-SAT, else steps of 1/1,000,000. `peak_exact` says which. With rounding,
+CP-SAT, else steps of 1/1,000,000, or coarser if the weights of a balance need it. `peak_exact` says which. With rounding,
 each VM contributes less than one extra step per resource plus at most
 one more for a retained share. The peak lower bound subtracts this possible
 rounding error even after the solver reaches `OPTIMAL`. The receipt's peak

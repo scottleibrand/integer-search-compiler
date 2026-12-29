@@ -123,6 +123,56 @@ class Audit(unittest.TestCase):
             with self.assertRaises(ValueError):
                 k8s.audit(data, usage=bad)
 
+    def test_history(self):
+        """The export against a small stand-in for Prometheus, its merge with an older one, and an audit that uses it."""
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from threading import Thread
+        from urllib.parse import parse_qs, urlsplit
+        asked = []
+
+        class Fake(BaseHTTPRequestHandler):
+            def do_GET(self):
+                q = {k: x[0] for k, x in parse_qs(urlsplit(self.path).query).items()}
+                asked.append(q)
+                start, end, step = (int(q[k]) for k in ("start", "end", "step"))
+                rows = [dict(metric=dict(namespace="d", pod=p), values=[[t, str(x if "cpu" in q["query"] else GI)] for t in range(start, end+1, step) if t >= since])
+                        for p, x, since in (("x", 2.5, 0), ("y", 2, 86400*9), ("old", 1, 0))]
+                body = json.dumps(dict(status="success", data=dict(resultType="matrix", result=rows))).encode()
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+        server = HTTPServer(("127.0.0.1", 0), Fake)
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        query = k8s.prometheus(f"http://127.0.0.1:{server.server_port}/")
+        one = k8s.history(query, 86400*8+77, days=2, step=3600)
+        self.assertEqual((one["start"], one["step"], len(one["pods"]["d/x"]["cpu"])), (86400*6+3600, 3600, 48))
+        self.assertNotIn("d/y", one["pods"])
+        self.assertTrue(all((int(q["end"])-int(q["start"]))//3600 < 24 for q in asked))
+        self.assertIn("[240s]", asked[0]["query"])
+        two = k8s.history(query, 86400*10, days=1.5, step=3600, add=one)
+        self.assertEqual((two["start"], len(two["pods"]["d/x"]["cpu"])), (one["start"], 96))
+        self.assertEqual(two["pods"]["d/x"]["cpu"].count(None), 12)     # Neither run asked for these.
+        self.assertEqual((two["pods"]["d/y"]["cpu"][-25:]), [2.0]*25)
+        with self.assertRaisesRegex(ValueError, "same step"):
+            k8s.history(query, 86400*10, step=1800, add=one)
+        r = k8s.audit(cluster([node("a"), node("b")], [pod("x", "a"), pod("y", "a")]), usage=two)
+        self.assertEqual([(x["node"], x["share"]) for x in r["heat"]["nodes"]], [("a", 1.125)])
+        self.assertEqual(r["short_history"], ["d/y"])
+        self.assertTrue(any("1 pods in the usage history are not in the cluster" in x for x in r["not_checked"]))
+
+    def test_requests_from_the_usage_file(self):
+        data = cluster([node("a"), node("b")], [pod("x", "a"), pod("new", None, cpu="3800m")])
+        use = dict(cpu=[0, None], memory=[0, 0])
+        verdict = lambda **more: k8s.audit(data, usage={"d/x": use | more})["pending"][0]["verdict"]
+        self.assertEqual((verdict(), verdict(requests=dict(cpu=3))), ("fits_now", "fits_now"))
+        data = cluster([node("a")], [pod("x", "a", cpu="100m"), pod("new", None, cpu="3800m")])
+        self.assertEqual((verdict(), verdict(requests=dict(cpu=3))), ("fits_now", "full"))
+
     def test_pending(self):
         """Free capacity in pieces, a pod that fits nowhere, and rules that rule out every node."""
         data = cluster([node("a"), node("b")], [pod("x", "a", cpu="1500m"), pod("y", "a", cpu="1"), pod("z", "b", cpu="2"), pod("new", None, cpu="2500m"), pod("huge", None, cpu="5"),

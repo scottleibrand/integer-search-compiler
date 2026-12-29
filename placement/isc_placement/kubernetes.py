@@ -10,7 +10,7 @@ import subprocess
 import sys
 from collections import Counter
 from fractions import Fraction
-from time import monotonic
+from time import monotonic, time
 
 from . import check, require
 
@@ -128,6 +128,64 @@ def needs(pod):
     return {r: math.ceil(x*1000) if r == "cpu" else math.ceil(x) for r, x in total.items() if x} | dict(pods=1)
 
 
+CPU = 'sum by (namespace,pod) (max by (namespace,pod,container) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[RATE])))'
+MEMORY = 'sum by (namespace,pod) (max by (namespace,pod,container) (container_memory_working_set_bytes{container!="",container!="POD"}))'
+
+
+def prometheus(url):
+    """query(expression, start, end, step) for a server, such as a port-forward to the cluster's own."""
+    from urllib.parse import urlencode, urlsplit
+    from urllib.request import urlopen
+    require(urlsplit(url).scheme in ("http", "https"), "the address of Prometheus starts with http")
+
+    def query(what, start, end, step):
+        with urlopen(url.rstrip("/")+"/api/v1/query_range?"+urlencode(dict(query=what, start=start, end=end, step=step)), timeout=300) as f:
+            out = json.load(f)
+        require(out.get("status") == "success", f"Prometheus: {out.get('error')}")
+        for w in out.get("warnings", ()):
+            print("Prometheus:", w, file=sys.stderr)
+        return out["data"]["result"]
+    return query
+
+
+def history(query, end, days=7, step=300, scrape=60, add=None):
+    """The highest CPU and memory of each pod in every step, as {"start", "step", "pods"}. It asks for one day at a time.
+
+    With add, an earlier history of the same step, the two become one. New data replaces old for the same time.
+    """
+    require(type(step) is int and type(scrape) is int and step >= scrape > 0 and days > 0, "bad days, step or scrape")
+    end = int(end)//step*step       # So that every run uses the same times.
+    start, found = end-math.ceil(days*86400/step)*step, {}
+    for r, what in ("cpu", CPU.replace("RATE", f"{4*scrape}s")), ("memory", MEMORY):
+        begin = start+step
+        while begin <= end:
+            last = min(end, begin+86400//step*step-step) if step < 86400 else begin
+            for row in query(f"max_over_time(({what})[{step}s:{scrape}s])", begin, last, step):
+                pod = row["metric"].get("namespace", "")+"/"+row["metric"].get("pod", "")
+                for t, x in row["values"]:
+                    if math.isfinite(float(x)):
+                        found.setdefault(pod, {}).setdefault(int(float(t)), {})[r] = float(x)
+            begin = last+step
+    if add is not None:
+        require(type(add) is dict and add.keys() >= {"start", "step", "pods"} and add["step"] == step, f"the earlier history needs the same step of {step} seconds")
+        for v, row in add["pods"].items():
+            for i in range(len(row["cpu"])):
+                old = {r: row[r][i] for r in ("cpu", "memory") if row[r][i] is not None}
+                if old:
+                    at = found.setdefault(v, {})
+                    at[add["start"]+i*step] = old | at.get(add["start"]+i*step, {})
+    times = {t for row in found.values() for t in row}
+    require(times, "Prometheus has no data for these metrics and times")
+    line = range(min(times), max(times)+step, step)
+    return dict(start=line[0], step=step, pods={v: {r: [row.get(t, {}).get(r) for t in line] for r in ("cpu", "memory")} for v, row in sorted(found.items())})
+
+
+def rows_of(usage):
+    """The pods of a usage file: either a history with its times, or just {pod: lists}."""
+    require(type(usage) is dict, "usage is a table by pod")
+    return usage["pods"] if usage.keys() == {"start", "step", "pods"} else usage
+
+
 class Cluster:
     def __init__(self, data, hosts=None, usage=None):
         for k in KINDS:
@@ -154,15 +212,24 @@ class Cluster:
         if hosts is not None:
             require(type(hosts) is dict and all(type(h) is str for h in hosts.values()), "the map of hosts is {node: host}")
             require(self.nodes.keys() <= hosts.keys(), "the map of hosts lacks nodes: "+", ".join(sorted(self.nodes.keys()-hosts.keys())[:5]))
-        self.usage, self.steps = None, 0
+        self.usage, self.steps, self.gaps = None, 0, []
         if usage is not None:
-            sizes = {len(xs) for row in usage.values() for xs in row.values()}
-            require(all(row.keys() == {"cpu", "memory"} for row in usage.values()) and len(sizes) == 1 and min(sizes) > 0,
+            usage = rows_of(usage)
+            sizes = {len(row[r]) for row in usage.values() for r in ("cpu", "memory") if r in row}
+            require(all({"cpu", "memory"} <= row.keys() <= {"cpu", "memory", "requests"} for row in usage.values()) and len(sizes) == 1 and min(sizes) > 0,
                     "usage is {\"namespace/pod\": {\"cpu\": [cores, ...], \"memory\": [bytes, ...]}}, with lists of the same length")
             self.steps = sizes.pop()
-            self.usage = {v: dict(cpu=[math.ceil(Fraction(str(x))*1000) for x in row["cpu"]], memory=[math.ceil(Fraction(str(x))) for x in row["memory"]])
-                          for v, row in usage.items()}
-            require(all(x >= 0 for row in self.usage.values() for xs in row.values() for x in xs), "usage cannot be negative")
+
+            def whole(x, unit):
+                x = Fraction(str(x or 0))*unit
+                require(x >= 0, "usage cannot be negative")
+                return math.ceil(x)
+            self.usage = {v: {r: [whole(x, unit) for x in row[r]] for r, unit in (("cpu", 1000), ("memory", 1))} for v, row in usage.items()}
+            # A step without data counts as no use. Say so where that is most of them.
+            self.gaps = sorted(v for v, row in usage.items() if v in self.pods and sum(x is None for x in row["cpu"]) > self.steps/2)
+            for v, row in usage.items():
+                if v in self.need and "requests" in row:
+                    self.need[v] |= {r: whole(x, 1000 if r == "cpu" else 1) for r, x in row["requests"].items()}
 
     @staticmethod
     def boss(x):
@@ -467,6 +534,13 @@ def audit(data, *, hosts=None, usage=None, limit="0.9", seconds=60):
             say("Pods without usage history are left out of the load of nodes, and count with their requests when pods are moved")
     else:
         say("Real load, as there is no usage history (--usage)")
+    if c.gaps:
+        out["short_history"] = c.gaps
+        say(f"{len(c.gaps)} pods have usage data for less than half of the time steps. The other steps count as no use")
+    if usage is not None:
+        gone = len(rows_of(usage).keys()-c.pods.keys())
+        if gone:
+            say(f"{gone} pods in the usage history are not in the cluster now, such as those that a new version replaced. Their use is not counted, so past load can have been higher")
     if hosts is None:
         say("Which nodes share a physical host, as there is no map (--hosts). One failure may take down more than shown")
     if c.odd:
@@ -506,6 +580,12 @@ def main():
     p = argparse.ArgumentParser(prog="python -m isc_placement.kubernetes")
     sub = p.add_subparsers(dest="do", required=True)
     sub.add_parser("collect", help="read the cluster with kubectl get, and print the fields the audit needs")
+    u = sub.add_parser("usage", help="read usage history from Prometheus, for --usage")
+    u.add_argument("url", help="such as http://localhost:9090 after kubectl port-forward")
+    u.add_argument("--days", type=float, default=7)
+    u.add_argument("--step", type=int, default=300, help="seconds per time step, of which the highest value counts (default 300)")
+    u.add_argument("--scrape", type=int, default=60, help="seconds between samples in Prometheus (default 60)")
+    u.add_argument("--add", metavar="FILE", help="an earlier output to extend, to keep more than Prometheus does")
     a = sub.add_parser("audit", help="report on what that says")
     a.add_argument("cluster")
     a.add_argument("--hosts", metavar="FILE", help="{node: physical host}")
@@ -521,6 +601,9 @@ def main():
     try:
         if args.do == "collect":
             print(json.dumps(collect(), indent=1, sort_keys=True))
+            return
+        if args.do == "usage":
+            print(json.dumps(history(prometheus(args.url), time(), args.days, args.step, args.scrape, args.add and load(args.add)), sort_keys=True))
             return
         r = audit(load(args.cluster), hosts=args.hosts and load(args.hosts), usage=args.usage and load(args.usage), limit=args.limit, seconds=args.seconds)
         print(json.dumps(r, indent=1, sort_keys=True) if args.json else text(r))

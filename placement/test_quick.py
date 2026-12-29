@@ -153,6 +153,85 @@ class Quick(unittest.TestCase):
             r = propose_series(s, .5, executable=True)
         self.assertEqual(r["receipt"]["balance"]["value"], "2/5")
 
+    def test_other_load(self):
+        """The stand-in for load that no VM explains is in no plan, also if time runs out with nothing changed. That used to fail."""
+        from isc_placement.curve import propose_curve
+        from isc_placement.quick import Quick
+        from isc_placement.series import propose_series
+        g, seen = Random(8), Counter()
+        for i in range(12):
+            s = fleet(g, True, big=True)
+            s["host_load"] = {h: dict(cpu=[g.randint(20, 60) for _ in range(4)]) for h in s["hosts"]}
+            if one_at_a_time(check_series, s, 0) is None:
+                continue
+            for idle in (False, True):
+                with patch("isc_placement.solve.Search.build", side_effect=TimeoutError), patch(
+                        "isc_placement.solve.Descent.run" if idle else "isc_placement.solve.BIG", **({} if idle else dict(new=2**61))), patch(
+                        "isc_placement.quick.Quick.run", **(dict(return_value=[]) if idle else dict(new=Quick.run))):
+                    c, r = propose_curve(s, .6, 3, executable=True), propose_series(s, .3, executable=True)
+                self.assertTrue(c["curve"])
+                for plan in [x["plan"] for x in c["curve"]]+[r["plan"] if "plan" in r else r["unchanged"]["plan"]]:
+                    self.assertEqual(plan["assign"].keys(), s["vms"].keys())
+                seen[r["status"]] += 1
+        self.assertTrue(seen["unknown"] and seen["feasible"], seen)
+
+    def test_accept(self):
+        """Every plan that comes back was accepted, the quick ones and shortened ones too, and quick ones are still used."""
+        from isc_placement.curve import propose_curve
+        from isc_placement.series import propose_series
+        from isc_placement.solve import propose
+        g, seen = Random(9), Counter()
+        for i in range(12):
+            s, asked = fleet(g, i % 2, big=True), set()
+            judge, run = (check_series, propose_series) if timed(s) else (check, propose)
+            if one_at_a_time(judge, s, 0) is None:
+                continue
+            still = min(s["vms"], key=lambda v: -sum(x if type(x) is int else max(x) for x in s["vms"][v]["demand"].values()))
+
+            def accept(plan, receipt):
+                self.assertIn("steps", plan)
+                good = plan["assign"][still] == s["vms"][still]["current"]
+                if good:
+                    asked.add(tuple((x.get("vm"), x.get("to")) for x in plan["steps"]))
+                return good
+            with patch("isc_placement.solve.Search.build", side_effect=TimeoutError):       # The solver is no help here.
+                r, c = run(s, .6, executable=True, accept=accept), propose_curve(s, .6, 3, executable=True, accept=accept)
+            for plan in [x["plan"] for x in c["curve"]]+[r["plan"]]*("plan" in r):
+                if plan.get("steps"):
+                    self.assertIn(tuple((x.get("vm"), x.get("to")) for x in plan["steps"]), asked)
+                    seen["moves"] += 1
+        self.assertGreater(seen["moves"], 10)
+
+    def test_large_numbers(self):
+        """Many VMs, uneven capacities and fine weights. This used to be refused as too fine for the solver."""
+        from isc_placement.solve import propose
+        g = Random(1)
+        s = dict(hosts={f"h{i}": dict(ram=1031+2*i, cpu=997+6*i) for i in range(12)}, vms={
+            f"v{i}": dict(service=f"s{i}", current=f"h{i % 5}", demand=dict(ram=g.randint(1, 40), cpu=g.randint(1, 40))) for i in range(180)},
+            existing_violations="no_worse")
+        for weight, scale in ("8.1234567891", 1_000_000), ("32.1234567891", 10_000):
+            r = propose(s | dict(objective=dict(balance=dict(cpu=dict(weight=weight, target="0.543"), ram=dict(weight="0.77")), min_gain="0.000123")), 4)
+            self.assertEqual(r["status"], "feasible")
+            self.assertEqual((r["peak_exact"], r["peak_scale"]), (False, scale))
+
+    def test_start_is_over(self):
+        from isc_placement.curve import propose_curve
+        from isc_placement.series import propose_series
+        from isc_placement.solve import propose
+        vm = lambda cpu, h: dict(service="s", current=h, demand=dict(cpu=cpu), eligible=[h])
+        goal = dict(objective=dict(balance=dict(cpu=dict(weight=1)), min_gain=0))
+        s = dict(hosts=dict(a=dict(cpu=10), b=dict(cpu=10)), vms=dict(x=vm(7, "a"), y=vm(5, "a"), z=vm(1, "b"))) | goal
+        r = propose(s, 2)
+        self.assertEqual(r["starts_over"], [dict(host="a", resource="cpu", kind="capacity", load="12", limit="10")])
+        self.assertIn("a: cpu 12 of 10", r["reason"])
+        s["vms"] = dict(x=vm([2, 7, 6], "a"), y=vm([1, 5, 5], "a"), z=vm([1, 1, 1], "b"))
+        for r in (propose_series(s, 2), propose_curve(s, 2, 3)):
+            self.assertEqual(r["starts_over"], [dict(host="a", resource="cpu", kind="capacity", load="12", limit="10", time_step=1)])
+            self.assertEqual(r["reason"].count("a: cpu 12 of 10 at time step 1"), 1, r["reason"])
+        r = propose_series(s | dict(existing_violations="no_worse", end_limits=dict(a=dict(cpu=11))), 2)
+        self.assertEqual([(x["kind"], x["limit"]) for x in r["starts_over"]], [("end_limits", "11")])
+
+
 
 if __name__ == "__main__":
     unittest.main()

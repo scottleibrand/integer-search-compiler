@@ -22,7 +22,8 @@ class Reasons(unittest.TestCase):
         from isc_placement.solve import propose, raised
         s = dict(hosts=hosts(a=10, b=10), vms=dict(x=vm(6, "a", ["a"]), y=vm(2, "b")), end_limits=dict(a=dict(ram=5)))
         r = propose(s, 5)
-        self.assertEqual((r["status"], r["reason"]), ("infeasible", "a can end with 5 ram at most, and the 1 VMs that may go nowhere else need 6"))
+        self.assertEqual((r["status"], r["reason"]), ("infeasible", "a can end with 5 ram at most, and the 1 VMs that may go nowhere else need 6. "
+                                                   "The current placement is over a limit already: a: ram 6 of 5 (end limit)"))
         s = dict(hosts=hosts(a=10, b=10), vms={v: vm(6) for v in "xy"} | dict(z=vm(5)))
         s["vms"]["z"]["demand"]["ram"] = 5
         r = propose(s | dict(hosts=hosts(a=10, b=10)), 5)
