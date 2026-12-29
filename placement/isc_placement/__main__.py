@@ -18,11 +18,11 @@ def main():
     args = p.parse_args()
     if args.optimal and not args.lean:
         p.error("--optimal needs --lean")
-    if args.explain and (args.plan or args.optimal or args.executable or args.peak_scale is not None):
-        p.error("--explain takes only --seconds, --workers and --lean")
+    if args.explain and (args.optimal or args.executable or args.peak_scale is not None):
+        p.error("--explain takes only a plan, --seconds, --workers and --lean")
     try:
         snapshot = read(args.snapshot)
-        if args.plan:
+        if args.plan and not args.explain:
             plan = read(args.plan)
             if args.executable and (not isinstance(plan, dict) or "steps" not in plan):
                 p.error("--executable requires explicit steps when checking a supplied plan")
@@ -33,7 +33,8 @@ def main():
                 p.error("install isc-placement[solve] to search")
             from .solve import explain, propose
             if args.explain:
-                result = explain(snapshot, args.seconds, workers=args.workers)
+                result = explain(snapshot, args.seconds, workers=args.workers,
+                                 plan=read(args.plan) if args.plan else None)
             else:
                 result = propose(snapshot, args.seconds, workers=args.workers,
                                  peak_scale=args.peak_scale, executable=args.executable)

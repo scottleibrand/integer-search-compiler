@@ -4,8 +4,9 @@ from dataclasses import dataclass
 from fractions import Fraction
 from itertools import combinations, product
 from math import comb, gcd, isfinite, lcm
+from random import Random
 from time import monotonic
-from . import Model, State, blocked, changed, check, digest, _order, require
+from . import Model, State, blocked, changed, check, digest, _order, require, run_steps
 
 BIG = 2**61
 ROUNDED = 1_000_000
@@ -63,6 +64,78 @@ def _alternate_orders(m, plan, until, budget=20_000):
         if not pending and path != first:
             yield [dict(vm=u, to=a[u]) for u in path]
         stack.append(iter(sorted(pending)))
+
+
+def _reachable(m, plan, weight, until):
+    """As much of a plan as can be carried out: {assign, retired, steps}, or None. Heuristic.
+
+    For each new VM, make room at its destination by moves of the plan, each of
+    which may first need room at its own destination. Moves that help no new
+    VM are left out. The caller has to check the result.
+    """
+    a = plan["assign"]
+    new = sorted((v for v in a if m.current[v] is None), key=lambda v: (-weight.get(v, 0), v))
+    rng, best = Random(0), None
+
+    def attempt(rank):
+        state, steps, left = State(m, plan["retired"]), [], 2_000
+        around = {h: [v for v in on if a.get(v) not in (None, h)] for h, on in state.on.items()}
+
+        def go(v, path):
+            """Move v to its destination, after whatever that needs. False leaves the state as it was."""
+            nonlocal left
+            h, n = a[v], len(steps)
+            while state.problem(v, h) is not None:
+                for u in sorted(around[h], key=rank):
+                    if left <= 0 or monotonic() >= until:
+                        break
+                    left -= 1
+                    if state.at[u] == h and u not in path and go(u, path | {u}):
+                        break
+                else:
+                    u = None
+                if u is None or left <= 0 or monotonic() >= until:
+                    while len(steps) > n:
+                        u = steps.pop()
+                        state.undo(u, m.current[u])
+                    return False
+            state.put(v, h)
+            steps.append(v)
+            return True
+        placed = set()
+        while True:
+            more = {v for v in new if v not in placed and go(v, {v})}
+            if not more:
+                return steps
+            placed |= more
+
+    def score(steps):
+        return -sum(weight.get(v, 1) for v in steps if m.current[v] is None), sum(m.cost[v] for v in steps if m.current[v])
+
+    def works(steps):
+        try:
+            run_steps(m, [dict(vm=v, to=a[v]) for v in steps], plan["retired"])
+        except ValueError:
+            return False
+        return True
+    big = {v: (-max(x/max(1, m.capacity[a[v]][r]) for r, x in m.demand[v].items()), v) for v in a}
+    for k in range(30):
+        luck = {v: rng.random() for v in a}
+        steps = attempt(big.get if not k else luck.get)
+        if steps and (best is None or score(steps) < score(best)):
+            best = steps
+        if monotonic() >= until or best and len({*best} & {*new}) == len(new):
+            break
+    if best is None:
+        return None
+    for v in [v for v in reversed(best) if m.current[v] is not None]:
+        if monotonic() >= until:
+            break
+        less = [u for u in best if u != v]
+        if works(less):
+            best = less
+    assign = {v: h for v, h in m.current.items() if h is not None} | {v: a[v] for v in best}
+    return dict(assign=assign, retired=list(plan["retired"]), steps=[dict(vm=v, to=a[v]) for v in best])
 
 
 def shortage(snapshot):
@@ -672,16 +745,59 @@ class Search:
             model.add(value <= solver.value(value))
         return ("OPTIMAL" if proved else "FEASIBLE"), best, bounds
 
+    def any_plan(self, until, workers, cuts=(), everyone=False):
+        """Any plan at all, or proof that there is none, as (CP-SAT status name, plan or None).
+
+        With everyone, the plan has to place every optional VM.
+        """
+        from ortools.sat.python import cp_model
+        m = self.m
+        hurt = self.repairs()[0] | set(self.roomy()[:8+2*m.retire])
+        for free in (lambda v: not self.voluntary(v)), (lambda v: not self.voluntary(v) or m.current[v] in hurt), None:
+            options = self.narrow(free) if free else self.options
+            left = until-monotonic()
+            if left <= 0:
+                break
+            if options is None:
+                continue        # This is the full problem.
+            limit = left/3 if free else left
+            if everyone:
+                options = {v: [h for h in hs if h is not None or v not in m.optional] for v, hs in options.items()}
+            try:
+                model, x, fixed, off, *_ = self.build(options, cuts, until=monotonic()+limit)
+            except TimeoutError:
+                continue
+            solver = cp_model.CpSolver()
+            solver.parameters.num_workers = workers
+            solver.parameters.max_time_in_seconds = limit
+            solver.parameters.stop_after_first_solution = True
+            for (v, h), var in x.items():
+                if m.current[v] in options[v]:
+                    model.add_hint(var, h == m.current[v])
+            status = solver.status_name(solver.solve(model))
+            if status in ("OPTIMAL", "FEASIBLE"):
+                assign = fixed | {v: h for (v, h), var in x.items() if solver.value(var)}
+                plan = dict(assign={v: h for v, h in assign.items() if h is not None},
+                            retired=[h for h in off if solver.value(off[h])])
+                if m.pools:
+                    plan["removed"] = sorted(v for v in m.removable if assign[v] is None)
+                return status, plan
+            if status == "INFEASIBLE" and not free:
+                return status, None
+        return "UNKNOWN", None
+
     def narrow(self, free):
         """Options that let only some VMs leave a host they could stay on, or None if that is every VM."""
         m = self.m
         options = {v: self.options[v] if free(v) else [m.current[v]]+[None]*(v in m.removable) for v in m.vms}
         return None if all(len(options[v]) == len(self.options[v]) for v in m.vms) else options
 
-    def run(self, cuts, deadline, workers, hint=None, trail=None):
+    def run(self, cuts, deadline, workers, hint=None, usable=None, improve=False):
         """Return (CP-SAT status name, plan or None, bounds). hint is a plan to start from.
 
-        trail collects the plans of the narrower searches, which move fewer VMs.
+        usable judges the plans of the narrower searches, which move fewer VMs.
+        If it returns False it has added to cuts, and the plan is only a hint.
+        With improve, hint is a usable plan that a narrow search has little chance to beat.
         """
         m = self.m
         # First keep every VM that can stay. If that also places every optional
@@ -689,33 +805,47 @@ class Search:
         # and members of shrinking pools are variables.
         hurt, known = self.repairs()
         start = hint or dict(assign=m.current)
-        local = None
+        local = near = None
 
         def attempt(free, until):
-            nonlocal local
+            nonlocal local, near
             options = self.narrow(free)
             if options is None:
                 return None     # This is the full problem.
-            status, best, bounds = self.passes(options, cuts, until, workers, local or start, known)
+            status, best, bounds = self.passes(options, cuts, until, workers, near or start, known)
+            near = self.better(near, best)
+            if best and usable and not usable(best):
+                return "UNKNOWN", None, {}
             local = self.better(local, best)
-            if best and trail is not None:
-                trail.append(best)
             return status, best, bounds
 
         def half():
             now = monotonic()
             return now+(deadline-now)/2
-        answer = attempt(lambda v: not self.voluntary(v), half())
-        if answer and answer[1] and not self.rank(answer[1])[0] and self.rank(answer[1])[1] == self.settled():
-            return answer
-        if answer and answer[0] == "INFEASIBLE":
-            # Some VM that could stay has to move, on top of every unavoidable move.
-            known = max(known, self.settled()+min(m.cost[v] for v in m.vms if self.voluntary(v)))
-        # Next move only VMs on hosts that start over a limit, or on the hosts
-        # with the most room, where one departure helps most.
-        hurt = hurt | set(self.roomy()[:8+2*m.retire])
-        attempt(lambda v: not self.voluntary(v) or m.current[v] in hurt, half())
-        status, best, bounds = self.passes(self.options, cuts, deadline, workers, local or start, known)
+        if improve:
+            # Give the VMs that move in this plan every choice, and let the others stay.
+            attempt(lambda v: not self.voluntary(v) or hint["assign"].get(v) != m.current[v], half())
+        else:
+            answer = attempt(lambda v: not self.voluntary(v), half())
+            if answer and answer[1] and not self.rank(answer[1])[0] and self.rank(answer[1])[1] == self.settled():
+                return answer
+            if answer and answer[0] == "INFEASIBLE":
+                # Some VM that could stay has to move, on top of every unavoidable move.
+                known = max(known, self.settled()+min(m.cost[v] for v in m.vms if self.voluntary(v)))
+            # Next move only VMs on hosts that start over a limit, or on the hosts
+            # with the most room, where one departure helps most.
+            hurt = hurt | set(self.roomy()[:8+2*m.retire])
+            if self.weight and hint is None:
+                # Placing everyone is often easy to decide, and then only the cost is left to improve.
+                now = monotonic()
+                _, full = self.any_plan(now+(deadline-now)/4, workers, cuts, True)
+                if full:
+                    near = self.better(near, full)
+                    if not usable or usable(full):
+                        local = self.better(local, full)
+            goes = {v for v, h in near["assign"].items() if h != m.current[v]} if near else ()
+            attempt(lambda v: not self.voluntary(v) or m.current[v] in hurt or v in goes, half())
+        status, best, bounds = self.passes(self.options, cuts, deadline, workers, near or start, known)
         if self.better(local, best) is not best:
             # A restricted search proves nothing about other plans, except through known.
             return "FEASIBLE", local, bounds or dict(cost=known)
@@ -811,6 +941,9 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
     result.update(peak_scale=search.scale, peak_exact=search.exact)
     cuts, count = list(_cuts), dict(order=0, accept=0, timeouts=0)
     best = hint = None      # The best usable plan so far, and where the next search starts.
+    begun, ordering = monotonic(), 0
+    grace = min(0.25, seconds/20)       # A layout found at the last moment still gets a short order search.
+    lost = None             # The best plan that fits but for which no order was found.
 
     def evaluate(plan):
         verdict = accept(deepcopy(plan), check(snapshot, plan))
@@ -821,14 +954,45 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
         require(type(verdict) is bool, "accept must return True, False or part of the plan's assignment")
         return verdict
 
+    def salvage(plan):
+        """Keep the part of a plan that can be carried out, if that beats the best plan so far."""
+        nonlocal best
+        if m.retire or not m.optional:
+            return
+        now = monotonic()
+        part = _reachable(m, plan, search.weight, now+max((deadline-now)/16, grace))
+        if part is None or _excluded(part, cuts) or best and search.rank(best) <= search.rank(part):
+            return
+        try:
+            check(snapshot, part)
+        except ValueError:
+            return
+        if accept is None or evaluate(part) is True:
+            best = part
+
+    def trim(plan, share=8):
+        """Look for a cheaper plan that makes only some of these moves. Few choices are left, so this is quick."""
+        nonlocal best
+        a, now = plan["assign"], monotonic()
+        moved = {v for v, h in m.current.items() if h in search.fits[v] and a.get(v) not in (None, h)}
+        if len(moved) < 3 or m.pools:
+            return
+        options = {v: [m.current[v], a[v]] if v in moved else [a.get(v)] for v in m.vms}
+        _, less, _ = search.passes(options, cuts, now+(deadline-now)/share, workers, plan)
+        if less and search.rank(less) < search.rank(plan) and usable(less):
+            best = search.better(best, less)
+
     def usable(plan):
         """Add steps if needed. Otherwise rule out what is wrong with the plan."""
+        nonlocal ordering, lost
         if best and all(plan.get(k) == best.get(k) for k in ("assign", "retired", "removed")):
             plan.update(best)
             return True     # Passed before.
         if executable:
+            now = monotonic()
             try:
-                steps, cut = _order(snapshot, plan, until=deadline)
+                # Another layout is usually a better use of time than a long search for one order.
+                steps, cut = _order(snapshot, plan, until=now+max((deadline-now)/8, grace))
             except TimeoutError:
                 # New VMs can always be placed last, so only placed VMs decide the
                 # order. A soft limit can depend on the new ones too.
@@ -837,6 +1001,11 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
             if steps is None:
                 count["order"] += 1
                 cuts.append(cut)
+                if lost is None or search.rank(plan) < search.rank(lost):
+                    lost = {k: x for k, x in plan.items() if k != "steps"}
+                salvage(plan)
+            ordering += monotonic()-now
+            if steps is None:
                 return False
             plan["steps"] = steps
         if accept is not None:
@@ -878,17 +1047,43 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
         easier(lambda v: True, cool=True, share=2)
     held = set()
     bounds = {}
+
+    def early(plan):
+        """Judge a plan while the search goes on, so that one with an order is at hand if time runs out."""
+        nonlocal best
+        if best and search.rank(best) <= search.rank(plan):
+            return True
+        if not usable(plan):
+            return False
+        best = plan
+        trim(plan)
+        return True
+    improve = False
     while True:
-        trail = []
-        status, plan, new = search.run(cuts, deadline, workers, hint, trail)
-        bounds = new or bounds      # Ruling out plans can only raise a bound.
-        if plan is None or usable(plan):
+        # Hold some time back, in case the best layout has no order.
+        now = monotonic()
+        short = executable and deadline-now > seconds/8
+        until = now+(deadline-now)*3/4 if short else max(now, deadline-seconds/16) if executable else deadline
+        status, plan, new = search.run(cuts, until, workers, hint, early if executable else None, improve)
+        if "unplaced" in bounds and "unplaced" in new:      # Ruling out plans can only raise it.
+            new["unplaced"] = max(new["unplaced"], bounds["unplaced"])
+        bounds = new or bounds
+        if plan is None and not (short and status == "UNKNOWN"):
             break
+        if plan is None:
+            continue
+        if usable(plan):
+            if status == "OPTIMAL":
+                break
+            best = search.better(best, plan)
+            if executable:
+                trim(best, 8 if short else 1)
+            if not short:
+                break
+            hint, improve = {k: v for k, v in best.items() if k != "steps"}, True
+            continue
+        improve = False
         conflict = cuts[-1]
-        for other in trail:
-            if (not _excluded(other, cuts) and (not best or search.rank(other) < search.rank(best))
-                    and usable(other)):
-                best = other
         hint = {k: v for k, v in plan.items() if k != "steps"}
         first = not held
         if isinstance(conflict, _Veto):
@@ -918,9 +1113,15 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
         result["order_timeouts"] = count["timeouts"]
         bounds = {}
         status = "FEASIBLE" if plan else "UNKNOWN"
-    if best and search.better(best, plan) is best:
+    if best and (plan is None or search.rank(best) < search.rank(plan)):
         plan, status = best, "FEASIBLE"     # Time ran out before the full search caught up.
     result["solver_status"] = status
+    if executable:
+        result["seconds"] = dict(layouts=round(monotonic()-begun-ordering, 3), ordering=round(ordering, 3))
+    if lost and (not plan or search.rank(lost)[0] < search.rank(plan)[0]):
+        # Extra capacity would not help here. A swap or a stop on a third host might.
+        result["fits_without_order"] = dict(assign=lost["assign"], retired=lost["retired"],
+                                            unplaced=sorted(v for v in m.optional if v not in lost["assign"]))
     if count["order"]:
         result["rejected_without_order"] = count["order"]
     if count["accept"]:
@@ -1131,14 +1332,17 @@ def _stationary_repair(search, until):
                 mode="skipped" if raised else "exact", refined=not raised)
 
 
-def explain(snapshot, seconds=5, *, workers=1):
+def explain(snapshot, seconds=5, *, workers=1, plan=None):
     """Fewest limits to raise for required placements, then a relative-increase tie break.
 
     The returned plan passes check() on the snapshot with those limits raised.
     That this is the fewest is the solver's claim, made only if fewest is true.
     Otherwise it is the best found, and fewest_at_least is a lower bound.
     Eligibility, apart pairs, retirement and forbidden assignments are never
-    relaxed. Soft limits and the order of moves are not considered.
+    relaxed. Soft limits and the order of moves do not affect the choice.
+
+    plan is a known plan for this snapshot, such as one from propose(). It
+    shows that nothing has to be raised.
     """
     from ortools.sat.python import cp_model
     require(type(seconds) in (int, float) and isfinite(seconds) and seconds >= 0, "bad seconds")
@@ -1217,6 +1421,10 @@ def explain(snapshot, seconds=5, *, workers=1):
                     break
         return first, found, bound if first != "OPTIMAL" else len(found["raised"])
 
+    def whole(plan):
+        return dict(assign={v: plan["assign"].get(v) for v in m.vms}, retired=plan["retired"], raised={},
+                    size=Fraction(0), mode="exact", refined=True)
+
     def better(a, b):
         if a and b:
             return a if (len(a["raised"]), a["size"]) <= (len(b["raised"]), b["size"]) else b
@@ -1228,7 +1436,18 @@ def explain(snapshot, seconds=5, *, workers=1):
     stay = {v: hs if m.current[v] not in hs or m.current[v] in empty else [m.current[v]]+[None]*(v in m.removable)
             for v, hs in every.items()}
     now = monotonic()
-    best = _stationary_repair(search, now+(deadline-now)/8)
+    if plan is not None:
+        check(snapshot, {k: x for k, x in plan.items() if k in ("assign", "retired", "removed")})
+        best = whole(plan)
+    else:
+        best = _stationary_repair(search, now+(deadline-now)/8)
+    needed = False      # Whether something certainly has to be raised.
+    if not best or best["raised"]:
+        # Without slack the model is much easier, so first look for a plan that raises nothing.
+        now = monotonic()
+        status, found = search.any_plan(now+(deadline-now)*2/5, workers)
+        needed = status == "INFEASIBLE"
+        best = whole(found) if found else best
     if stay != every and (not best or best["raised"]):
         now = monotonic()
         _, local, _ = attempt(stay, now+(deadline-now)/3, best)
@@ -1237,12 +1456,13 @@ def explain(snapshot, seconds=5, *, workers=1):
         status, full, bound = "OPTIMAL", best, 0
     else:
         status, full, bound = attempt(every, deadline, best)
+        bound = max(bound, int(needed))
     if status == "INFEASIBLE" and best is None:
         return dict(result, status="infeasible_unverified", reason="no plan even after relaxing the supported limits")
     best = better(full, best)
     if best is None:
         return result
-    fewest = not best["raised"] or status == "OPTIMAL" and len(best["raised"]) == bound
+    fewest = not best["raised"] or status in ("OPTIMAL", "FEASIBLE") and len(best["raised"]) == bound
     if best is not full and full:
         best["refined"] = False
     changes = []
@@ -1260,8 +1480,19 @@ def explain(snapshot, seconds=5, *, workers=1):
         plan["removed"] = sorted(v for v in m.removable if best["assign"][v] is None)
     receipt = check(relaxed, plan)
     result.update(status="relaxed" if changes else "feasible", raise_limits=changes, fewest=fewest,
+                  raise_needed="no" if not changes else "yes" if bound else "unknown",
                   fewest_at_least=min(bound, len(changes)), relative_mode=best["mode"],
                   relative_optimal=fewest and best["refined"], plan=plan, receipt=receipt)
+    if not m.pools:
+        try:
+            now = monotonic()
+            steps, _ = _order(relaxed, plan, until=max(deadline, now+min(1, seconds/10)))
+            result["order"] = "none" if steps is None else "found"
+            if steps is not None:
+                plan["steps"] = steps
+                result["receipt"] = receipt = check(relaxed, plan)
+        except TimeoutError:
+            result["order"] = "unknown"
     if receipt.get("unplaced"):
         result["blocked"] = blocked(relaxed, plan)
     return result

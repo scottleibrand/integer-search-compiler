@@ -129,7 +129,13 @@ set across plans because extra arrivals cannot clear a capacity, separation
 or service conflict. With soft limits an arrival can help by making a source
 hotter, so other failures rule out one assignment at a time. After the first
 failure it also looks for plans that split into a few rounds of moves, each of
-which fits in any order. If time runs out it returns the best plan with an order. [Components.lean](Components.lean) proves the equivalence for
+which fits in any order. Each layout is ordered as soon as it is found, and an
+order search gets only part of the remaining time. If a layout has no
+order, the planner keeps the moves that still make room for new VMs. If time runs
+out it returns the best plan with an order. `seconds` in the result says how long
+layouts and ordering took. If a layout placed more optional VMs than the plan
+does, but no order was found for it, `fits_without_order` gives that layout.
+Then look at swaps or a stop on a third host before adding capacity. [Components.lean](Components.lean) proves the equivalence for
 independent transitions. The Python partition and host model remain trusted.
 
 Run `python bench_order.py` to try synthetic disjoint exchanges. For comparison,
@@ -233,9 +239,17 @@ across hosts. The `fewest` flag is a solver claim. With `--lean`,
 the best found and `fewest_at_least` is a lower bound. Before building a solver
 model, the search tries each eligible destination for a required addition with
 residents fixed. It takes the cheapest option for each addition in turn. This
-greedy pass skips pools, retirements and forced moves. The solver then tries to
-improve the repair, including by moving existing VMs. Explanations ignore soft
-limits and the order of moves.
+greedy pass skips pools, retirements and forced moves. The solver then looks for
+a plan that raises nothing, and only then tries to improve the repair, including by
+moving existing VMs. `raise_needed` is "no" if nothing has to be raised, "yes" if
+something does and "unknown" if time ran out before either was shown. Do not add
+capacity on "unknown" alone. If you have a plan for the same snapshot, pass it as
+`explain(snapshot, plan=plan)` (CLI: plan argument) to skip the search.
+
+The choice of limits ignores soft limits and the order of moves. `order` then says whether the
+plan has a direct order under the raised limits: "found" (its `steps` are in the
+plan), "none" or "unknown". It is absent with pools. "feasible" with "none" means that this plan fits but
+cannot be reached by direct moves.
 
 Among minimum-count repairs the solver tries to minimize the sum of relative
 increases. A zero limit uses one integer model unit as the denominator. The

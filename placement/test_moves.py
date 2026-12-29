@@ -1,5 +1,6 @@
 """Rules about single moves, and what a search returns when it cannot finish."""
 import importlib.util
+from time import monotonic
 import unittest
 
 from isc_placement import _deadlock, blocked, Model, check, check_sequence, order
@@ -206,6 +207,63 @@ class Search(unittest.TestCase):
         r = propose(s, executable=True)
         self.assertEqual((r["rejected_without_order"], r["receipt"]["unplaced"]), (1, ["n"]))
         self.assertTrue(r["proven_optimal"])
+
+    def test_part_of_a_plan(self):
+        from isc_placement.solve import _reachable
+        from isc_placement import Model
+        # p and q could only swap. m needs r to leave c, and r needs t to leave d. u moves for no reason.
+        s = dict(hosts=hosts(a=10, b=10, c=5, d=4, e=9), vms=dict(
+            p=vm(6, "a"), q=vm(6, "b"), r=vm(3, "c"), t=vm(2, "d"), u=vm(1, "e"),
+            n=vm(4, eligible=["a"], optional=True), m=vm(5, eligible=["c"], optional=True)))
+        plan = dict(assign=dict(p="b", q="a", r="d", t="e", u="b", n="a", m="c"), retired=[])
+        self.assertIsNone(order(s, plan))
+        part = _reachable(Model(s), plan, dict(n=1, m=1), float("inf"))
+        self.assertEqual(part["steps"], [go("t", "e"), go("r", "d"), go("m", "c"), go("n", "a")])
+        self.assertEqual(check(s, part)["unplaced"], [])
+
+    def test_layout_search_leaves_time_to_order(self):
+        """A layout search that runs to its limit must not cost every plan its order."""
+        from isc_placement.solve import Search, propose
+        from unittest.mock import patch
+        from time import sleep
+        s = dict(hosts=hosts(a=4, b=4), vms=dict(x=vm(3, "a"), n=vm(4, eligible=["a"], optional=True)))
+
+        def slow(self, cuts, deadline, *args):
+            sleep(max(0, deadline-monotonic()))
+            return "FEASIBLE", dict(assign=dict(x="b", n="a"), retired=[]), {}
+        with patch.object(Search, "run", slow):
+            r = propose(s, 0.4, executable=True)
+        self.assertEqual((r["receipt"]["unplaced"], r.get("order_timeouts")), ([], None))
+        self.assertGreater(r["seconds"]["layouts"], r["seconds"]["ordering"])
+
+    def test_fits_without_order(self):
+        from isc_placement.solve import explain, propose
+        s = dict(hosts=hosts(a=10, b=11), vms=dict(
+            p=vm(7, "a"), q=vm(6, "b"), n=vm(4, eligible=["a"], optional=True)))
+        r = propose(s, executable=True)      # n fits only once p and q have swapped.
+        self.assertEqual(r["receipt"]["unplaced"], ["n"])
+        self.assertEqual(r["fits_without_order"], dict(assign=dict(p="b", q="a", n="a"), retired=[], unplaced=[]))
+        s["vms"]["n"] = vm(4, eligible=["a"])
+        r = explain(s)
+        self.assertEqual((r["status"], r["raise_needed"], r["order"]), ("feasible", "no", "none"))
+
+    def test_explain_with_a_plan(self):
+        from isc_placement.solve import Search, explain
+        from unittest.mock import patch
+        s = dict(hosts=hosts(a=4, b=3), vms=dict(x=vm(3, "a"), n=vm(4, eligible=["a"])))
+        plan = dict(assign=dict(x="b", n="a"), retired=[])
+        with patch.object(Search, "build", side_effect=AssertionError("no search needed")):
+            r = explain(s, plan=plan)
+        self.assertEqual((r["raise_limits"], r["fewest"], r["order"]), ([], True, "found"))
+        self.assertEqual(r["receipt"], check(s, r["plan"]))
+        with self.assertRaisesRegex(ValueError, "capacity"):
+            explain(s, plan=dict(assign=dict(x="a", n="a"), retired=[]))
+        with patch.object(Search, "any_plan", return_value=("UNKNOWN", None)), \
+                patch.object(Search, "build", side_effect=TimeoutError):
+            r = explain(s)      # A raise that may not be needed says so.
+        self.assertEqual((len(r["raise_limits"]), r["fewest"], r["raise_needed"]), (1, False, "unknown"))
+        s["hosts"] = hosts(a=4, b=2)
+        self.assertEqual(explain(s)["raise_needed"], "yes")
 
     def test_accept(self):
         from isc_placement.solve import propose

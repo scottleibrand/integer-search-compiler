@@ -1,6 +1,7 @@
 """Offline final-state placement. No solver or cluster access needed for check()."""
 from fractions import Fraction
 from itertools import combinations
+from random import Random
 from time import monotonic
 import hashlib
 import json
@@ -503,7 +504,7 @@ def _order(snapshot, plan, budget=20_000, *, until=float("inf")):
     # always go last: by then each host holds a subset of its checked final load.
     # A soft limit depends on the source too, so then every step is searched.
     last = [v for v in m.vms if v in a and m.current[v] not in state.on and not m.soft]
-    steps, dead = [], set()
+    steps, dead, tries = [], set(), 0
 
     def components():
         # A move changes only its two endpoints. Disjoint host components
@@ -538,8 +539,9 @@ def _order(snapshot, plan, budget=20_000, *, until=float("inf")):
             state.undo(v, m.current[v])
             pending.add(v)
 
-    def go():
-        nonlocal budget
+    def go(rank):
+        """Whether the pending moves have an order. None means that this try used up its share of the budget."""
+        nonlocal budget, tries
         n = len(steps)
         while not m.soft:     # Arrivals at a host with nothing left to depart are always safe.
             sources = {m.current[v] for v in pending}
@@ -552,18 +554,26 @@ def _order(snapshot, plan, budget=20_000, *, until=float("inf")):
             return True
         key = frozenset(pending)
         if key not in dead:
-            for v in sorted(pending):
+            for v in sorted(pending, key=rank):
                 if monotonic() >= until:
                     raise TimeoutError("order search deadline reached")
                 if state.problem(v, a[v]) is None:
                     budget -= 1
                     if budget < 0:
                         raise TimeoutError("order search budget exhausted")
+                    tries -= 1
+                    if tries < 0:
+                        undo(n)
+                        return None
                     k = len(steps)
                     move(v)
-                    if go():
+                    found = go(rank)
+                    if found:
                         return True
                     undo(k)
+                    if found is None:
+                        undo(n)
+                        return None
             dead.add(key)
         undo(n)
         return False
@@ -572,9 +582,24 @@ def _order(snapshot, plan, budget=20_000, *, until=float("inf")):
         for pending in sorted(components(), key=len):     # Small groups settle quickly.
             dead.clear()
             touched = {m.current[v] for v in pending} | {a[v] for v in pending}
-            if not go():
-                group = {v: a.get(v) for v in m.vms if m.current[v] in touched}
-                return None, _deadlock(m, group, until=until) or ({v: a.get(v) for v in m.vms} if m.soft else group)
+            group = {v: a.get(v) for v in m.vms if m.current[v] in touched}
+            # A deadlock at the start is quick to find, and the search below could miss it for long.
+            core = _deadlock(m, group, until=until)
+            if core:
+                return None, core
+            # One early mistake can waste a whole search, so try other priorities
+            # with a growing share of the budget. All tries share the dead ends.
+            share, rng, rank = 100, Random(0), None
+            while True:
+                tries = share
+                found = go(rank)
+                if found:
+                    break
+                if found is False:
+                    return None, {v: a.get(v) for v in m.vms} if m.soft else group
+                share *= 2
+                luck = {v: rng.random() for v in pending}
+                rank = luck.get
     except RecursionError:
         raise TimeoutError("order search too deep") from None
     result = [dict(vm=v, to=a[v]) for v in steps+last]
