@@ -52,7 +52,7 @@ class Model:
         fields(snapshot, ["hosts", "vms"], ["service_caps", "apart", "offline", "retire",
                                            "existing_violations", "forbidden_assignments", "max_moves",
                                            "objective", "pools", "departure_credit",
-                                           "max_moves_by_service", "soft_limits"])
+                                           "max_moves_by_service", "soft_limits", "hard_limits"])
         self.snapshot = snapshot
         hosts, vms = snapshot["hosts"], snapshot["vms"]
         require(type(hosts) is dict and hosts and all(map(name, hosts)), "invalid hosts")
@@ -111,6 +111,17 @@ class Model:
         for h, row in soft.items():
             require(h in hosts and type(row) is dict and set(row) <= set(self.resources), "invalid soft_limits")
             self.soft[h] = {r: number(x) for r, x in row.items()}
+        # A lower hard ceiling can apply to the soft-limit exception without
+        # changing the capacity used to compare utilization across hosts.
+        self.hard = {}
+        hard = snapshot.get("hard_limits", {})
+        require(type(hard) is dict, "invalid hard_limits")
+        for h, row in hard.items():
+            require(h in self.soft and type(row) is dict and set(row) <= set(self.soft[h]),
+                    "hard_limits need corresponding soft_limits")
+            self.hard[h] = {r: number(x) for r, x in row.items()}
+            require(all(self.soft[h][r] <= x <= self.capacity[h][r] for r, x in self.hard[h].items()),
+                    "hard_limits must lie between soft limits and capacity")
         self.forbidden = snapshot.get("forbidden_assignments", [])
         require(type(self.forbidden) is list and all(
                 type(row) is dict and row and all(v in vms and name(h) and h in hosts
@@ -378,7 +389,7 @@ class State:
             return False        # A new VM, or a source whose load is unknown.
         before, left = self.load[src][r], self.load[src][r]-x*free+back
         cap, home = m.capacity[h][r], m.capacity[src][r]
-        return after < cap and max(after/cap, left/home) < before/home
+        return after < m.hard.get(h, {}).get(r, cap) and max(after/cap, left/home) < before/home
 
     def put(self, v, h):
         src = self.at.get(v)

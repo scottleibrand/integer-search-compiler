@@ -24,6 +24,18 @@ class Soft(unittest.TestCase):
             check_sequence(s, [go("a", "d"), go("b", "d")])       # 75 against a source at 70
         check_sequence(s, [go("a", "d"), go("c", "d")])           # 75 against a source at 78
 
+    def test_hard_ceiling_is_independent_of_capacity(self):
+        s = self.fleet(hard_limits=dict(d=dict(ram=80)))
+        # 75/100 is cooler than the second source at 78/100. Normalizing
+        # the destination by 80 instead would incorrectly reject this.
+        check_sequence(s, [go("a", "d"), go("c", "d")])
+        s["hard_limits"]["d"]["ram"] = 75
+        with self.assertRaisesRegex(ValueError, "step 2: c to d: ram soft limit"):
+            check_sequence(s, [go("a", "d"), go("c", "d")])
+        for hard in (dict(d=dict(ram=101)), dict(d=dict(ram=59)), dict(s=dict(ram=80))):
+            with self.assertRaisesRegex(ValueError, "hard_limits"):
+                Model(self.fleet(hard_limits=hard))
+
     def test_bounds_are_strict(self):
         s = self.fleet()
         s["vms"]["c"], s["vms"]["other"] = vm(10, "t"), vm(65, "t")     # The source was at 75 too.

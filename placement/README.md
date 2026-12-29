@@ -99,7 +99,13 @@ loads as of that step and each divided by its own host's capacity:
 
 * the destination ends below where the source started
 * the source ends below where it started
-* the destination ends strictly below its capacity
+* the destination ends strictly below its hard ceiling
+
+The ceiling defaults to capacity. For example, set `"soft_limits": {"b": {"cpu": 60}}`
+and `"hard_limits": {"b": {"cpu": 80}}` on a host with capacity 100. An arrival
+to 75 from a source at 78% can qualify. An arrival to 80 cannot. These ceilings
+apply only to the exception above a soft limit. They do not change the capacity
+used for utilization, the final-state limits or the peak objective.
 
 Each VM is compared with its own source, one step at a time. A new VM or one
 from an offline host has no known source load, so it gets no exception. A step
