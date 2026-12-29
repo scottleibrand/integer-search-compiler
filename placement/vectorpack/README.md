@@ -1,5 +1,7 @@
 # Larger public packing certificates
 
+[Per-instance bounds](bounds.csv) · [Arc-flow control](arcflow.csv) · [Replay evidence](results.json)
+
 The two pinned benchmark tables have 704 rows with more than 20 items and
 `OPT = -1`. We attempted 701, skipping three whose listed
 bounds already met. The [results](results.json) contain our prices and
@@ -98,3 +100,48 @@ incomplete. Related [price-and-branch work](https://doi.org/10.1007/978-3-031-86
 exists, and [Hexaly's comparison](https://www.hexaly.com/benchmarks/hexaly-gurobi-or-tools-on-the-vector-bin-packing-problem-vbp)
 uses different data derived from ROADEF. No claim of priority, novelty of
 the techniques, or superiority to specialized solvers follows.
+
+## How much can an existing solver already do?
+
+We ran [VPSolver](https://github.com/fdabrandao/vpsolver/tree/c01e1d38a12ec25a6398aa36c7629bb2ceca8404)
+on the original class 6 ten-dimensional cases. Its default arc-flow graph
+and integer MPS exporter fed SCIP 10 through OR-Tools 9.15. Counts here are
+solver-reported optima, separate from the Lean verification.
+
+| Items | Solved in 5-second run | Solved including 30-second retries | Our verified optima |
+|---:|---:|---:|---:|
+| 20 | 10/10 | 10/10 | 10/10 |
+| 40 | 8/10 | 10/10 | 10/10 |
+| 60 | 0/10 | 6/10 | 10/10 |
+
+All reported optima agreed. At 60 items, the longer run returned 25, 20
+and 24 bins on suffixes 0, 7 and 9. Each fits in 19. It returned no plan
+on suffix 3, whose minimum is 18. This does not establish unsolvability
+with more time, another MIP backend or solver tuning. The original 20-item
+gaps are straightforward for this established method.
+
+Reproduce with the placement solve extra. Build `vbp2afg` and `afg2mps`
+from the pinned checkout using CMake. From the placement directory run
+
+```sh
+PYTHONPATH=. python3 vectorpack/baseline.py /path/to/build
+PYTHONPATH=. python3 vectorpack/baseline.py /path/to/build --seconds 30 --only class6_60_10_3
+PYTHONPATH=. python3 vectorpack/patterns.py
+```
+
+The first run was serial. The 12 remaining cases were retried in batches
+of up to three on a shared AMD EPYC 9V74 machine with four CPU equivalents.
+The SCIP limit excludes graph generation and model import. The pattern
+search uses a different budget, with up to 15 seconds per CP-SAT call plus
+price discovery, enumeration and separate proof checking. There is no
+matched end-to-end timing comparison. Neither method is the authors'
+original experimental setup. The data are a control for how easily an
+independent solver can reproduce the table improvements.
+
+The fresh pattern search uses no stored weights, assignments or target
+counts. LP pricing plus a CP-SAT cover suffices for 19 of 20 larger
+weighted cases. The automatic `suggest_pair` fallback searches for a
+stronger certificate when a bound has no witness. On the exception it
+generated different prices from the small integers shown above. Both
+certificates passed Lean replay. The 483 local-search witnesses also
+regenerated exactly with GCC and libstdc++ here.

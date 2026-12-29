@@ -357,3 +357,15 @@ Recompute the second-price maximum over just those single-host patterns.
 If their combined second-price capacity falls short, k is impossible.
 `packing.paired_replay(snapshot, evidence)` emits a kernel proof for a strict
 improvement. Both price maps can come from untrusted searches.
+
+To search for both maps automatically, use
+`isc_placement.packing.suggest_pair(snapshot, ids=None, max_pairs=100, seconds=10)`
+with the solve extra. It tries pairs of VMs in sorted order. One LP prices
+patterns that separate the pair. A second LP gives a bonus to patterns
+containing both. The checker discards the pair assumption and rechecks
+the returned prices against all single-host subsets. The function returns
+a checked improving infeasibility certificate or `None`. LP discovery has
+a soft time budget after enumeration. As with `suggest`, start with a small
+restricted pool. For a proposal set that permits only pairs AB, BC, AC and
+DE, EF, DF plus singletons, ordinary fractional packing needs three hosts.
+The paired checker detects that each triangle needs two whole hosts.

@@ -7,7 +7,7 @@ import unittest
 from itertools import product
 from pathlib import Path
 
-from isc_placement.packing import weighted, replay, verify, suggest, paired, paired_replay
+from isc_placement.packing import weighted, replay, verify, suggest, paired, paired_replay, suggest_pair
 from test_policies import vm, hosts
 
 
@@ -74,6 +74,22 @@ class Packing(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec("ortools"), "requires solve extra")
     def test_lp(self):
         self.assertEqual(weighted(self.s, suggest(self.s))["status"], "infeasible")
+
+    @unittest.skipUnless(importlib.util.find_spec("ortools"), "requires solve extra")
+    def test_auto_pair(self):
+        # Two disjoint triangles of compatible pairs have fractional cover
+        # number three. Each needs two whole bins.
+        edges = [a+b for a in "abc" for b in "def"]
+        cap = dict.fromkeys(edges, 1) | {"size": 2}
+        jobs = {i: dict(service="s", demand={e: int(i in e) for e in edges} | {"size": 1})
+                for i in "abcdef"}
+        s = dict(hosts=dict.fromkeys("xyz", cap), vms=jobs)
+        self.assertEqual(weighted(s, suggest(s))["status"], "unknown")
+        c = suggest_pair(s)
+        self.assertEqual(c["minimum_hosts_lower"], 4)
+        self.assertTrue(paired_replay(s, c))
+        s["hosts"]["extra"] = cap
+        self.assertIsNone(suggest_pair(s))
 
     @unittest.skipUnless(shutil.which("lean"), "requires Lean")
     def test_lean(self):

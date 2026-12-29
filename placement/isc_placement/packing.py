@@ -169,3 +169,69 @@ theorem hostBound {{bs}} (h : Fits items {cap} bs) : {certificate["minimum_hosts
   {rule} (by decide +kernel) h
 #print axioms hostBound
 """
+
+
+def suggest_pair(snapshot, ids=None, *, budget=100_000, seconds=10, max_pairs=100):
+    """Try LP pricing either side of a co-location decision. Return checked evidence or None.
+
+    The wall-clock limit is for LP discovery after enumeration. The pattern budget
+    bounds each traversal independently. Exhaustion never establishes feasibility.
+    """
+    from itertools import combinations
+    from math import isfinite
+    from time import monotonic
+    from ortools.linear_solver import pywraplp
+
+    require(type(seconds) in (int, float) and isfinite(seconds) and 0 < seconds <= 86400,
+            "invalid LP time limit")
+    require(type(max_pairs) is int and max_pairs > 0, "invalid pair limit")
+    if ids is None:
+        m = Model(snapshot)
+        ids = [v for v in m.vms if v not in m.optional and v not in m.removable]
+    ids, _, slots, cap, rows = problem(snapshot, dict.fromkeys(ids, 1))
+    subsets = list(patterns(rows, cap, budget=budget))
+    deadline = monotonic()+seconds
+
+    def propose(pair, together):
+        solver = pywraplp.Solver.CreateSolver("GLOP")
+        if solver is None:
+            raise RuntimeError("GLOP unavailable")
+        prices = [solver.NumVar(0, 1, "") for _ in ids]
+        bonus = solver.NumVar(0, 1, "")
+        for subset in subsets:
+            if len(subset) < 2:
+                continue
+            both = pair[0] in subset and pair[1] in subset
+            if both and not together:
+                continue
+            r = solver.RowConstraint(0, 1, "")
+            for i in subset:
+                r.SetCoefficient(prices[i], 1)
+            if both:
+                r.SetCoefficient(bonus, 1)
+        solver.Maximize(sum(prices)+(bonus if together else 0))
+        left = deadline-monotonic()
+        if left <= 0:
+            return None
+        solver.SetTimeLimit(max(1, int(left*1000)))
+        if solver.Solve() not in (solver.OPTIMAL, solver.FEASIBLE):
+            return None
+        if solver.Objective().Value() <= slots+1e-7:
+            return None
+        return {v: max(0, round(x.solution_value()*10**7)) for v, x in zip(ids, prices)}
+
+    for index, pair in enumerate(combinations(range(len(ids)), 2)):
+        if index >= max_pairs or monotonic() >= deadline:
+            break
+        # First exclude packings where the pair must be separated. Then seek
+        # a first-price bound that makes every co-located pattern too costly.
+        second = propose(pair, False)
+        if second is None:
+            continue
+        first = propose(pair, True)
+        if first is None or not any(first.values()):
+            continue
+        c = paired(snapshot, first, second, budget=budget)
+        if c["status"] == "infeasible" and c["total"] <= slots*c["per_host"]:
+            return c
+    return None
