@@ -56,6 +56,9 @@ def extend(rng, s):
     if rng.random() < .4:
         s["end_limits"] = {h: {r: rng.choice([0, 2, 3, "3.5", "4.25", 5, 6, 8]) for r in RESOURCES if rng.random() < .5}
                            for h in s["hosts"] if rng.random() < .6}
+    if not s["pools"] and rng.random() < .3:
+        s["arrival_limits"] = {h: {r: rng.choice([0, 2, 3, "3.5", 5, 6]) for r in RESOURCES if rng.random() < .6}
+                               for h in s["hosts"] if rng.random() < .7}
     return racks(rng, s) if rng.random() < .5 else s
 
 
@@ -89,6 +92,9 @@ def walk(s, a, steps, retired):
         for r in RESOURCES:
             cap, x = F(hosts[h][r]), size[v][r]
             if x and (load[h][r]+x > cap or (no_worse and start[h][r] > cap)):
+                return False
+            most = s.get("arrival_limits", {}).get(h, {}).get(r)
+            if x and src is not None and most is not None and load[h][r]+x > F(most):
                 return False
             soft = s.get("soft_limits", {}).get(h, {}).get(r)
             if soft is not None and load[h][r]+x > F(soft):
@@ -239,7 +245,7 @@ def run(rng, cases, many=20, new=False):
         seen[k] = seen.get(k, 0)+1
     for _ in range(cases):
         s = extend(rng, sample(rng)) if new else sample(rng)
-        soft = s.get("soft_limits")
+        soft = s.get("soft_limits") or s.get("arrival_limits")
         split = any(row.get("redistribute", "equal") != "equal" for row in s["pools"].values())
         vms, pools = s["vms"], s["pools"]
         online = [h for h in s["hosts"] if h not in s["offline"]]

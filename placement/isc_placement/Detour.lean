@@ -68,7 +68,7 @@ theorem run_least {c : Case} {goal : List Nat} (size : goal.length = c.jobs.leng
         | some x =>
           have z : h ≠ 0 := by
             simp only [hx, Bool.and_eq_true, okHost, bne_iff_ne] at ok
-            exact ok.1.1.1.1.1.1
+            exact ok.1.1.1.1.1.1.1
           have lt : v < goal.length := size ▸ (List.getElem?_eq_some_iff.mp hx).1
           obtain ⟨g, hg⟩ : ∃ g, goal[v]? = some g := ⟨_, List.getElem?_eq_getElem lt⟩
           obtain ⟨h0, hl⟩ : ∃ h0, s.loc[v]? = some h0 := ⟨_, List.getElem?_eq_getElem (len ▸ lt)⟩

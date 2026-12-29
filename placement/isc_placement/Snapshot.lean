@@ -29,7 +29,7 @@ structure Band where
   soft : Amount
   hard : Amount
 
-/-- `ends` has (host, dim, most) for the end of the plan.
+/-- `ends` has (host, dim, most) for the end of the plan, and `arrivals` for a host that a VM just moved to.
 `domains` has one list per kind of domain, such as racks. It holds the hosts of each domain.
 An entry (kind, service, n) of `domainCaps` allows n VMs of the service in each. -/
 structure Snapshot where
@@ -49,6 +49,7 @@ structure Snapshot where
   credit : List Amount
   bands : List Band
   ends : List (Nat × Nat × Amount)
+  arrivals : List (Nat × Nat × Amount)
   peak : List Nat
   changedOnly : Bool
 
@@ -125,7 +126,7 @@ def case (u : Units) (way : Share) (q : List (Nat × List Nat)) : Case :=
     moveCaps := s.moveCaps.zipIdx.map fun p => (p.2+1, p.1.2), forbidden := s.forbidden,
     spreads := s.domainCaps.map s.spread,
     pools := s.pools.zipIdx.map fun p => ⟨p.2+1, p.1.remove, p.1.share way⟩,
-    changedOnly := s.changedOnly, trace := none }
+    changedOnly := s.changedOnly, moveIn := s.arrivals.map fun p => s.limit u (.ending p.1 p.2.1 p.2.2), trace := none }
 
 /-- Every amount is a whole number of units, and the snapshot is well formed. -/
 def whole (u : Units) (q : List (Nat × List Nat)) : Bool :=
@@ -134,6 +135,7 @@ def whole (u : Units) (q : List (Nat × List Nat)) : Bool :=
   u.length == n && u.all (0 < ·) && s.capacity.all fit && s.vms.all (fun x => fit x.demand) &&
   s.bands.all (fun b => b.soft.whole (u.of b.dim) && b.hard.whole (u.of b.dim)) &&
   s.ends.all (fun e => e.2.1 < n && e.2.2.whole (u.of e.2.1)) &&
+  s.arrivals.all (fun e => e.2.1 < n && e.2.2.whole (u.of e.2.1)) &&
   s.credit.all (fun a => 0 < a.den && a.num ≤ a.den && (s.pools.isEmpty || a.num == a.den)) &&
   decide (s.pools.map (·.service)).Nodup && s.pools.all (fun p => !p.ways.isEmpty && !p.ways.contains .any) &&
   s.domainCaps.all (fun p => p.1 < s.domains.length) && s.domains.all (·.all fun hs => !hs.contains 0) &&

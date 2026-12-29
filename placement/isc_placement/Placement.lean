@@ -56,6 +56,8 @@ structure Trace where
   moves : Nat
   cost : Nat
 
+/-- A VM that moves to a host must leave it within that host's limits in `moveIn`.
+A new VM, which has no host yet, need not. -/
 structure Case where
   online : List Nat
   retired : List Nat
@@ -70,6 +72,7 @@ structure Case where
   spreads : List Spread
   pools : List Pool
   changedOnly : Bool
+  moveIn : List Limit
   trace : Option Trace
 
 def held (x : VM) (l : Limit) : Nat := x.quantities[l.dim]?.getD 0
@@ -177,7 +180,8 @@ def allowedArrival (c : Case) (s next : State) (v h : Nat) : Bool :=
     c.limits.all (fun l => l.last || l.host != h || ((qty x l == 0 ||
       (!over c l && decide (load c next l ≤ l.cap))) && relieves c s next v l)) &&
     c.apart.all (fun p => (p.1 != v && p.2 != v) || separatedAt next.loc p) &&
-    c.spreads.all (entry c s next v h x)
+    c.spreads.all (entry c s next v h x) &&
+    c.moveIn.all (fun l => l.host != h || s.loc[v]?.getD 0 == 0 || qty x l == 0 || decide (live c next l ≤ l.cap))
 
 -- A swap tests both arrivals in the same simultaneous successor.
 def arrive (c : Case) (s : State) (v h : Nat) : State :=

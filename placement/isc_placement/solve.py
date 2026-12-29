@@ -199,7 +199,8 @@ class Search:
         kept = {v: {r: x*m.keep[r] for r, x in m.demand[v].items()} for v in m.vms}
         soft = [{r: m.soft.get(h, {}).get(r, Fraction(0)) for r in m.resources} for h in m.soft]
         ends = [{r: m.ends[h].get(r, Fraction(0)) for r in m.resources} for h in m.ends]
-        rows = [*m.capacity.values(), *m.before.values(), *m.demand.values(), *m.policy.values(), *ends, *kept.values(), *soft]
+        brim = [{r: m.brim[h].get(r, Fraction(0)) for r in m.resources} for h in m.brim]
+        rows = [*m.capacity.values(), *m.before.values(), *m.demand.values(), *m.policy.values(), *ends, *brim, *kept.values(), *soft]
         unit = {r: lcm(*(x[r].denominator for x in rows)) for r in m.resources}
         self.unit = unit
         self.demand = {v: [int(m.demand[v][r]*unit[r]) for r in m.resources] for v in m.vms}
@@ -402,6 +403,20 @@ class Search:
                     at_most(room, self.limit[h][i]-base)
                 if relax and r in m.ends.get(h, {}):
                     at_most(room, int(m.ends[h][r]*self.unit[r])-base, ("end_limit", h, r))
+                if not relax and r in m.brim.get(h, {}):
+                    # The last VM that moves here finds the others that did or that stay.
+                    old = [(c, var) for v in where[h] if m.current[v] is not None and (c := self.part(v, i, h)) for var in [x[v, h]]]
+                    room = int(m.brim[h][r]*self.unit[r])-sum(self.kept[v][i] for v in residents[h])-sum(
+                        self.part(v, i, h) for v in held[h] if m.current[v] is not None)
+                    if any(m.current[v] not in (None, h) and self.demand[v][i] for v in held[h]):
+                        at_most(old, room)
+                    elif sum(c for c, _ in old) > room:
+                        come = [x[v, h] for v in where[h] if m.current[v] not in (None, h) and self.demand[v][i]]
+                        if come:
+                            some = model.new_bool_var("")
+                            for var in come:
+                                model.add_implication(var, some)
+                            model.add(total([var for _, var in old], [c for c, _ in old]) <= room).only_enforce_if(some)
                 if cool and r in m.soft.get(h, {}):
                     room = int(m.soft[h][r]*self.unit[r])-base
                     if any(m.current[v] != h for v in held[h]):
@@ -578,6 +593,13 @@ class Search:
                 for old, new, room in rows:
                     model.add(sum(d*(1-gone.get((u, k-1), 0)) for d, u in zip(old, homes[h]) if d) +
                               sum(d*there[v, k] for d, (v, _) in zip(new, here) if d) <= room)
+                for r, most in m.brim.get(h, {}).items():
+                    i = m.resources.index(r)
+                    come = [v for v, _ in here if m.current[v] is not None and self.demand[v][i]]
+                    left = sum((self.demand[u][i]-self.kept[u][i])*(1-gone.get((u, k-1), 0)) for u in homes[h])
+                    room = int(most*self.unit[r])-sum(self.kept[u][i] for u in homes[h])
+                    for v in come:      # A host may start above this limit if no VM moves there.
+                        model.add(left+sum(self.demand[u][i]*there[u, k] for u in come) <= room).only_enforce_if(there[v, k])
             for old, new, room in rows:
                 model.add(sum(d*(1-gone.get((u, rounds-1), 0)) for d, u in zip(old, homes[h]) if d) +
                           sum(d*var for d, (_, var) in zip(new, here) if d) <= room)
@@ -980,8 +1002,8 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
     finish = monotonic() + seconds
     deadline = finish - seconds/4*bool(extra_moves)
     m = Model(snapshot)
-    executable = executable or extra_moves > 0 or bool(m.soft) or (accept is not None and not m.pools)
-    require(not (executable and m.pools), "neither executable nor soft_limits supports pools")
+    executable = executable or extra_moves > 0 or bool(m.soft or m.brim) or (accept is not None and not m.pools)
+    require(not (executable and m.pools), "neither executable nor soft_limits nor arrival_limits supports pools")
     result = dict(status="unknown", snapshot_sha256=digest(snapshot))
     cert = shortage(snapshot)
     if cert:
@@ -1101,7 +1123,10 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
 
     if m.soft:      # Final loads within every soft limit usually have an order.
         easier(lambda v: True, cool=True, share=2)
-    held = set()
+    held, again = set(), 8
+    # The fullest layouts often have no order. Then most of the time belongs to searches that
+    # place as many VMs as an order allows, and not to more of those layouts.
+    patient = executable and bool(search.weight) and not m.soft
     bounds = {}
 
     def early(plan):
@@ -1119,7 +1144,7 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
         # Hold some time back, in case the best layout has no order.
         now = monotonic()
         short = executable and deadline-now > seconds/8
-        until = now+(deadline-now)*3/4 if short else max(now, deadline-seconds/16) if executable else deadline
+        until = now+(deadline-now)*(.25 if patient and not held else .75) if short else max(now, deadline-seconds/16) if executable else deadline
         status, plan, new = search.run(cuts, until, workers, hint, early if executable else None, improve)
         if "unplaced" in bounds and "unplaced" in new:      # Ruling out plans can only raise it.
             new["unplaced"] = max(new["unplaced"], bounds["unplaced"])
@@ -1152,6 +1177,9 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
                 easier(lambda v: True, share=2, rounds=4)
         # Then keep only the VMs that blocked each other where they are.
         easier(lambda v: v not in held)
+        if patient and count["order"] >= again:
+            again *= 4
+            easier(lambda v: True, share=2, rounds=6)
     if can_stay and not plan and not best and (status == "UNKNOWN" or count["timeouts"]):
         # Even constructing the initial CP model can consume the whole budget.
         # Returning no changes is legal only if all hard constraints still pass.

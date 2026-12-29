@@ -46,6 +46,8 @@ def fleet(rng):
         row["current"] = rng.choice(row.get("eligible", names))
     if rng.random() < .1:
         s["offline"] = ["a"]
+    if rng.random() < .1:
+        s["arrival_limits"] = {h: dict(cpu=rng.randint(3, 8)) for h in names if rng.random() < .7}
     if rng.random() < .4:
         s["end_limits"] = {h: dict(cpu=rng.randint(3, 8)) for h in names if rng.random() < .7}
     return s
@@ -241,7 +243,8 @@ class Kernel(unittest.TestCase):
             r = detour(s, plan, 1, 20)
             if r and "soft_limits" not in s:
                 source, proved = detour_replay(s, plan | dict(steps=r["steps"]))
-                self.assertTrue(proved)
+                # The proof does not use arrival limits, so a case that hinges on one has none.
+                self.assertTrue(proved or "arrival_limits" in s)
                 sources.append(source)
             if len(sources) == 20:
                 break

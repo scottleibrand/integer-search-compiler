@@ -56,7 +56,7 @@ class Model:
                                            "existing_violations", "forbidden_assignments", "max_moves",
                                            "objective", "pools", "departure_credit",
                                            "max_moves_by_service", "soft_limits", "hard_limits",
-                                           "domains", "domain_caps", "end_limits"])
+                                           "domains", "domain_caps", "end_limits", "arrival_limits"])
         self.snapshot = snapshot
         hosts, vms = snapshot["hosts"], snapshot["vms"]
         require(type(hosts) is dict and hosts and all(map(name, hosts)), "invalid hosts")
@@ -128,10 +128,9 @@ class Model:
             require(all(self.soft[h][r] <= x <= self.capacity[h][r] for r, x in self.hard[h].items()),
                     "hard_limits must lie between soft limits and capacity")
         # The most a host may carry once the plan is done. Steps may go over it.
-        ends = snapshot.get("end_limits", {})
-        require(type(ends) is dict and all(h in hosts and type(row) is dict and set(row) <= set(self.resources)
-                                           for h, row in ends.items()), "invalid end_limits")
-        self.ends = {h: {r: number(x) for r, x in row.items()} for h, row in ends.items() if h in self.hosts}
+        self.ends = self.table("end_limits")
+        # The most a host may carry right after a VM moved to it. New VMs may fill the rest.
+        self.brim = self.table("arrival_limits")
         self.forbidden = snapshot.get("forbidden_assignments", [])
         require(type(self.forbidden) is list and all(
                 type(row) is dict and row and all(v in vms and name(h) and h in hosts
@@ -155,6 +154,13 @@ class Model:
         self.sticky = {r for r, k in self.keep.items() if k}
         require(not (self.sticky and self.pools), "pools need departure credit")
         self.excuse()
+
+    def table(self, key):
+        """Amounts by online host and resource."""
+        rows = self.snapshot.get(key, {})
+        require(type(rows) is dict and all(h in self.capacity and type(row) is dict and set(row) <= set(self.resources)
+                                           for h, row in rows.items()), f"invalid {key}")
+        return {h: {r: number(x) for r, x in row.items()} for h, row in rows.items() if h in self.hosts}
 
     def spread(self, domains, caps):
         """Failure domains such as racks, and the most VMs of a service that each may hold.
@@ -406,6 +412,8 @@ def check(snapshot, plan):
         result["unplaced"] = [v for v in sorted(m.optional, key=lambda v: (-m.optional[v], v)) if v not in a]
     if m.soft:
         result["soft_limits_checked"] = "steps" in plan
+    if m.brim:
+        result["arrival_limits_checked"] = "steps" in plan
     if m.pools:
         result["removed"] = sorted(removed)
     if len(tables) > 1:
@@ -449,6 +457,10 @@ class State:
             load = self.load[h][r] - (m.demand[leaving][r]*(1-m.keep[r]) if leaving else 0)
             if x and ((h, r) in m.over or load + x > m.capacity[h][r]):
                 return f"{r} capacity"
+        for r, most in m.brim.get(h, {}).items() if self.at.get(v) is not None else ():
+            x = m.demand[v][r]
+            if x and self.load[h][r]+x-(m.demand[leaving][r]*(1-m.keep[r]) if leaving else 0) > most:
+                return f"{r} arrival limit"
         s = m.service[v]
         if (h, s) in m.over_service or (s in m.caps and sum(m.service[u] == s for u in others) >= m.caps[s]):
             return f"{s} cap"
@@ -578,11 +590,16 @@ def _order(snapshot, plan, budget=20_000, *, until=float("inf")):
     check(snapshot, {k: v for k, v in plan.items() if k != "steps"})
     m, a = Model(snapshot), plan["assign"]
     require(not m.pools, "steps do not support pools")
+    full = _brimming(m, a)
+    if full:
+        return None, {v: a.get(v) for v in m.vms} if m.soft else full
     state = State(m, plan["retired"])
     # Placements and departures from offline hosts free nothing, so they can
     # always go last: by then each host holds a subset of its checked final load.
+    # New VMs go after all others, as they alone may pass an arrival limit.
     # A soft limit depends on the source too, so then every step is searched.
     last = [v for v in m.vms if v in a and m.current[v] not in state.on and not m.soft]
+    last.sort(key=lambda v: m.current[v] is None)
     steps, dead, tries = [], set(), 0
 
     def components():
@@ -693,6 +710,24 @@ def _order(snapshot, plan, budget=20_000, *, until=float("inf")):
     return result, None
 
 
+def _brimming(m, a):
+    """VMs that together break an arrival limit in any order, as {VM: destination}, or None.
+
+    The last VM to move to a host finds all others there that stay or came by a move.
+    """
+    here = {}
+    for v, h in a.items():
+        if h in m.brim and m.current[v] is not None:
+            here.setdefault(h, []).append(v)
+    for h, vs in here.items():
+        for r, most in m.brim[h].items():
+            vs = [v for v in vs if m.demand[v][r]]
+            if any(m.current[v] != h for v in vs) and m.start[h][r]*m.keep[r]+sum(
+                    m.demand[v][r]*(1-m.keep[r] if m.current[v] == h else 1) for v in vs) > most:
+                return {v: h for v in vs}
+    return None
+
+
 def _deadlock(m, sent, *, until=float("inf")):
     """The fewest VMs of sent found that block each other, as {VM: destination}, or None.
 
@@ -727,7 +762,8 @@ def _deadlock(m, sent, *, until=float("inf")):
                            for u in crowded.get((k, z, s), ())) >= n
                        for k, z, _, n, where in m.crossings(v, m.current[v], h)[1]):
                     continue
-                if any(x and m.start[h][r]*m.keep[r]+x+sum(m.demand[u][r] for u in here)*(1-m.keep[r]) > m.capacity[h][r]
+                if any(x and m.start[h][r]*m.keep[r]+x+sum(m.demand[u][r] for u in here)*(1-m.keep[r]) > min(
+                           m.capacity[h][r], m.brim.get(h, {}).get(r, m.capacity[h][r]) if m.current[v] is not None else m.capacity[h][r])
                        for r, x in m.demand[v].items()):
                     continue
                 free.add(v)

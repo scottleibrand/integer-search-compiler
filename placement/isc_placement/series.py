@@ -82,7 +82,7 @@ def at_steps(snapshot, steps=None):
                 rest[label(r, t, n)] = exact(max(0, number(xs[t])-known))
         vms[other(h)] = dict(service=other(h), current=h, eligible=[h], demand=rest)
     out = {k: x for k, x in snapshot.items() if k != "host_load"} | dict(hosts={h: spread(row) for h, row in hosts.items()}, vms=vms)
-    for k in ("soft_limits", "hard_limits", "end_limits"):
+    for k in ("soft_limits", "hard_limits", "end_limits", "arrival_limits"):
         if k in snapshot:
             out[k] = {h: spread(row) for h, row in snapshot[k].items()}
     if "departure_credit" in snapshot:

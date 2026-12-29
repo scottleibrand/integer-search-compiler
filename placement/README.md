@@ -75,6 +75,8 @@ It says nothing about other possible plans. Use `read(path)` to reject duplicate
   capacity, that a step may exceed only to relieve a hotter host. See
   [below](#soft-limits).
 * `"end_limits": {"b": {"cpu": 82}}` sets the most that a host may carry once the plan is done.
+* `"arrival_limits": {"b": {"ram": 126}}` sets the most that a host may carry right after a VM moves to it. See
+  [room for moves](#room-for-moves).
   Moves may go over it, up to the capacity. See [below](#end-limits).
 * The receipt contains exact rational strings and SHA-256 identifiers for sorted
   compact Python JSON. Recompute it for comparison. It is unsigned. Keep inputs
@@ -155,6 +157,23 @@ Lean replay and the proofs that no plan is possible cover these limits too.
 If a plan is split into nights, no stopping point before the last leaves a host above both its end limit and
 its starting load. A plan that is cut off within a night can still leave a host over its end limit, up to its capacity.
 
+### Room for moves
+
+Some hypervisors need free memory or disk on a host that receives a moved VM. An arrival
+limit keeps it free after every such move, including both sides of an exchange and
+temporary stops:
+
+```json
+"hosts": {"b": {"ram": 128}},
+"arrival_limits": {"b": {"ram": 126}}
+```
+
+The limit counts only resources that the arriving VM uses. New VMs, which have no
+current host, may fill the host up to its capacity, so orders place them after the moves. A host may start above its limit, and
+then it takes no moved VM until enough others have left. Searches return steps when this limit is set. Checking a final
+state alone does not test it, and `arrival_limits_checked` in the receipt says whether it was tested. Lean replay needs steps for it.
+Arrival limits do not work with `pools`.
+
 ### Finding an order
 
 For a fixed assignment, moves sharing a host form connected components.
@@ -170,7 +189,8 @@ set across plans because extra arrivals cannot clear a capacity, separation
 or service conflict. With soft limits an arrival can help by making a source
 hotter, so other failures rule out one assignment at a time. After the first
 failure it also looks for plans that split into a few rounds of moves, each of
-which fits in any order. Each layout is ordered as soon as it is found, and an
+which fits in any order. With optional VMs these plans get most of the time, because they place as
+many as an order allows, while the fullest layouts often have no order. Each layout is ordered as soon as it is found, and an
 order search gets only part of the remaining time. If a layout has no
 order, the planner keeps the moves that still make room for new VMs. If time runs
 out it returns the best plan with an order. `seconds` in the result says how long

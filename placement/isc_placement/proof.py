@@ -35,7 +35,7 @@ def numbers(snapshot, m=None, way=None, demand=None):
     share = {k: way if way in ways else ways[0] for k, ways in m.splits.items()}
     demand = demand or {v: (m.before if share.get(m.service[v]) == "proportional" else m.demand)[v] for v in m.vms}
     soft = [{r: x} for table in (m.soft, m.hard) for row in table.values() for r, x in row.items()]
-    rows = [*m.capacity.values(), *m.before.values(), *demand.values(), *soft, *m.ends.values()]
+    rows = [*m.capacity.values(), *m.before.values(), *demand.values(), *soft, *m.ends.values(), *m.brim.values()]
     unit = {r: lcm(*(row[r].denominator for row in rows if r in row)) for r in m.resources}
 
     def quantities(v, table):
@@ -63,6 +63,12 @@ def numbers(snapshot, m=None, way=None, demand=None):
             stay, whole = m.keep[r].numerator, m.keep[r].denominator
             limits.append(dict(host=hid[h], dim=m.resources.index(r), cap=int(x*unit[r]*whole), physical=True,
                                selected=False, stay=stay, free=whole-stay, soft=None, last=True))
+    move_in = []
+    for h, row in sorted(m.brim.items()):
+        for r, x in row.items():
+            stay, whole = m.keep[r].numerator, m.keep[r].denominator
+            move_in.append(dict(host=hid[h], dim=m.resources.index(r), cap=int(x*unit[r]*whole), physical=True,
+                                selected=False, stay=stay, free=whole-stay, soft=None, last=True))
     raw = snapshot.get("domains", {})
     kinds = {k: i for i, k in enumerate(sorted(raw))}
     domains = [[[hid[h] for h in sorted(raw[k]) if raw[k][h] == z] for z in sorted(set(raw[k].values()))] for k in kinds]
@@ -73,7 +79,7 @@ def numbers(snapshot, m=None, way=None, demand=None):
                 forbidden=[sorted((vid[v], hid[h]) for v, h in row.items()) for row in m.forbidden],
                 domains=domains, sid=sid,
                 spreads=[(kinds[k], sid[s], n) for s in sorted(m.zones) for k, _, n in m.zones[s]],
-                pools=[(i, m.pools[k][0], share[k]) for k, i in pools.items()], changed_only=m.changed_only)
+                pools=[(i, m.pools[k][0], share[k]) for k, i in pools.items()], changed_only=m.changed_only, move_in=move_in)
 
 
 def pairs(xs):
@@ -99,7 +105,8 @@ def stated(snapshot, m):
     bands = array(f'⟨{c["hid"][h]},{m.resources.index(r)},{amount(x)},'
                   f'{amount(m.hard.get(h, {}).get(r, m.capacity[h][r]))}⟩'
                   for h in m.hosts for r, x in m.soft.get(h, {}).items())
-    ends = array(f'({c["hid"][h]},{m.resources.index(r)},{amount(x)})' for h in m.hosts for r, x in m.ends.get(h, {}).items())
+    ends, brim = (array(f'({c["hid"][h]},{m.resources.index(r)},{amount(x)})' for h in m.hosts for r, x in table.get(h, {}).items())
+                  for table in (m.ends, m.brim))
     pools = array(f'⟨{sid[k]},{m.pools[k][0]},{array("."+w for w in m.splits[k])}⟩' for k in sorted(m.pools))
     return "".join(f"def {k} : List Nat := {array(xs)}\n" for xs, k in lists.items()) + f"""def fleet : Snapshot :=
   ⟨{array(vector(m.capacity[h]) for h in sorted(m.capacity))},
@@ -107,7 +114,7 @@ def stated(snapshot, m):
    {vms},
    {pairs(c["apart"])}, {pairs((sid[k], m.caps[k]) for k in sorted(m.caps))}, {flag(m.no_worse)}, {maybe(m.max_moves)}, {pairs((sid[k], m.move_caps[k]) for k in sorted(m.move_caps))},
    {array(map(pairs, c["forbidden"]))}, {array(array(map(array, zones)) for zones in c["domains"])},
-   {array(f"({k},{s},{n})" for k, s, n in c["spreads"])}, {pools}, {array(amount(1-m.keep[r]) for r in m.resources)}, {bands}, {ends},
+   {array(f"({k},{s},{n})" for k, s, n in c["spreads"])}, {pools}, {array(amount(1-m.keep[r]) for r in m.resources)}, {bands}, {ends}, {brim},
    {array(i for i, r in enumerate(m.resources) if r in m.peak_resources)}, {flag(m.changed_only)}⟩
 """
 
@@ -158,6 +165,7 @@ class Views:
                 c = numbers(self.snapshot, self.m, ways[0], tables.get(ways[0]))
                 for l in c["limits"]:
                     l["soft"] = None
+                c["move_in"] = []
                 for i in gone or ():
                     c["jobs"][i]["allowed"] = []
                 c["pools"] = [(i, n, "any") for i, n, _ in c["pools"]]
@@ -260,8 +268,9 @@ def sample(c, assign=(), retired=(), trace="none", name="sample"):
     jobs = array(f'⟨{x["src"]},{assign.get(i, 0)},{shared(x["allowed"])},{amounts(x["before"])},'
                  f'{amounts(x["after"])},{x["cost"]},{flag(x["optional"])},{x["pool"]},{x["group"]},{x["service"]}⟩'
                  for i, x in enumerate(c["jobs"]))
-    limits = array(f'⟨{l["host"]},{l["dim"]},{l["cap"]},{flag(l["physical"])},{flag(l["selected"])},'
-                   f'{l["stay"]},{l["free"]},{maybe(l["soft"] and "({},{})".format(*l["soft"]))},{flag(l["last"])}⟩' for l in c["limits"])
+    limits, move_in = (array(f'⟨{l["host"]},{l["dim"]},{l["cap"]},{flag(l["physical"])},{flag(l["selected"])},'
+                   f'{l["stay"]},{l["free"]},{maybe(l["soft"] and "({},{})".format(*l["soft"]))},{flag(l["last"])}⟩' for l in rows)
+                       for rows in (c["limits"], c["move_in"]))
 
     up = set(c["online"])
     spreads = [f'⟨{s},{n},{array(array(h for h in hs if h in up) for hs in c["domains"][k])}⟩' for k, s, n in c["spreads"]]
@@ -270,7 +279,7 @@ def sample(c, assign=(), retired=(), trace="none", name="sample"):
   ⟨{array(c["online"])},{array(retired)},{c["remove"]},
    {jobs}, {pairs(c["apart"])}, {limits},
    {flag(c["no_worse"])}, {maybe(c["max_moves"])}, {pairs(c["move_caps"])}, {array(map(pairs, c["forbidden"]))},
-   {array(spreads)}, {array(f"⟨{i},{n},.{how}⟩" for i, n, how in c["pools"])}, {flag(c["changed_only"])}, {trace}⟩
+   {array(spreads)}, {array(f"⟨{i},{n},.{how}⟩" for i, n, how in c["pools"])}, {flag(c["changed_only"])}, {move_in}, {trace}⟩
 """
 
 
@@ -292,7 +301,8 @@ set_option maxHeartbeats 4000000
 
 
 def unordered_note(m):
-    return "-- soft limits judge single moves and are not part of this claim\n" if m.soft else ""
+    return "".join(f"-- {kind} limits judge single moves and are not part of this claim\n"
+                   for kind, used in (("soft", m.soft), ("arrival", m.brim)) if used)
 
 
 def refutation(snapshot, *, budget=200_000, seconds=5):
@@ -528,14 +538,14 @@ def replay(snapshot, plan=None, *, final=False):
   shortage {n} {cs} (by decide +kernel)
 #print axioms impossibleDistribution
 """
-    require(final or not m.soft or "steps" in plan, "Lean replay of soft limits needs explicit steps")
+    require(final or not (m.soft or m.brim) or "steps" in plan, "Lean replay of soft and arrival limits needs explicit steps")
     receipt = check(snapshot, plan)
     tables = m.split(set(plan.get("removed", ())))
     numbered = numbers(snapshot, m)
     hid, vid = numbered["hid"], numbered["vid"]
     out = library(*CORE) + head(snapshot, f"-- plan {digest(plan)}\n")
-    if m.soft and "steps" not in plan:
-        out += "-- soft limits judge single moves and were not checked\n"
+    if (m.soft or m.brim) and "steps" not in plan:
+        out += "-- soft and arrival limits judge single moves and were not checked\n"
     trace = "none"
     if "steps" in plan:
         ops = operations(numbered, plan["steps"])

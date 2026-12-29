@@ -1,7 +1,7 @@
 """Temporary stops for layouts that fit but have no direct order. No solver needed."""
 from fractions import Fraction
 from time import monotonic
-from . import Model, State, _deadlock, check, digest, require
+from . import Model, State, _brimming, _deadlock, check, digest, require
 
 
 class Late(Exception):
@@ -90,7 +90,8 @@ class Legs:
             if monotonic() >= self.until:
                 raise Late
             leaving = set().union(*(self.ends[i][0] for i in pending))
-            ready = [i for i in sorted(pending) if self.after.get(i) in self.done or i not in self.after]
+            wait = self.m.brim and any(self.legs[i][1] is not None for i in pending)    # New VMs go last.
+            ready = [i for i in sorted(pending) if not (wait and self.legs[i][1] is None) and self.after.get(i, i) in self.done | {i}]
             fits = [i for i in ready if self.state.problem(self.legs[i][0], self.legs[i][2]) is None]
             # Where nothing is left to depart, what arrives now is there at the end too, so it cannot get in the way.
             # It cannot wait for room either.
@@ -157,6 +158,9 @@ def _detour(snapshot, plan, extra, until):
     require(not m.pools, "steps do not support pools")
     a, exact, tried, cited = plan["assign"], True, set(), set()
     whole = {v: a.get(v) for v in m.vms}
+    jammed = _brimming(m, a)
+    if jammed:
+        return None, whole if m.soft else jammed
     full = bool(m.soft or m.retire)     # Whether only the entire layout is known to fail.
     if m.max_moves is not None and extra > m.max_moves-receipt["moves"]:
         extra, full = m.max_moves-receipt["moves"], True

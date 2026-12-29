@@ -565,13 +565,14 @@ structure View extends Half where
 
 def View.shut (v : View) (i : Nat) : Bool := (v.gone.getD []).contains i
 
-/-- The case for a view's first way of sharing, without soft limits, which depend on the order of moves. -/
+/-- The case for a view's first way of sharing, without soft limits and limits on moves, which depend on their order. -/
 def View.lone (s : Snapshot) (v : View) : Case :=
   let c := s.case v.units v.way v.q
   { c with
     jobs := s.vms.zipIdx.map fun p => { s.job v.units v.q p.1 p.2 with allowed := if v.shut p.2 then [] else p.1.allowed }
     limits := c.limits.map fun l => { l with soft := none }
-    pools := c.pools.map fun p => { p with share := .any } }
+    pools := c.pools.map fun p => { p with share := .any }
+    moveIn := [] }
 
 def View.mate (v : View) (o : Half) : View := ⟨o, v.gone, none⟩
 
@@ -681,7 +682,7 @@ structure Whole (s : Snapshot) (u : Units) (q : List (Nat × List Nat)) : Prop w
 theorem whole_iff (h : s.whole u q = true) : Whole s u q := by
   simp only [Snapshot.whole, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq,
     Bool.or_eq_true, List.isEmpty_iff, Bool.not_eq_true', List.isEmpty_eq_false_iff] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, ends⟩, h6⟩, h7⟩, h8⟩, _⟩, _⟩, h9⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, ends⟩, _⟩, h6⟩, h7⟩, h8⟩, _⟩, _⟩, h9⟩ := h
   refine ⟨h1, fun d => ?_, fun xs m => ⟨(h3 xs m).1, fun d x e => ?_⟩, fun v m => ⟨(h4 v m).1, fun d x e => ?_⟩,
     fun x m => ⟨(h6 x m).1.1, (h6 x m).1.2, (h6 x m).2⟩, ends, h7, fun p m => ⟨(h8 p m).1, by simpa using (h8 p m).2⟩, h9⟩
   · unfold Units.of
@@ -1500,6 +1501,7 @@ theorem open_soft (up : Key → Nat) : ∀ l ∈ ((v.lone s).raise up).limits, l
 
 structure Mates (n : Nat) (a b : Case) : Prop where
   soft : (∀ l ∈ a.limits, l.soft = none) ∧ ∀ l ∈ b.limits, l.soft = none
+  bare : a.moveIn = []
   size : b.jobs.length = a.jobs.length
   remove : b.remove = a.remove
   online : b.online = a.online
@@ -1669,7 +1671,7 @@ theorem lone_mates {v : View} {o : Half} (w : Whole s v.units v.q) (w' : Whole s
     intro l hl
     obtain ⟨_, _, rfl⟩ := List.mem_map.mp hl
     rfl
-  refine ⟨⟨soft v, soft (v.mate o)⟩, by simp [View.lone, Snapshot.case, View.mate],
+  refine ⟨⟨soft v, soft (v.mate o)⟩, rfl, by simp [View.lone, Snapshot.case, View.mate],
     rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, by simp [View.lone, Snapshot.case, View.mate, Function.comp_def], rfl, ?_, ?_, fun l hl => ⟨?_, stay v w l hl, pos v l hl⟩,
     fun l hl => ⟨stay (v.mate o) w' l hl, pos _ l hl⟩, ?_, ?_⟩
   · intro i x y hx hy

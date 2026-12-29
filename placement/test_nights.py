@@ -100,7 +100,7 @@ class Nights(unittest.TestCase):
 
     def test_enumeration(self):
         rng, seen = Random(41), Counter()
-        for (s, plan, spec, steps), _ in zip(cases(rng), range(1500)):
+        for (s, plan, spec, steps), _ in zip(cases(rng), range(3000)):
             want, r = brute(s, plan, spec, steps), nightly(s, plan, spec)
             got = None
             if r["status"] == "feasible":

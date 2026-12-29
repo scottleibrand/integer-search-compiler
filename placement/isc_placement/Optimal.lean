@@ -648,8 +648,8 @@ theorem track_step {s e : State} {m : Nat → Bool} (t : Track c f s m) {w : Nat
         | true => simp [place, q] at at_w
       have hostok := ok
       simp only [allowedArrival, get_plan, k, Option.map_some, Bool.and_eq_true, okHost, bne_iff_ne] at hostok
-      refine ⟨x, rfl, mw, hostok.1.1.1.1.1.1, ?_, ok, ?_⟩
-      · have := hostok.1.1.1.2
+      refine ⟨x, rfl, mw, hostok.1.1.1.1.1.1.1, ?_, ok, ?_⟩
+      · have := hostok.1.1.1.1.2
         simpa [Case.plan] using this
       · have old : s.loc[w]?.getD 0 = x.src := by simp [t.get, k, place, mw]
         have loc : s.loc.set w (f w) = c.jobs.zipIdx.map fun p => place f (fun i => m i || i == w) p.1 p.2 := by
@@ -765,7 +765,7 @@ theorem blocked_sound (a : Agrees c q f) {s e : State} {m : Nat → Bool} {there
   | true =>
     exfalso
     simp only [allowedArrival, get_plan, hx, Option.map_some, Bool.and_eq_true, List.all_eq_true] at ok
-    obtain ⟨⟨⟨_, rows⟩, pairs⟩, doors⟩ := ok
+    obtain ⟨⟨⟨⟨_, rows⟩, pairs⟩, doors⟩, _⟩ := ok
     have stays {y : VM} {u : Nat} (hy : c.jobs[u]? = some y) (n : u ≠ v)
         (r : (y.src == f v && (vs.contains u || (q.contains (u, f v) && !there.contains u))) = true) :
         place f (fun i => m i || i == v) y u = f v := by
@@ -993,7 +993,7 @@ theorem zip_spots (d : Case) (loc : List Nat) (k : Nat) (hs : List Nat) :
   rfl
 
 theorem Link.allowed (k : Link c c' f a b δ stuck) (g : Good c f ret)
-    (st : stuck = true) (open_ : ∀ l ∈ c'.limits, l.soft = none) {s next : State} {v : Nat}
+    (st : stuck = true) (open_ : ∀ l ∈ c'.limits, l.soft = none) (bare : c'.moveIn = []) {s next : State} {v : Nat}
     (h : allowedArrival (c.plan f ret) s next v (((c.plan f ret).jobs[v]?.map VM.dst).getD 0) = true) :
     allowedArrival (c'.plan f ret) s next v (((c.plan f ret).jobs[v]?.map VM.dst).getD 0) = true := by
   unfold allowedArrival at h ⊢
@@ -1008,8 +1008,8 @@ theorem Link.allowed (k : Link c c' f a b δ stuck) (g : Good c f ret)
     generalize c'.jobs[v]'(by rw [k.size]; exact lt) = x' at hx'
     have t := k.twin v x x' hx hx'
     simp only [hx, Option.map_some, Option.getD_some, Bool.and_eq_true, List.all_eq_true] at h ⊢
-    obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
-    refine ⟨⟨⟨?_, fun l' hl' => ?_⟩, ?_⟩, ?_⟩
+    obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, _⟩ := h
+    refine ⟨⟨⟨⟨?_, fun l' hl' => ?_⟩, ?_⟩, ?_⟩, fun l' hl' => by simp [Case.plan, bare] at hl'⟩
     · simp only [okHost, Case.plan, put, Bool.and_eq_true, bne_iff_ne, List.contains_iff_mem] at h1 ⊢
       rw [k.online]
       exact ⟨⟨h1.1.1, t.allowed h1.1.1.1 h1.1.2⟩, h1.2⟩
@@ -1060,7 +1060,7 @@ theorem Link.allowed (k : Link c c' f a b δ stuck) (g : Good c f ret)
       exact w
 
 theorem Link.direct (k : Link c c' f a b δ stuck) (g : Good c f ret)
-    (st : stuck = true) (open_ : ∀ l ∈ c'.limits, l.soft = none) (d : Direct (c.plan f ret)) : Direct (c'.plan f ret) := by
+    (st : stuck = true) (open_ : ∀ l ∈ c'.limits, l.soft = none) (bare : c'.moveIn = []) (d : Direct (c.plan f ret)) : Direct (c'.plan f ret) := by
   obtain ⟨vs, e, r, loc⟩ := d
   refine ⟨vs, e, ?_, ?_⟩
   · have start : startState (c'.plan f ret) = startState (c.plan f ret) := by
@@ -1095,7 +1095,7 @@ theorem Link.direct (k : Link c c' f a b δ stuck) (g : Good c f ret)
       split at h
       · rename_i w
         rw [Bool.and_eq_true] at w
-        rw [ite_eq_left (by rw [Bool.and_eq_true]; exact ⟨w.1, k.allowed g st open_ w.2⟩)]
+        rw [ite_eq_left (by rw [Bool.and_eq_true]; exact ⟨w.1, k.allowed g st open_ bare w.2⟩)]
         exact h
       · contradiction
   · rw [loc]
@@ -1106,10 +1106,10 @@ theorem Link.lost (k : Link c c' f a b δ stuck) (w : List Nat) : lost c' w f = 
   k.count fun i x x' hx hx' => by rw [(k.twin i x x' hx hx').optional]
 
 theorem Link.meets (k : Link c c' f a b δ stuck) (g : Good c f ret) (z : ∀ l ∈ c.limits, l.host ≠ 0)
-    (open_ : ∀ l ∈ c'.limits, l.soft = none) {goal : Goal} (st : goal.ordered = true → stuck = true)
+    (open_ : ∀ l ∈ c'.limits, l.soft = none) (bare : c'.moveIn = []) {goal : Goal} (st : goal.ordered = true → stuck = true)
     (m : Meets c goal f ret) : Meets c' goal f ret := by
   refine ⟨fun u h => by rw [k.lost]; exact m.1 u h, fun u h => by rw [k.cost]; exact m.2.1 u h, fun p h => ?_,
-    fun o => k.direct g (st o) open_ (m.2.2.2 o)⟩
+    fun o => k.direct g (st o) open_ bare (m.2.2.2 o)⟩
   obtain ⟨n, d, d0, lt, all⟩ := m.2.2.1 p h
   refine ⟨n, d, d0, lt, fun l' hl' ms => ?_⟩
   obtain ⟨l, hl, e1, e2, _, ⟨e4, la⟩, e5, st, cap, sel⟩ := k.limit l' hl'
@@ -1129,9 +1129,9 @@ theorem join_meets {n : Nat} {a b : Case} {f : Nat → Nat} {ret : List Nat} {go
     Meets (a.join n b) goal f ret := by
   have none_ : goal.ordered = true → false = true := by simp [o]
   have x := (first_link (f := f) t).meets ga (fun l hl => (t.dims l hl).2.2)
-    (fun l' hl' => by obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hl'; exact t.soft.1 l hl) none_ ma
+    (fun l' hl' => by obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hl'; exact t.soft.1 l hl) t.bare none_ ma
   have y := (second_link (f := f) t).meets gb (fun l hl => (t.stay l hl).2)
-    (fun l' hl' => by obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hl'; exact t.soft.2 l (List.mem_filter.mp hl).1) none_ mb
+    (fun l' hl' => by obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hl'; exact t.soft.2 l (List.mem_filter.mp hl).1) t.bare none_ mb
   refine ⟨x.1, x.2.1, fun p h => ?_, by simp [o]⟩
   have stay : ∀ r ∈ (a.join n b).limits, r.stay = 0 := by
     intro r hr
@@ -1214,7 +1214,7 @@ theorem Unmet.false {g : Goal} (h : s.Unmet g) {f : Nat → Nat} {ret : List Nat
   obtain ⟨v, hv, e, other⟩ := covered ok w
   have enter {v : View} (e : s.Enters [] P f ret v) : Meets (v.lone s) g f ret := by
     obtain ⟨_, u, q, _, up, z, good, p, k⟩ := e
-    have meets := k.meets good hosts_pos (open_soft _) o (m _ p ?_ ?_)
+    have meets := k.meets good hosts_pos (open_soft _) rfl o (m _ p ?_ ?_)
     · rwa [raise_zero fun k => lift_zero _ _ (z k (by simp))] at meets
     · unfold Placement.lost Snapshot.lost
       rw [sum_raise, sum_case]
