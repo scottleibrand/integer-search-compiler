@@ -210,7 +210,7 @@ class Balance(unittest.TestCase):
             r = propose(s, 1, executable=True)      # The direct moves need no solver.
             self.assertEqual((r["status"], r["receipt"]["moves"], r["stopped"]), ("feasible", 3, "time limit"))
             self.assertIn("ran out", r["reason"])
-            with patch("isc_placement.solve.Descent.run"):
+            with patch("isc_placement.solve.Descent.run"), patch("isc_placement.solve.quick", return_value=[]):
                 r = propose(s, 1, executable=True)
         self.assertEqual((r["status"], r["unchanged"]["receipt"]["moves"]), ("unknown", 0))
 

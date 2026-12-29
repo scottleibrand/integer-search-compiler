@@ -456,6 +456,10 @@ less than 1 on all hosts together. The receipt lists how many are `short`. This 
 returns a row for each number of moves that buys something: its plan, the score, and the `gain` over the row before.
 `min_gain` does not limit the rows. It only decides which number of moves is `best`.
 
+A search with a balance starts from the best plan of a quick one: the best single move again and again, and then the same with many plans kept
+side by side, at every time step. So it does not end worse than that, by the score you set, if the quick search had time to finish. To compare with a method of your own, compare
+`value` in the receipt, as a plan with a lower busiest host can have a worse score. For the busiest host and nothing else, name one resource without a `target`.
+
 `--lean` proves the shares of every host before and after the plan, the scores, and that the plan pays for its moves
 if it does. With time series each file has the shares at its own steps, and shows that they are at or below the
 highest ones overall. `--optimal` cannot prove yet that no plan has a better balance.

@@ -28,6 +28,7 @@ def propose_curve(snapshot, seconds=60, moves=10, **options):
         small = at_steps(snapshot, {0})
     m = Model(small)
     weight, gain = Search(m, 1).weight, m.min_gain
+    quickly = set()
     found = {}      # Moves -> (rank, plan, receipt, limit it is proved best for).
 
     def note(plan, receipt, proven=None):
@@ -46,14 +47,32 @@ def propose_curve(snapshot, seconds=60, moves=10, **options):
     if not found or None in m.current.values():
         counts.insert(0, 0)     # New VMs may fit without a move.
     last, tried, reason = None, [], None
+    free = snapshot | dict(objective=goal | dict(min_gain=0))
+    if options.get("accept") is None:       # Good plans for every number of moves at once, to begin with.
+        from .quick import quick
+        if series:
+            from .series import settle
+            from .tape import Tape
+            tape = Tape(free)
+        for _, plan in quick(tape.m if series else Model(free), monotonic()+(until-monotonic())/6, tape if series else None, max(counts, default=0)):
+            if monotonic() >= until-seconds/2:
+                break
+            if len(plan["steps"]) in found and len(plan["steps"]) in quickly:
+                continue        # They come best first.
+            try:
+                plan = settle(snapshot, plan, tape, until) if series else plan
+                note(plan, judge(snapshot, plan))
+                quickly.add(len(plan["steps"]))
+            except (ValueError, TimeoutError):
+                continue
     for i, n in enumerate(counts):
         left = until-monotonic()
         if left <= 0:
             break
         part = snapshot | dict(max_moves=n, objective=goal | dict(min_gain=0))
-        begin = min(found.values(), key=lambda x: x[0][:2])[1] if found else None
+        begin = min((x for k, x in found.items() if k <= n), key=lambda x: x[0][:2], default=(None, None))[1]
         run = propose_series if series else propose
-        last = run(part, left/(len(counts)-i), _start=begin and {k: begin[k] for k in ("assign", "retired")}, **options)
+        last = run(part, left/(len(counts)-i), _start=begin and {k: begin[k] for k in ("assign", "retired", "steps") if k in begin}, **options)
         tried.append(n)
         if "plan" in last:
             note(last["plan"], judge(snapshot, last["plan"]), n if last["proven_optimal"] else None)

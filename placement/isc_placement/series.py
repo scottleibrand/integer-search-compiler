@@ -341,6 +341,7 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
     The result has the time_steps_used, and overcounted if VMs add up to more than host_load.
     """
     from .advice import by_step
+    from .quick import quick
     from .solve import Search, plainly, propose
     require(options.get("_cuts") is None, "unsupported option")
     until, series = monotonic()+seconds, timed(snapshot)
@@ -418,6 +419,36 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
         noted = found.get("fits_without_order", noted)
         slow["solver_overruns"] += found.pop("solver_overruns", 0)
         return found
+    ordered = options.get("executable") or options.get("extra_moves")
+
+    def started(plan, until=until):
+        """A result for a plan that was not searched for here, or None if it needs steps and has none."""
+        if ordered and "steps" not in plan:
+            if any(h != m.current.get(v) for v, h in plan["assign"].items()):
+                return None
+            plan = plan | dict(steps=[])
+        if not ordered:
+            plan = {k: x for k, x in plan.items() if k != "steps"}
+        return dict(status="feasible", snapshot_sha256=digest(snapshot), proven_optimal=False, plan=plan,
+                    receipt=clock("receipt", _receipt, snapshot, plan, tape, until, True))
+    if m.balance and not late and options.get("accept") is None:
+        try:
+            best = good and started(good)
+            half = monotonic()+(until-monotonic())/2
+            for _, plan in clock("quick", quick, m, monotonic()+(until-monotonic())/6, tape) if not _start else ():
+                if monotonic() >= half:
+                    break
+                try:
+                    now = started(clock("checking", settle, snapshot, bare(snapshot, plan), tape, half), half)
+                except ValueError:
+                    continue
+                if not best or score(now) < score(best):
+                    best, good = now, now["plan"]
+                    if tape.supported:      # The search has to see the time steps that decide this plan.
+                        used |= tape.balance(tape.follow(whole(snapshot, good))[1], None, 0)[1]
+                break
+        except TimeoutError:
+            pass
     found = None
     while not late:
         left = until-monotonic()-3*spare-last
@@ -481,9 +512,7 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
             continue
         used.add(t)
     if best is None and good:
-        plan = good | (dict(steps=[]) if options.get("executable") or options.get("extra_moves") else {})
-        best = dict(status="feasible", snapshot_sha256=digest(snapshot), proven_optimal=False, plan=plan,
-                    receipt=clock("receipt", _receipt, snapshot, plan, tape, float("inf"), True))
+        best = started(good, float("inf"))
     return finish(best or dict(status="unknown", reason="time ran out before any plan was checked at every time step"))
 
 

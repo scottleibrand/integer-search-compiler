@@ -12,6 +12,7 @@ from .failures import Aftermath, NoRoom, after
 from .detours import _detour
 from .advice import shortfall, where_stuck, why_none
 from .balance import Descent, fitting, roof
+from .quick import quick
 from .limited import limited
 
 BIG = 2**61
@@ -1602,15 +1603,21 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
         if less and search.rank(less) < search.rank(plan) and usable(less):
             best = search.better(best, less)
 
-    def usable(plan):
-        """Add steps if needed. Otherwise rule out what is wrong with the plan."""
+    def usable(plan, known=None):
+        """Add steps if needed, or these if they work. Otherwise rule out what is wrong with the plan."""
         nonlocal ordering, lost
         if best and all(plan.get(k) == best.get(k) for k in ("assign", "retired", "removed")):
             plan.update(best)
             return True     # Passed before.
         if not secure(plan):
             return False
-        if executable:
+        if executable and known is not None:
+            try:
+                check(snapshot, plan | dict(steps=known))
+                plan["steps"] = known
+            except ValueError:
+                pass
+        if executable and (known is None or "steps" not in plan):
             now = monotonic()
             try:
                 # Another layout is usually a better use of time than a long search for one order.
@@ -1793,21 +1800,29 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
             climbed = search.rank(best)[0]
 
     if _start is not None or can_stay and (patient or m.balance):
-        begin = {k: _start[k] for k in ("assign", "retired")} if _start else dict(
+        begin = {k: _start[k] for k in ("assign", "retired", "steps") if k in _start} if _start else dict(
             assign={v: h for v, h in m.current.items() if h is not None}, retired=[])
-        try:
-            check(snapshot, begin)
-        except ValueError:
-            pass
-        else:
-            if not _excluded(begin, cuts) and usable(begin):
+        # A few of the best quick plans, as host failures or accept may rule some out.
+        first = quick(m, monotonic()+(deadline-monotonic())/6) if m.balance and not _start else []
+        for begin in [*(plan for _, plan in first[:8]), begin]:
+            steps = begin.pop("steps", None)
+            try:
+                check(snapshot, begin)
+            except ValueError:
+                continue
+            if _excluded(begin, cuts) or not usable(begin, steps):
+                continue
+            if best is None or search.rank(begin) < search.rank(best):
                 best = begin
-                if patient:
-                    fill(4)
-                    climb(3)
-                if m.balance:
-                    ease(3)
-                    hint = {k: v for k, v in best.items() if k != "steps"}
+            if not first or begin is not best or search.rank(begin)[0] == 0:
+                break
+        if best:
+            if patient:
+                fill(4)
+                climb(3)
+            if m.balance:
+                ease(3)
+                hint = {k: v for k, v in best.items() if k != "steps"}
     if m.soft:      # Final loads within every soft limit usually have an order.
         easier(lambda v: True, cool=True, share=2)
     bounds = {}
