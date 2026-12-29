@@ -10,6 +10,7 @@ from time import monotonic
 from . import Model, State, blocked, changed, check, digest, _order, require, run_steps
 from .failures import Aftermath, NoRoom, after
 from .detours import _detour
+from .advice import shortfall, where_stuck, why_none
 from .balance import Descent
 from .limited import limited
 
@@ -1456,7 +1457,7 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
     result = dict(status="unknown", snapshot_sha256=digest(whole))
     cert = shortage(snapshot)
     if cert:
-        return dict(result, status="infeasible", shortage=cert)
+        return dict(result, status="infeasible", shortage=cert, reason=shortfall(cert))
     can_stay = (seconds > 0 and bool(m.optional or m.balance) and not m.retire and not m.pools and
                 all(h is not None or v in m.optional for v, h in m.current.items()))
     if monotonic() >= deadline and not can_stay and _start is None:
@@ -1864,10 +1865,10 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
     result["solver_status"] = status
     searched = monotonic()
     result["seconds"] = dict(preparing=begun-entered, layouts=searched-begun-ordering-spent["failures"], ordering=ordering, **spent)
-    if lost and (not plan or search.rank(lost)[0] < search.rank(plan)[0]):
+    if lost and (not plan or search.rank(lost)[:1+bool(m.balance)] < search.rank(plan)[:1+bool(m.balance)]):
         # Extra capacity would not help here. A swap or a stop on a third host might.
         result["fits_without_order"] = dict(assign=lost["assign"], retired=lost["retired"],
-                                            unplaced=sorted(v for v in m.optional if v not in lost["assign"]))
+                                            unplaced=sorted(v for v in m.optional if v not in lost["assign"]), **where_stuck(m, lost))
     if search.overruns:
         result["solver_overruns"] = search.overruns
     if count["order"]:
@@ -1904,6 +1905,8 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
             result.update(status="infeasible", certificate=found)
         elif status == "INFEASIBLE":
             result["status"] = "infeasible_unverified"
+        if result["status"].startswith("infeasible"):
+            result.update(why_none(whole, finish, workers, search.failing))
     ran_out = result.get("proven_optimal") is False and monotonic() >= deadline-max(seconds/8, grace)
     if ran_out or result["status"] == "unknown":
         result["stopped"] = "time limit"

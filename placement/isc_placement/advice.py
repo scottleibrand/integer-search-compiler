@@ -1,0 +1,110 @@
+"""Say in plain words why there is no plan, or which moves block each other."""
+from fractions import Fraction
+from random import Random
+from time import monotonic
+
+from . import State
+
+
+def shortfall(cert):
+    """The reason in a certificate of solve.shortage()."""
+    where = ", ".join(cert["hosts"])
+    if cert["kind"] == "no_destination":
+        return f"{len(cert['vms'])} VMs may only go to {where}, and all of these hosts retire"
+    what = cert["resource"] if cert["kind"] == "capacity" else f"places for service {cert['service']}"
+    return (f"{where} can end with {cert['available']} {what} at most, and the {len(cert['vms'])} VMs that may go nowhere else "
+            f"need {cert['need']}")
+
+
+def wording(changes):
+    out = []
+    for c in changes:
+        if "host" in c:
+            kind = dict(capacity="capacity", end_limit="end limit")[c["limit"]]
+            text = f"the {c['resource']} {kind} of {c['host']}"
+        else:
+            text = c["limit"]+(f" of service {c['service']}" if "service" in c else "")
+        out.append(f"{text} by {c['increase']}"+(f" at time step {c['time_step']}" if "time_step" in c else ""))
+    return "; ".join(out)
+
+
+def why_none(snapshot, until, workers, failing=()):
+    """{reason, and raise_limits if raising those limits lets a layout fit}. Uses the time that is left."""
+    from .solve import explain
+    left = until-monotonic()
+    late = dict(reason="no layout fits every limit, and no time was left to find out which limits are in the way")
+    if left < .02:
+        return late
+    part = {k: x for k, x in snapshot.items() if k != "host_failure"}
+    try:
+        found = explain(part, left*.8, workers=workers)
+    except (ValueError, TimeoutError):
+        return dict(reason="no layout fits every limit")
+    if found["status"] == "relaxed":
+        rows = found["raise_limits"]
+        return dict(raise_limits=rows, reason=("no layout fits every limit. " +
+                    ("At least this has to be raised: " if found["fewest"] else "Raising these is enough, though fewer may do: ")+wording(rows)))
+    if found["status"] == "feasible" and "host_failure" in snapshot:
+        return dict(reason="layouts fit, but in none can the other hosts take over the VMs of any one host that fails" +
+                    (f". It went wrong for {', '.join(sorted(failing))}" if failing else ""))
+    if found["status"] == "infeasible_unverified":
+        return dict(reason="no layout fits even with higher limits. Look at the hosts each VM may use, the VMs that must be apart, "
+                           "the caps per domain, the forbidden assignments and the hosts to retire")
+    return late
+
+
+def where_stuck(m, plan, tries=20):
+    """Carry out as many moves of a layout without an order as possible, then say what blocks each of the others."""
+    best, rng = None, Random(0)
+    moves = sorted(v for v, h in plan["assign"].items() if m.current[v] not in (None, h))
+    for _ in range(tries):
+        state, left, steps = State(m, plan["retired"]), list(moves), []
+        go = True
+        while go:
+            go = False
+            rng.shuffle(left)
+            for v in list(left):
+                if state.problem(v, plan["assign"][v]) is None:
+                    state.put(v, plan["assign"][v])
+                    left.remove(v)
+                    steps.append(dict(vm=v, to=plan["assign"][v]))
+                    go = True
+        if best is None or len(steps) > len(best[0]):
+            best = steps, left, state
+    steps, left, state = best
+    rows = []
+    for v in sorted(left):
+        h = plan["assign"][v]
+        row = dict(vm=v, to=h, why=state.problem(v, h))
+        short = {r: str(state.load[h][r]+x-m.capacity[h][r]) for r, x in m.demand[v].items() if x and state.load[h][r]+x > m.capacity[h][r]}
+        rows.append(row | (dict(short=short) if short else {}))
+    return dict(steps=steps, blocked=rows)
+
+
+def by_step(result, names):
+    """Name time steps in what the search said about a snapshot that has one resource for each. names: label -> (resource, step)."""
+    out = dict(result)
+    if "raise_limits" in out:
+        old = out["raise_limits"]
+        out["raise_limits"] = rows = [c | dict(zip(("resource", "time_step"), names[c["resource"]])) if c.get("resource") in names else c for c in old]
+        out["reason"] = out["reason"].replace(wording(old), wording(rows))
+    if "shortage" in out and out["shortage"].get("resource") in names:
+        r, t = names[out["shortage"]["resource"]]
+        out["reason"] = shortfall(out["shortage"] | dict(resource=f"{r} at time step {t}"))
+    if "fits_without_order" in out:
+        rows = []
+        for row in out["fits_without_order"].get("blocked", ()):
+            row = dict(row)
+            for r, (name, t) in names.items():
+                if row["why"].startswith(r+" "):
+                    row["why"] = f"{name} {row['why'][len(r)+1:]} at time step {t}"
+            if "short" in row:
+                most = {}
+                for r, x in row["short"].items():
+                    name, t = names.get(r, (r, None))
+                    if name not in most or Fraction(x) > Fraction(most[name]["amount"]):
+                        most[name] = dict(amount=x) | ({} if t is None else dict(time_step=t))
+                row["short"] = most
+            rows.append(row)
+        out["fits_without_order"] = out["fits_without_order"] | dict(blocked=rows)
+    return out

@@ -249,7 +249,8 @@ class Search(unittest.TestCase):
             p=vm(7, "a"), q=vm(6, "b"), n=vm(4, eligible=["a"], optional=True)))
         r = propose(s, executable=True)      # n fits only once p and q have swapped.
         self.assertEqual(r["receipt"]["unplaced"], ["n"])
-        self.assertEqual(r["fits_without_order"], dict(assign=dict(p="b", q="a", n="a"), retired=[], unplaced=[]))
+        self.assertEqual(r["fits_without_order"], dict(assign=dict(p="b", q="a", n="a"), retired=[], unplaced=[], steps=[], blocked=[
+            dict(vm="p", to="b", why="ram capacity", short=dict(ram="2")), dict(vm="q", to="a", why="ram capacity", short=dict(ram="3"))]))
         s["vms"]["n"] = vm(4, eligible=["a"])
         r = explain(s)
         self.assertEqual((r["status"], r["raise_needed"], r["order"]), ("feasible", "no", "none"))

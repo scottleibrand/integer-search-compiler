@@ -332,7 +332,7 @@ def overcounted(snapshot, tape=None):
     return out
 
 
-def propose_series(snapshot, seconds=60, **options):
+def propose_series(snapshot, seconds=60, *, _start=None, **options):
     """propose() for a timed snapshot.
 
     It searches with a few time steps, checks the plan at all of them, and adds those that
@@ -340,8 +340,9 @@ def propose_series(snapshot, seconds=60, **options):
     none fits them all, and a best plan for them that passes everywhere is best.
     The result has the time_steps_used, and overcounted if VMs add up to more than host_load.
     """
+    from .advice import by_step
     from .solve import Search, plainly, propose
-    require(options.get("_cuts") is None and options.get("_start") is None, "unsupported option")
+    require(options.get("_cuts") is None, "unsupported option")
     until, series = monotonic()+seconds, timed(snapshot)
     require(series, "no time series")
     n = next(iter(series.values()))
@@ -362,11 +363,12 @@ def propose_series(snapshot, seconds=60, **options):
     if more:
         extra["overcounted"] = more
 
+    noted = None        # What the search last said about a layout without an order.
     best, good, weight, checked, late, done = None, None, Search(m, 1).weight, 0, False, False
     try:
         # Without a better plan, leaving everything as it is may do.
-        if not m.retire and not m.pools and all(h is not None or v in m.optional for v, h in m.current.items()):
-            stay = bare(snapshot, dict(assign={v: h for v, h in m.current.items() if h is not None}, retired=[]))
+        if _start or not m.retire and not m.pools and all(h is not None or v in m.optional for v, h in m.current.items()):
+            stay = _start or bare(snapshot, dict(assign={v: h for v, h in m.current.items() if h is not None}, retired=[]))
             try:
                 stay = clock("checking", settle, snapshot, stay, tape, until)
                 clock("checking", _receipt, snapshot, stay, tape, until, True)
@@ -402,13 +404,18 @@ def propose_series(snapshot, seconds=60, **options):
             if not done:
                 result["stopped"] = "time limit"
             result["plans_checked"] = checked
-        return plainly(snapshot, result)
+        if noted and result["status"] == "unknown":
+            result["fits_without_order"] = noted
+        names = {label(r, t, n): (r, t) for r in series for t in used}
+        return by_step(plainly(snapshot, result), names)
 
     def search(share):
+        nonlocal noted
         found = propose(at_steps(snapshot, used), max(0, share), _start=whole(snapshot, good) if good else None, _brief=True, **options)
         for k, x in found.pop("seconds", {}).items():
             if k != "total":
                 spent[k] += x
+        noted = found.get("fits_without_order", noted)
         slow["solver_overruns"] += found.pop("solver_overruns", 0)
         return found
     found = None

@@ -58,6 +58,7 @@ def main():
                    help="with --executable, allow temporary stops that add up to N moves if there is no direct order")
     p.add_argument("--explain", action="store_true", help="find the fewest limits to raise")
     p.add_argument("--nights", metavar="SPEC", help="split the plan into nights, given a JSON file with minutes and window")
+    p.add_argument("--curve", type=int, metavar="N", help="find the best balance for each number of moves up to N")
     p.add_argument("--lean", help="write a new Lean replay file")
     p.add_argument("--optimal", action="store_true",
                    help="with --lean, also prove as many objectives best as the search can")
@@ -68,8 +69,16 @@ def main():
         p.error("--explain takes only a plan, --seconds, --workers and --lean")
     if args.nights and (args.explain or args.optimal):
         p.error("--nights does not take --explain or --optimal")
+    if args.curve is not None and (args.plan or args.explain or args.nights or args.lean):
+        p.error("--curve takes no plan, --explain, --nights or --lean. Check the plan of a row to get its Lean replay")
     try:
         snapshot = read(args.snapshot)
+        if args.curve is not None:
+            solver_needed(p)
+            from .curve import propose_curve
+            print(json.dumps(propose_curve(snapshot, args.seconds, args.curve, workers=args.workers, peak_scale=args.peak_scale,
+                                           executable=args.executable, extra_moves=args.extra_moves), sort_keys=True))
+            return
         spec = args.nights and read(args.nights)
         from .series import timed
         if isinstance(snapshot, dict) and timed(snapshot):

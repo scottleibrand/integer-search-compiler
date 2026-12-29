@@ -1,0 +1,101 @@
+"""The best balance found for each number of moves."""
+from fractions import Fraction
+from time import monotonic
+
+from . import check, digest, require
+
+
+def propose_curve(snapshot, seconds=60, moves=10, **options):
+    """Search with a limit of 1, 2, ... moves, up to `moves` or for the numbers in it.
+
+    Return a row for each number of moves that buys something. min_gain does not limit the rows.
+    It only decides which of them is `best`. Every plan passes check() on the snapshot itself.
+    """
+    from .series import check_series, propose_series, timed
+    from .solve import Search, propose
+    from . import Model
+    goal = snapshot.get("objective", {})
+    require("balance" in goal, "a curve needs a balance objective")
+    counts = list(range(1, moves+1)) if type(moves) is int else sorted(set(moves))
+    require(counts and all(type(n) is int and n > 0 for n in counts), "bad moves")
+    series, until = timed(snapshot), monotonic()+seconds
+    if "max_moves" in snapshot:
+        counts = [n for n in counts if n < snapshot["max_moves"]]+[snapshot["max_moves"]]*(max(counts) >= snapshot["max_moves"] > 0)
+    judge = check_series if series else check
+    small = {k: x for k, x in snapshot.items()}
+    if series:
+        from .series import at_steps
+        small = at_steps(snapshot, {0})
+    m = Model(small)
+    weight, gain = Search(m, 1).weight, m.min_gain
+    found = {}      # Moves -> (rank, plan, receipt, limit it is proved best for).
+
+    def note(plan, receipt, proven=None):
+        n = receipt["moves"] if "sequence_moves" not in receipt else receipt["sequence_moves"]
+        key = sum(weight[v] for v in receipt.get("unplaced", ())), Fraction(receipt["balance"]["end"]), receipt.get("sequence_cost", receipt.get("cost", receipt["moves"]))
+        if n not in found or key < found[n][0]:
+            found[n] = key, plan, receipt, proven
+        elif proven and key == found[n][0]:
+            found[n] = *found[n][:3], proven
+
+    stay = dict(assign={v: h for v, h in m.current.items() if h is not None}, retired=[])
+    try:
+        note(stay, judge(snapshot, stay))
+    except ValueError:
+        pass
+    if not found or None in m.current.values():
+        counts.insert(0, 0)     # New VMs may fit without a move.
+    last, tried, reason = None, [], None
+    for i, n in enumerate(counts):
+        left = until-monotonic()
+        if left <= 0:
+            break
+        part = snapshot | dict(max_moves=n, objective=goal | dict(min_gain=0))
+        begin = min(found.values(), key=lambda x: x[0][:2])[1] if found else None
+        run = propose_series if series else propose
+        last = run(part, left/(len(counts)-i), _start=begin and {k: begin[k] for k in ("assign", "retired")}, **options)
+        tried.append(n)
+        if "plan" in last:
+            note(last["plan"], judge(snapshot, last["plan"]), n if last["proven_optimal"] else None)
+        elif last["status"].startswith("infeasible"):
+            reason = last.get("reason")
+    # The start of a long plan can be a good short one.
+    for _, plan, *_ in sorted(found.values(), key=lambda x: x[0])[:1]:
+        steps, at = plan.get("steps", []), dict(m.current)
+        for k in range(1, len(steps)):
+            if monotonic() >= until:
+                break
+            step = steps[k-1]
+            if "swap" in step:
+                a, b = step["swap"]
+                at[a], at[b] = at[b], at[a]
+            else:
+                at[step["vm"]] = step["to"]
+            short = dict(assign={v: h for v, h in at.items() if h is not None}, retired=plan["retired"], steps=steps[:k])
+            try:
+                note(short, judge(snapshot, short))
+            except ValueError:
+                continue
+    rows, now = [], None
+    for n in sorted(found):
+        key, plan, receipt, proven = found[n]
+        if now is not None and key[:2] >= now[:2]:
+            continue
+        row = dict(moves=n, cost=key[2], score=str(key[1]), balance=receipt["balance"]["resources"], plan=plan, receipt=receipt,
+                   # Best for its number of moves only if no plan with as many could be better.
+                   proven_optimal=proven is not None and proven >= n)
+        if "unplaced" in receipt:
+            row["unplaced"] = receipt["unplaced"]
+        if now is not None and key[0] == now[0]:
+            row["gain"] = str(now[1]-key[1])
+        rows.append(row)
+        now = key
+    out = dict(status="feasible" if rows else "unknown", snapshot_sha256=digest(snapshot), curve=rows, tried=tried,
+               seconds=round(seconds-(until-monotonic()), 3))
+    if tried != counts:
+        out["stopped"] = "time limit"
+    if rows:
+        out["best"] = min(rows, key=lambda x: (sum(weight[v] for v in x.get("unplaced", ())), Fraction(x["score"])+gain*x["cost"], x["cost"]))["moves"]
+    elif reason:
+        out.update(status=last["status"], reason=reason)
+    return out

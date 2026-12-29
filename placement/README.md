@@ -331,6 +331,17 @@ them together cover the plan. How `host_load` turns into load that stays is comp
 Python and visible in the source. If no plan exists, one file for the steps used is enough. `--explain`,
 `--optimal` and `--nights` with `--lean` do not support series yet.
 
+### Why there is no plan
+
+An infeasible result has a `reason`. If higher limits would help, `raise_limits` lists them by host and resource, with the time
+step for [time series](#loads-that-vary-over-time). They come from the search behind `--explain`, in the time
+that is left. The reason says so if there was none, and whether fewer limits might do.
+
+If a layout fits but no order was found for it, `fits_without_order` has the layout, the `steps` that can be carried out,
+and then for each `blocked` move what is in its way (`why`) and how much of each resource its host lacks (`short`).
+With a [balance](#evening-out-the-load) this can come next to a plan that has an order but scores worse. With time
+series it is only known to fit at the `time_steps_used`.
+
 ### Evening out the load
 
 By default the search makes the fewest moves, and looks at the peak only among plans that cost the same.
@@ -370,6 +381,10 @@ after every move, end limits and `host_failure`. A lower share on one host never
 On synthetic fleets with 1,441 time steps, a target of 0.5 and a limit of 60 seconds, the highest CPU share fell from 91% to
 49% with 29 moves (11 hosts, 229 VMs), and from 91% to 51% with 61 moves (40 hosts, 600 VMs). The value of the first plan
 was within 4% of the bound. The second had no bound.
+
+`--curve N`, or `propose_curve` in `isc_placement.curve`, shares the time over searches with a limit of 1, 2, ... N moves and
+returns a row for each number of moves that buys something: its plan, the score, and the `gain` over the row before.
+`min_gain` does not limit the rows. It only decides which number of moves is `best`.
 
 `--lean` proves the shares of every host before and after the plan, the scores, and that the plan pays for its moves
 if it does. With time series each file has the shares at its own steps, and shows that they are at or below the
