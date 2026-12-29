@@ -103,10 +103,12 @@ def Snapshot.Fewest (s : Snapshot) (n : Nat) : Prop :=
   ∀ ks : List Key, ks.length < n → ∀ f ret, ¬ s.Works ks (fun _ => True) f ret
 
 theorem Snapshot.fewest {s : Snapshot} {n : Nat} (cv : Cover) (ok : s.covers cv = true)
-    (h : ∀ v ∈ cv.views, ∃ es, climbs (v.case s) n es = true) : s.Fewest n := by
+    (one : cv.views.all (·.other.isNone) = true) (h : ∀ v ∈ cv.views, ∃ es, climbs (v.case s) n es = true) : s.Fewest n := by
   intro ks few f ret w
-  obtain ⟨v, hv, _, u, q, _, up, z, g, _, k⟩ := covered ok w
+  obtain ⟨v, hv, ⟨_, u, q, _, up, z, g, _, k⟩, _⟩ := covered ok w
+  have none_ : v.other = none := by simpa using List.all_eq_true.mp one v hv
   obtain ⟨es, h⟩ := h v hv
+  rw [show v.case s = v.lone s by simp [View.case, none_]] at h
   unfold climbs at h
   split at h
   · rename_i e

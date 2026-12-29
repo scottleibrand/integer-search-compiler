@@ -1,4 +1,5 @@
 """Lean proofs that use move limits per service, partial credit, soft limits, pool shares, move order and raised limits."""
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from itertools import permutations
 from random import Random
@@ -154,6 +155,30 @@ class Search(unittest.TestCase):
             counts[n] = counts.get(n, 0)+1
         self.assertTrue(counts.get(1) and counts.get(2) and counts.get(3), counts)
 
+    def test_both(self):
+        """Pools that have to fit under both ways of sharing."""
+        rng, seen = Random(35), Counter()
+        while seen["best"] < 400:
+            s = extend(rng, fleet(rng))
+            for pool in s["pools"].values():
+                pool["redistribute"] = ["equal", "proportional"]
+            if not s["pools"]:
+                continue
+            for k in ("soft_limits", "hard_limits"):
+                s.pop(k, None)
+            good = sorted(plans(s), key=lambda x: x[0])
+            source = refutation(s)
+            self.assertEqual(source is None, bool(good), s)
+            if good:
+                source, proved, _ = optimality(s, good[0][1])
+                self.assertEqual(proved, ["unplaced", "cost", "peak"], s)
+                other, plan = rng.choice(good)
+                same = next((i for i in range(3) if other[i] != good[0][0][i]), 3)
+                self.assertLessEqual(len(optimality(s, plan)[1]), same, s)
+                seen["best"] += 1
+            seen["joint"] += ",some ⟨[" in source
+        self.assertGreater(seen["joint"], 0)
+
 
 @unittest.skipUnless(shutil.which("lean"), "requires Lean")
 class Kernel(unittest.TestCase):
@@ -251,6 +276,54 @@ class Kernel(unittest.TestCase):
             forged(refutation, tight, tight | dict(hosts=hosts(a=6, b=9))),
             (1, "[view0,view1,view2]", "[view0,view1]"),
             (2, "[⟨0,1⟩]", "[⟨1,1⟩]")])
+
+    def test_joint(self):
+        """Conflicts that need equal and proportional shares at once."""
+        web = dict(web=dict(remove=1, redistribute=["equal", "proportional"]))
+        rest = dict(offline=[], retire=0, existing_violations="forbid", max_moves=4, service_caps={}, apart=[],
+                    pools=web, departure_credit={}, forbidden_assignments=[], max_moves_by_service={},
+                    objective=dict(peak_resources=["ram"], peak_over="all_hosts"))
+        none = rest | dict(hosts=hosts(a=6, b=8), vms=dict(
+            x=vm(6, "a", service="web"), y=vm(4, "a", service="web"), z=vm(2, "b", service="web"), n=vm(2)))
+        for x in none["vms"].values():
+            x["eligible"] = ["a", "b"]
+        best = rest | dict(
+            hosts=dict(h0=dict(cpu=5, ram=4), h1=dict(cpu=6, ram="6.5"), h2=dict(cpu=1, ram="6.5")),
+            vms={v: dict(service="web", current="h1", eligible=to, move_cost=cost, demand=dict(cpu=cpu, ram=ram))
+                 for v, cpu, ram, cost, to in (("v0", 0, 4, 0, ["h0", "h1", "h2"]), ("v1", 4, 2, 0, ["h0", "h1", "h2"]),
+                                               ("v2", 2, 1, 1, ["h0", "h1"]))},
+            apart=[["v0", "v1"]], retire=1, existing_violations="no_worse", max_moves=3)
+        # Under proportional shares v1 keeps its load, so h2 changes under equal shares alone if v1 stays.
+        some = rest | dict(
+            hosts=dict(h0=dict(cpu=3, ram="6.5"), h1=dict(cpu=2, ram="6.5"), h2=dict(cpu=7, ram="6.5")),
+            vms={v: dict(service="web", current=at, eligible=["h0", "h1", "h2"], move_cost=cost,
+                         demand=dict(cpu=cpu, ram=ram))
+                 for v, cpu, ram, cost, at in (("v0", 4, 4, 0, "h2"), ("v1", 0, 2, 1, "h2"), ("v2", 3, 0, 3, "h0"),
+                                               ("v3", 0, 1, 1, None))},
+            apart=[["v0", "v1"]], max_moves=2, forbidden_assignments=[dict(v1="h1")],
+            objective=dict(peak_resources=["ram"], peak_over="changed_hosts"))
+        for s in none, best, some:      # Neither way alone rules everything out.
+            with patch.object(proof.Views, "search", lambda self, prove, seconds, joint=True, old=proof.Views.search:
+                              old(self, prove, seconds, False)):
+                if s is none:
+                    self.assertIsNone(refutation(s))
+                else:
+                    plan = min(plans(s), key=lambda x: x[0])[1]
+                    self.assertNotIn("peak", optimality(s, plan)[1])
+        good = [refutation(none)]
+        for s in best, some:
+            source, proved, _ = optimality(s, min(plans(s), key=lambda x: x[0])[1])
+            self.assertEqual(proved, ["unplaced", "cost", "peak"])
+            good.append(source)
+        for source in good:
+            self.assertIn(",some ⟨[", source)
+        room = none | dict(hosts=hosts(a=6, b=10))
+        check(room, dict(assign=dict(x="b", y="a", n="b"), removed=["z"], retired=[]))
+        self.verify(good, [
+            forged(refutation, none, room),
+            re.sub(r",some ⟨.*⟩⟩$", ",none⟩", good[0], flags=re.M),    # The searched case has loads that the view lacks.
+            good[0].replace("[.equal,.proportional]", "[.equal]"),         # The pool shares in one way, but the view has two.
+            (1, " 14 13 false :=", " 15 13 false :=")])
 
     @unittest.skipUnless(HAS_SOLVER, "requires solve extra")
     def test_fewest(self):

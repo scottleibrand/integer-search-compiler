@@ -842,9 +842,9 @@ theorem unmet_sound {c : Case} {g : Goal} {script : List (Item Ending)} (h : unm
 /-! From goals that no view meets to statements about the snapshot. -/
 
 section
-variable {c c' : Case} {f : Nat → Nat} {ret : List Nat} {a b : Nat → Nat} {stuck : Bool}
+variable {c c' : Case} {f : Nat → Nat} {ret : List Nat} {a b δ : Nat → Nat} {stuck : Bool}
 
-theorem Link.allowed (k : Link c c' f a b stuck) (g : Good c f ret)
+theorem Link.allowed (k : Link c c' f a b δ stuck) (g : Good c f ret)
     (st : stuck = true) (open_ : ∀ l ∈ c'.limits, l.soft = none) {s next : State} {v : Nat}
     (h : allowedArrival (c.plan f ret) s next v (((c.plan f ret).jobs[v]?.map VM.dst).getD 0) = true) :
     allowedArrival (c'.plan f ret) s next v (((c.plan f ret).jobs[v]?.map VM.dst).getD 0) = true := by
@@ -877,7 +877,7 @@ theorem Link.allowed (k : Link c c' f a b stuck) (g : Good c f ret)
         have b0 := (k.pos l.dim).2
         rcases w with w | ⟨w1, w2⟩
         · left
-          have := k.exact g st hx hx' l.dim
+          have := k.exact g st hx hx' hl
           simp only [qty, held, put, getD_eq, e2, e4, e5] at w ⊢
           rcases Nat.mul_eq_zero.mp w with w | w
           · rw [w, Nat.zero_mul] at this
@@ -891,7 +891,7 @@ theorem Link.allowed (k : Link c c' f a b stuck) (g : Good c f ret)
             refine w1.imp id fun w => ?_
             rcases cap with cap | cap
             · refine Nat.not_lt_of_ge (Nat.le_of_mul_le_mul_right ?_ b0)
-              rw [k.start e1 e2 e4 e5, cap]
+              rw [k.start hl e1 e2 e4 e5, cap]
               exact Nat.mul_le_mul_right _ (Nat.le_of_not_lt w)
             · exact Nat.not_lt_of_ge cap.1
           · refine cross b0 (Nat.le_of_eq ?_) top w2
@@ -899,11 +899,11 @@ theorem Link.allowed (k : Link c c' f a b stuck) (g : Good c f ret)
             rw [e4, e1, show (c'.plan f ret).retired = (c.plan f ret).retired from rfl]
             split
             · simp
-            · exact k.live g st next e1 e2 e4 e5
+            · exact k.live g st next hl e1 e2 e4 e5
     · rw [show (c'.plan f ret).apart = (c.plan f ret).apart from k.apart]
       exact h3
 
-theorem Link.direct (k : Link c c' f a b stuck) (g : Good c f ret)
+theorem Link.direct (k : Link c c' f a b δ stuck) (g : Good c f ret)
     (st : stuck = true) (open_ : ∀ l ∈ c'.limits, l.soft = none) (d : Direct (c.plan f ret)) : Direct (c'.plan f ret) := by
   obtain ⟨vs, e, r, loc⟩ := d
   refine ⟨vs, e, ?_, ?_⟩
@@ -946,10 +946,10 @@ theorem Link.direct (k : Link c c' f a b stuck) (g : Good c f ret)
     symm
     apply List.ext_getElem?; intro i; rw [List.getElem?_map, List.getElem?_map]; exact k.dst i
 
-theorem Link.lost (k : Link c c' f a b stuck) (w : List Nat) : lost c' w f = lost c w f :=
+theorem Link.lost (k : Link c c' f a b δ stuck) (w : List Nat) : lost c' w f = lost c w f :=
   k.count fun i x x' hx hx' => by rw [(k.twin i x x' hx hx').optional]
 
-theorem Link.meets (k : Link c c' f a b stuck) (g : Good c f ret) (z : ∀ l ∈ c.limits, l.host ≠ 0)
+theorem Link.meets (k : Link c c' f a b δ stuck) (g : Good c f ret) (z : ∀ l ∈ c.limits, l.host ≠ 0)
     (open_ : ∀ l ∈ c'.limits, l.soft = none) {goal : Goal} (st : goal.ordered = true → stuck = true)
     (m : Meets c goal f ret) : Meets c' goal f ret := by
   refine ⟨fun u h => by rw [k.lost]; exact m.1 u h, fun u h => by rw [k.cost]; exact m.2.1 u h, fun p h => ?_,
@@ -959,13 +959,56 @@ theorem Link.meets (k : Link c c' f a b stuck) (g : Good c f ret) (z : ∀ l ∈
   obtain ⟨l, hl, e1, e2, _, e4, e5, st, cap, sel⟩ := k.limit l' hl'
   have top : l.cap * a l.dim ≤ l'.cap * b l.dim := cap.elim (fun e => Nat.le_of_eq e.symm) (·.2)
   have w := all l hl (k.measured g z hl e1 sel ms)
-  have ld := k.load (ret := ret) e1 e2 e4 e5 (z l hl) st
+  have ld := k.load (ret := ret) hl e1 e2 e4 e5 (z l hl) st
   refine cross (k.pos l.dim).2 (m := a l.dim) ?_ ?_ w
   · rw [Nat.mul_right_comm, Nat.mul_right_comm _ d]
     exact Nat.mul_le_mul_right _ ld
   · rw [Nat.mul_right_comm, Nat.mul_right_comm _ n]
     exact Nat.mul_le_mul_right _ top
 end
+
+/-- A bound on the peak under each of two ways of sharing bounds it in their join. -/
+theorem join_meets {n : Nat} {a b : Case} {f : Nat → Nat} {ret : List Nat} {goal : Goal} (t : Mates n a b)
+    (ga : Good a f ret) (gb : Good b f ret) (o : goal.ordered = false) (ma : Meets a goal f ret) (mb : Meets b goal f ret) :
+    Meets (a.join n b) goal f ret := by
+  have none_ : goal.ordered = true → false = true := by simp [o]
+  have x := (first_link (f := f) t).meets ga (fun l hl => (t.dims l hl).2.2)
+    (fun l' hl' => by obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hl'; exact t.soft.1 l hl) none_ ma
+  have y := (second_link (f := f) t).meets gb (fun l hl => (t.stay l hl).2)
+    (fun l' hl' => by obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hl'; exact t.soft.2 l (List.mem_filter.mp hl).1) none_ mb
+  refine ⟨x.1, x.2.1, fun p h => ?_, by simp [o]⟩
+  have stay : ∀ r ∈ (a.join n b).limits, r.stay = 0 := by
+    intro r hr
+    rcases List.mem_append.mp hr with hr | hr <;> obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hr
+    · exact (t.dims l hl).2.1
+    · exact (t.stay l (List.mem_filter.mp hl).1).1
+  have half {l : Limit} (m : measured ((a.join n b).plan f ret) (direct ((a.join n b).plan f ret)) l = true) (ls : List Limit) :
+      measured (Case.plan { a.join n b with limits := ls } f ret) (direct ((a.join n b).plan f ret)) l = true := by
+    unfold measured at m ⊢
+    simp only [Bool.and_eq_true, Bool.or_eq_true] at m ⊢
+    refine ⟨m.1, .inl (m.2.resolve_right fun w => ?_)⟩
+    obtain ⟨r, hr, w⟩ := List.any_eq_true.mp w
+    simp only [Bool.and_eq_true, bne_iff_ne] at w
+    exact w.1.2 (stay r hr)
+  obtain ⟨n1, d1, p1, lt1, all1⟩ := x.2.2.1 p h
+  obtain ⟨n2, d2, p2, lt2, all2⟩ := y.2.2.1 p h
+  have widen {l c n d n' d' : Nat} (p : 0 < d) (le : n * d' ≤ n' * d) (h : l * d ≤ c * n) : l * d' ≤ c * n' := by
+    refine Nat.le_of_mul_le_mul_right ?_ p
+    calc l * d' * d = l * d * d' := Nat.mul_right_comm ..
+      _ ≤ c * n * d' := Nat.mul_le_mul_right _ h
+      _ = c * (n * d') := Nat.mul_assoc ..
+      _ ≤ c * (n' * d) := Nat.mul_le_mul_left _ le
+      _ = c * n' * d := (Nat.mul_assoc ..).symm
+  have both (n0 d0 : Nat) (le1 : n1 * d0 ≤ n0 * d1) (le2 : n2 * d0 ≤ n0 * d2) : ∀ l ∈ (a.join n b).limits,
+      measured ((a.join n b).plan f ret) (direct ((a.join n b).plan f ret)) l = true →
+      load ((a.join n b).plan f ret) (direct ((a.join n b).plan f ret)) l * d0 ≤ l.cap * n0 := by
+    intro l hl m
+    rcases List.mem_append.mp hl with hl | hl
+    · exact widen p1 le1 (all1 l hl (half m _))
+    · exact widen p2 le2 (all2 l hl (half m _))
+  rcases Nat.le_total (n1 * d2) (n2 * d1) with le | le
+  · exact ⟨n2, d2, p2, lt2, both n2 d2 le (Nat.le_refl _)⟩
+  · exact ⟨n1, d1, p1, lt1, both n1 d1 (Nat.le_refl _) le⟩
 
 namespace Snapshot
 variable (s : Snapshot)
@@ -1012,17 +1055,25 @@ theorem Unmet.false {g : Goal} (h : s.Unmet g) {f : Nat → Nat} {ret : List Nat
     (w : s.Works [] P f ret) (m : ∀ c, P c → Placement.lost c g.weights f = s.lost g.weights f →
       ((moved (c.plan f ret)).map VM.cost).sum = s.cost f → Meets c g f ret) : False := by
   obtain ⟨o, cv, ok, h⟩ := h
-  obtain ⟨v, hv, _, u, q, _, up, z, good, p, k⟩ := covered ok w
-  have good' := k.good good hosts_pos
-  have meets := k.meets good hosts_pos (open_soft _) o (m _ p ?_ ?_)
-  · rw [raise_zero fun k => lift_zero _ _ (z k (by simp))] at good' meets
-    exact h v hv f ret good' meets
-  · unfold Placement.lost Snapshot.lost
-    rw [sum_raise, sum_case]
-    rfl
-  · unfold Snapshot.cost
-    rw [moved, sum_filter, sum_plan, sum_raise, sum_case]
-    rfl
+  obtain ⟨v, hv, e, other⟩ := covered ok w
+  have enter {v : View} (e : s.Enters [] P f ret v) : Meets (v.lone s) g f ret := by
+    obtain ⟨_, u, q, _, up, z, good, p, k⟩ := e
+    have meets := k.meets good hosts_pos (open_soft _) o (m _ p ?_ ?_)
+    · rwa [raise_zero fun k => lift_zero _ _ (z k (by simp))] at meets
+    · unfold Placement.lost Snapshot.lost
+      rw [sum_raise, sum_case]
+      rfl
+    · unfold Snapshot.cost
+      rw [moved, sum_filter, sum_plan, sum_raise, sum_case]
+      rfl
+  refine h v hv f ret (case_good e other) ?_
+  unfold View.case
+  split
+  · exact enter e
+  · rename_i half eq
+    obtain ⟨ne, mate⟩ := other half eq
+    refine join_meets (lone_mates (whole_iff e.1) (whole_iff mate.1) ne) e.good mate.good ?_ (enter e) (enter mate)
+    exact Bool.eq_false_iff.mpr fun x => ne (List.isEmpty_iff.mp (o x))
 
 theorem no_order (h : s.Unmet ⟨[], none, none, none, true⟩) : s.NoOrder :=
   fun _ _ w => h.false w fun _ p _ _ => ⟨by simp, by simp, by simp, p⟩

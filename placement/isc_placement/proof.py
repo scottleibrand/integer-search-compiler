@@ -106,12 +106,29 @@ def new_loads(c):
     return array(f'({i},{array(x["after"][:c["resources"]])})' for i, x in enumerate(c["jobs"]) if x["pool"])
 
 
+def join(a, b):
+    """One case for two ways of sharing. Resources of b follow the dimensions of a."""
+    n = len(a["jobs"][0]["before"])
+
+    def fair(l, one, two):
+        """Whether l may count toward the peak: its host must not count as changed for a load of the other way alone."""
+        return l["selected"] and (not a["changed_only"] or any(
+            x["src"] == l["host"] and x["before"] != x["after"] for x in one["jobs"]) or all(
+            x["src"] != l["host"] or x["before"] != x["after"] or y["before"] == y["after"]
+            for x, y in zip(one["jobs"], two["jobs"])))
+    jobs = [x | dict(before=x["before"]+y["before"], after=x["after"]+y["after"]) for x, y in zip(a["jobs"], b["jobs"])]
+    limits = [l | dict(selected=fair(l, a, b)) for l in a["limits"]]
+    limits += [l | dict(dim=l["dim"]+n, selected=fair(l, b, a)) for l in b["limits"] if l["physical"]]
+    return a | dict(jobs=jobs, limits=limits, resources=n+b["resources"])
+
+
 class Views:
     """Proofs that cover every plan of a snapshot, and their Lean source.
 
     A view is one case to search. If no pool shares its load in proportion, one
     view covers every plan. Otherwise one view with a lower bound on each share
     may do. If not, each choice of removed VMs gets a view with exact shares.
+    Where a plan has to fit under two ways of sharing, a view can hold both.
     """
     MOST = 256          # choices of removed VMs
     ENTRIES = 40_000    # VMs written out over all views
@@ -121,16 +138,20 @@ class Views:
         self.ways = [w for w in ("equal", "proportional") if any(w in own for own in self.m.splits.values())] or ["equal"]
         self.cases, self.names, self.covers, self.text = {}, {}, {}, []
 
-    def case(self, way, gone=None, demand=None):
-        if (way, gone) not in self.cases:
-            c = numbers(self.snapshot, self.m, way, demand)
-            for l in c["limits"]:
-                l["soft"] = None
-            for i in gone or ():
-                c["jobs"][i]["allowed"] = []
-            c["pools"] = [(i, n, "any") for i, n, _ in c["pools"]]
-            self.cases[way, gone] = c
-        return self.cases[way, gone]
+    def case(self, ways, gone=None, tables={}):
+        """The case for one or two ways of sharing. tables has the loads of each once gone is known."""
+        if (ways, gone) not in self.cases:
+            if len(ways) == 2:
+                c = join(*(self.case((way,), gone, tables) for way in ways))
+            else:
+                c = numbers(self.snapshot, self.m, ways[0], tables.get(ways[0]))
+                for l in c["limits"]:
+                    l["soft"] = None
+                for i in gone or ():
+                    c["jobs"][i]["allowed"] = []
+                c["pools"] = [(i, n, "any") for i, n, _ in c["pools"]]
+            self.cases[ways, gone] = c
+        return self.cases[ways, gone]
 
     def choices(self):
         """Tuples of removed VMs, or None if there are too many."""
@@ -140,41 +161,48 @@ class Views:
             return None
         return (sum(parts, ()) for parts in product(*(combinations(placed, k) for k, placed in pools)))
 
-    def search(self, prove, seconds):
-        """Return [((way, removed), proof)] covering every plan, or None. prove(case, seconds) returns a proof or None."""
+    def search(self, prove, seconds, joint=True):
+        """Return [((ways, removed), proof)] covering every plan, or None.
+
+        prove(case, seconds) returns a proof or None. With joint, a case may hold two ways of sharing.
+        """
         until = monotonic()+seconds
-        for way in self.ways:
-            found = prove(self.case(way), until-monotonic())
-            if found is not None:
-                return [((way, None), found)]
-        choices = self.choices() if self.m.proportional else None
-        if choices is None:
-            return None
-        result, vid = [], {v: i for i, v in enumerate(self.m.vms)}
-        for removed in choices:
-            tables = self.m.overrides(set(removed), skip_invalid=True)
-            if not tables:
-                continue        # Nobody is left to share by.
-            gone = tuple(map(vid.get, removed))
-            for way, changes in tables:
+        tries = [(way,) for way in self.ways] + [tuple(self.ways)]*(joint and len(self.ways) == 2)
+
+        def attempt(more, *args):
+            for i, ways in enumerate(tries):
                 left = until-monotonic()
                 if left <= 0:
                     return None
-                found = prove(self.case(way, gone, self.m.demand | changes), left)
+                # Leave time for the attempts that follow.
+                found = prove(self.case(ways, *args), left/4 if more or i+1 < len(tries) else left)
                 if found is not None:
-                    result.append(((way, gone), found))
-                    break
-            else:
+                    return (ways, args[0] if args else None), found
+        choices = self.choices() if self.m.proportional else None
+        first = attempt(choices is not None)
+        if first or choices is None:
+            return first and [first]
+        result, vid = [], {v: i for i, v in enumerate(self.m.vms)}
+        for removed in choices:
+            tables = {way: self.m.demand | changes for way, changes in
+                      self.m.overrides(set(removed), skip_invalid=True)}
+            if not tables:
+                continue        # Nobody is left to share by.
+            found = attempt(False, tuple(map(vid.get, removed)), tables)
+            if found is None:
                 return None
+            result.append(found)
         return result
 
     def view(self, key):
         """Name the view, writing it out on first use."""
         if key not in self.names:
-            i, c, (way, gone) = len(self.names), self.cases[key], key
+            i, (ways, gone) = len(self.names), key
             self.names[key] = i
-            self.text.append(f"def view{i} : View := ⟨{array(c['units'])},.{way},{new_loads(c)},"
-                             f"{maybe(None if gone is None else array(gone))}⟩\n" + sample(c, name=f"case{i}") +
+            first, *other = (f"⟨{array(c['units'])},.{way},{new_loads(c)}⟩"
+                             for way in ways for c in [self.cases[(way,), gone]])
+            self.text.append(f"def view{i} : View := ⟨{first},{maybe(None if gone is None else array(gone))},"
+                             f"{maybe(other[0] if other else None)}⟩\n" + sample(self.cases[key], name=f"case{i}") +
                              f"theorem same{i} : case{i} = view{i}.case fleet := by kernel_rfl\n")
         return self.names[key]
 
@@ -338,13 +366,13 @@ def minimum(snapshot, count, *, budget=200_000, seconds=30, most=2_000):
             return all(climb(raised | {k}) for k in keys)
         return out if climb(frozenset()) else None
     views = Views(snapshot)
-    found = views.search(prove, seconds)
+    found = views.search(prove, seconds, joint=False)
     if found is None:
         return None
     cover, term = views.prove(found, "raises", "Cited", f"fun c => ∃ es, climbs c {count} es = true",
                               lambda x: f"⟨{x}, by decide +kernel⟩")
     return stated(snapshot, views.m) + views.source() + f"""theorem smallest : fleet.Fewest {count} :=
-  Snapshot.fewest cover{cover} covers{cover} {term}
+  Snapshot.fewest cover{cover} covers{cover} (by decide +kernel) {term}
 #print axioms smallest
 """
 

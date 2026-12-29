@@ -2,21 +2,20 @@
 of the first case is one of the second, whatever units the two count in. -/
 namespace Placement
 
-/-- x' is the same VM as x. A unit of x is b/a units of x' in each dimension. -/
-structure Twin (a b : Nat → Nat) (stuck : Bool) (goal : Nat) (x x' : VM) : Prop where
+/-- x' is the same VM as x. Dimension d of x is δ d of x', and a unit of x is b/a units of x' there. -/
+structure Twin (a b δ : Nat → Nat) (used : Nat → Prop) (stuck : Bool) (goal : Nat) (x x' : VM) : Prop where
   src : x'.src = x.src
   cost : x'.cost = x.cost
   optional : x'.optional = x.optional
   pool : x'.pool = x.pool
   group : x'.group = x.group
   allowed : goal ≠ 0 → goal ∈ x.allowed → goal ∈ x'.allowed
-  before : ∀ d, x'.before.getD d 0 * b d = x.before.getD d 0 * a d
-  after : goal ≠ 0 ∨ stuck = true → ∀ d, x'.quantities.getD d 0 * b d ≤ x.quantities.getD d 0 * a d
-  same : x.before = x.quantities → goal ≠ 0 ∨ stuck = true → x'.before = x'.quantities
+  before : ∀ d, used d → x'.before.getD (δ d) 0 * b d = x.before.getD d 0 * a d
+  after : goal ≠ 0 ∨ stuck = true → ∀ d, used d → x'.quantities.getD (δ d) 0 * b d ≤ x.quantities.getD d 0 * a d
   loner : x.pool = 0 → x'.before = x'.quantities
 
 /-- The second case may allow more, and leaves soft limits and shares open. -/
-structure Link (c c' : Case) (f : Nat → Nat) (a b : Nat → Nat) (stuck : Bool) : Prop where
+structure Link (c c' : Case) (f : Nat → Nat) (a b δ : Nat → Nat) (stuck : Bool) : Prop where
   pos : ∀ d, 0 < a d ∧ 0 < b d
   online : c'.online = c.online
   remove : c'.remove = c.remove
@@ -24,11 +23,13 @@ structure Link (c c' : Case) (f : Nat → Nat) (a b : Nat → Nat) (stuck : Bool
   noWorse : c'.noWorse = c.noWorse
   forbidden : c'.forbidden = c.forbidden
   size : c'.jobs.length = c.jobs.length
-  twin : ∀ i x x', c.jobs[i]? = some x → c'.jobs[i]? = some x' → Twin a b stuck (f i) x x'
-  limit : ∀ l' ∈ c'.limits, ∃ l ∈ c.limits, l'.host = l.host ∧ l'.dim = l.dim ∧ l'.physical = l.physical ∧
+  twin : ∀ i x x', c.jobs[i]? = some x → c'.jobs[i]? = some x' → Twin a b δ (fun d => ∃ l ∈ c.limits, l.dim = d) stuck (f i) x x'
+  limit : ∀ l' ∈ c'.limits, ∃ l ∈ c.limits, l'.host = l.host ∧ l'.dim = δ l.dim ∧ l'.physical = l.physical ∧
     l'.stay = l.stay ∧ l'.free = l.free ∧ (l.stay ≠ 0 → stuck = true) ∧
     (l'.cap * b l.dim = l.cap * a l.dim ∨ (start c' l' ≤ l'.cap ∧ l.cap * a l.dim ≤ l'.cap * b l.dim)) ∧
-    l'.selected = l.selected
+    (l'.selected = true → l.selected = true ∧ (c'.changedOnly = true → (∃ x ∈ c.jobs, x.src = l.host ∧ x.before ≠ x.quantities) ∨
+      ∀ i x x', c.jobs[i]? = some x → c'.jobs[i]? = some x' →
+      x.src = l.host → f i ≠ 0 → x.before = x.quantities → x'.before = x'.quantities))
   moves : ∀ k' ∈ c'.maxMoves, ∃ k ∈ c.maxMoves, k ≤ k'
   groups : ∀ p' ∈ c'.moveCaps, ∃ p ∈ c.moveCaps, p'.1 = p.1 ∧ p.2 ≤ p'.2
   pools : ∀ p' ∈ c'.pools, p'.share = .any ∧ ∃ p ∈ c.pools, p'.id = p.id ∧ p'.remove = p.remove
@@ -54,16 +55,16 @@ theorem sum_pair {α β : Type} (g : α → Nat → Nat) (h : β → Nat → Nat
 theorem getD_eq (xs : List Nat) (d : Nat) : xs[d]?.getD 0 = xs.getD d 0 := by simp [List.getD_eq_getElem?_getD]
 
 section link
-variable {c c' : Case} {f : Nat → Nat} {ret : List Nat} {a b : Nat → Nat} {stuck : Bool}
+variable {c c' : Case} {f : Nat → Nat} {ret : List Nat} {a b δ : Nat → Nat} {stuck : Bool}
 
-theorem Link.get (k : Link c c' f a b stuck) {i : Nat} {x' : VM} (h : c'.jobs[i]? = some x') :
-    ∃ x, c.jobs[i]? = some x ∧ Twin a b stuck (f i) x x' := by
+theorem Link.get (k : Link c c' f a b δ stuck) {i : Nat} {x' : VM} (h : c'.jobs[i]? = some x') :
+    ∃ x, c.jobs[i]? = some x ∧ Twin a b δ (fun d => ∃ l ∈ c.limits, l.dim = d) stuck (f i) x x' := by
   have lt : i < c.jobs.length := by
     rw [← k.size]
     exact (List.getElem?_eq_some_iff.mp h).1
   exact ⟨_, List.getElem?_eq_getElem lt, k.twin i _ _ (List.getElem?_eq_getElem lt) h⟩
 
-theorem Link.sum (k : Link c c' f a b stuck) {g h : VM → Nat → Nat} (m n : Nat)
+theorem Link.sum (k : Link c c' f a b δ stuck) {g h : VM → Nat → Nat} (m n : Nat)
     (le : ∀ (i : Nat) (x x' : VM), c.jobs[i]? = some x → c'.jobs[i]? = some x' → h x' i * n ≤ g x i * m) :
     sumJobs c' h * n ≤ sumJobs c g * m := by
   unfold sumJobs
@@ -73,7 +74,7 @@ theorem Link.sum (k : Link c c' f a b stuck) {g h : VM → Nat → Nat} (m n : N
   rw [Nat.zero_add, Nat.mul_comm n, Nat.mul_comm m]
   exact this
 
-theorem Link.count (k : Link c c' f a b stuck) {g h : VM → Nat → Nat}
+theorem Link.count (k : Link c c' f a b δ stuck) {g h : VM → Nat → Nat}
     (e : ∀ (i : Nat) (x x' : VM), c.jobs[i]? = some x → c'.jobs[i]? = some x' → h x' i = g x i) :
     sumJobs c' h = sumJobs c g := by
   refine Nat.le_antisymm ?_ ?_
@@ -83,13 +84,13 @@ theorem Link.count (k : Link c c' f a b stuck) {g h : VM → Nat → Nat}
     rw [Nat.zero_add, e i x x' q p]
     exact Nat.le_refl _
 
-theorem Link.start (k : Link c c' f a b stuck) {l l' : Limit} (h : l'.host = l.host) (d : l'.dim = l.dim)
+theorem Link.start (k : Link c c' f a b δ stuck) {l l' : Limit} (hl : l ∈ c.limits) (h : l'.host = l.host) (d : l'.dim = δ l.dim)
     (s : l'.stay = l.stay) (r : l'.free = l.free) : start c' l' * b l.dim = start c l * a l.dim := by
   have e : ∀ (i : Nat) (x x' : VM), c.jobs[i]? = some x → c'.jobs[i]? = some x' →
       (if x'.src = l'.host then initial x' l' else 0) * b l.dim = (if x.src = l.host then initial x l else 0) * a l.dim := by
     intro i x x' hx hx'
     have t := k.twin i x x' hx hx'
-    have q := t.before l.dim
+    have q := t.before l.dim ⟨l, hl, rfl⟩
     rw [t.src, h]
     split
     · simp only [initial, getD_eq, d, s, r]
@@ -106,7 +107,7 @@ theorem Link.start (k : Link c c' f a b stuck) {l l' : Limit} (h : l'.host = l.h
   rw [Nat.mul_comm (a _), Nat.mul_comm (b _)]
   exact Nat.le_of_eq this.symm
 
-theorem Link.load (k : Link c c' f a b stuck) {l l' : Limit} (h : l'.host = l.host) (d : l'.dim = l.dim)
+theorem Link.load (k : Link c c' f a b δ stuck) {l l' : Limit} (hl : l ∈ c.limits) (h : l'.host = l.host) (d : l'.dim = δ l.dim)
     (s : l'.stay = l.stay) (r : l'.free = l.free) (z : l.host ≠ 0) (st : l.stay ≠ 0 → stuck = true) :
     load (c'.plan f ret) (direct (c'.plan f ret)) l' * b l.dim ≤ load (c.plan f ret) (direct (c.plan f ret)) l * a l.dim := by
   by_cases o : l.stay = 0 ∨ l.host ∉ ret
@@ -116,7 +117,7 @@ theorem Link.load (k : Link c c' f a b stuck) {l l' : Limit} (h : l'.host = l.ho
       rw [h]
       split
       · rename_i e
-        have := t.after (.inl (by rw [e]; exact z)) l.dim
+        have := t.after (.inl (by rw [e]; exact z)) l.dim ⟨l, hl, rfl⟩
         simp only [qty, held, getD_eq, d, s, r]
         rw [Nat.mul_right_comm, Nat.mul_right_comm _ _ (a _)]
         exact Nat.mul_le_mul_right _ this
@@ -126,7 +127,7 @@ theorem Link.load (k : Link c c' f a b stuck) {l l' : Limit} (h : l'.host = l.ho
       split
       · by_cases y : l.stay = 0
         · simp [keep, s, y]
-        · have := t.after (.inr (st y)) l.dim
+        · have := t.after (.inr (st y)) l.dim ⟨l, hl, rfl⟩
           simp only [keep, held, getD_eq, d, s]
           rw [Nat.mul_right_comm, Nat.mul_right_comm _ _ (a _)]
           exact Nat.mul_le_mul_right _ this
@@ -139,20 +140,20 @@ theorem Link.load (k : Link c c' f a b stuck) {l l' : Limit} (h : l'.host = l.ho
     rw [this, Nat.zero_mul]
     exact Nat.zero_le _
 
-theorem Link.moved (k : Link c c' f a b stuck) (p p' : VM → Bool)
+theorem Link.moved (k : Link c c' f a b δ stuck) (p p' : VM → Bool)
     (e : ∀ (i : Nat) (x x' : VM), c.jobs[i]? = some x → c'.jobs[i]? = some x' → p' (put f x' i) = p (put f x i)) :
     ((c'.plan f ret).jobs.filter p').length = ((c.plan f ret).jobs.filter p).length := by
   rw [length_filter_sum, length_filter_sum, sum_plan, sum_plan]
   exact k.count fun i x x' hx hx' => by rw [e i x x' hx hx']
 
-theorem Link.cost (k : Link c c' f a b stuck) :
+theorem Link.cost (k : Link c c' f a b δ stuck) :
     ((Placement.moved (c'.plan f ret)).map VM.cost).sum = ((Placement.moved (c.plan f ret)).map VM.cost).sum := by
   simp only [Placement.moved, sum_filter, sum_plan]
   refine k.count fun i x x' hx hx' => ?_
   have t := k.twin i x x' hx hx'
   simp [put, t.src, t.cost]
 
-theorem Link.dst (k : Link c c' f a b stuck) (i : Nat) :
+theorem Link.dst (k : Link c c' f a b δ stuck) (i : Nat) :
     (c'.plan f ret).jobs[i]?.map VM.dst = (c.plan f ret).jobs[i]?.map VM.dst := by
   rw [get_plan, get_plan]
   cases h : c'.jobs[i]? with
@@ -165,7 +166,7 @@ theorem Link.dst (k : Link c c' f a b stuck) (i : Nat) :
     obtain ⟨x, hx, _⟩ := k.get h
     simp [hx, put]
 
-theorem Link.src (k : Link c c' f a b stuck) (i : Nat) :
+theorem Link.src (k : Link c c' f a b δ stuck) (i : Nat) :
     (c'.plan f ret).jobs[i]?.map VM.src = (c.plan f ret).jobs[i]?.map VM.src := by
   rw [get_plan, get_plan]
   cases h : c'.jobs[i]? with
@@ -202,7 +203,7 @@ theorem filterMap_pair {α β γ : Type} (F : α × Nat → Option γ) (G : β �
     rw [show n + 0 = n from rfl] at z
     rw [z]
 
-theorem Link.log (k : Link c c' f a b stuck) : (direct (c'.plan f ret)).log = (direct (c.plan f ret)).log := by
+theorem Link.log (k : Link c c' f a b δ stuck) : (direct (c'.plan f ret)).log = (direct (c.plan f ret)).log := by
   refine filterMap_pair _ _ _ _ 0 (by simp [plan_jobs, k.size]) fun i x x' hx hx' => ?_
   have s := k.src (ret := ret) i
   have d := k.dst (ret := ret) i
@@ -214,7 +215,7 @@ theorem cross {x y x' y' m n : Nat} (n0 : 0 < n) (hx : x' * n ≤ x * m) (hy : y
   Nat.le_of_mul_le_mul_right (Nat.le_trans hx (Nat.le_trans (Nat.mul_le_mul_right m h) hy)) n0
 
 /-- A plan that fits the first case fits the second. -/
-theorem Link.good (k : Link c c' f a b stuck) (g : Good c f ret) (z : ∀ l ∈ c.limits, l.host ≠ 0) : Good c' f ret := by
+theorem Link.good (k : Link c c' f a b δ stuck) (g : Good c f ret) (z : ∀ l ∈ c.limits, l.host ≠ 0) : Good c' f ret := by
   have ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10⟩ := g
   have mv : (Placement.moved (c'.plan f ret)).length = (Placement.moved (c.plan f ret)).length :=
     k.moved _ _ fun i x x' hx hx' => by simp [put, (k.twin i x x' hx hx').src]
@@ -270,8 +271,8 @@ theorem Link.good (k : Link c c' f a b stuck) (g : Good c f ret) (z : ∀ l ∈ 
   · intro l' hl'
     obtain ⟨l, hl, h1, h2, h3, h4, h5, st, cap, _⟩ := k.limit l' hl'
     have ⟨a0, b0⟩ := k.pos l.dim
-    have ld := k.load (ret := ret) h1 h2 h4 h5 (z l hl) st
-    have stt := k.start h1 h2 h4 h5
+    have ld := k.load (ret := ret) hl h1 h2 h4 h5 (z l hl) st
+    have stt := k.start hl h1 h2 h4 h5
     have w := g7 l hl
     unfold Within over at w ⊢
     rw [start_plan] at w ⊢
@@ -306,9 +307,9 @@ theorem Link.good (k : Link c c' f a b stuck) (g : Good c f ret) (z : ∀ l ∈ 
         obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hy
         obtain ⟨x, hx, t⟩ := k.get (List.mem_zipIdx_iff_getElem?.mp hq)
         have yd : f q.2 = l.host := by rw [← h1]; exact yd
-        have af := t.after (.inl (by rw [yd]; exact z l hl)) l.dim
+        have af := t.after (.inl (by rw [yd]; exact z l hl)) l.dim ⟨l, hl, rfl⟩
         have := w.2 (put f x q.2) (List.mem_iff_getElem?.mpr ⟨q.2, by simp [get_plan, hx]⟩) yd (by
-          have pos : 0 < q.1.quantities.getD l.dim 0 * (l.stay + l.free) := by
+          have pos : 0 < q.1.quantities.getD (δ l.dim) 0 * (l.stay + l.free) := by
             simpa only [qty, held, put, getD_eq, h2, h4, h5] using pos
           simp only [qty, held, put, getD_eq]
           have p1 := Nat.pos_of_mul_pos_right pos
@@ -404,26 +405,26 @@ theorem live_plan {c c' : Case} {s : State} {l l' : Limit} {m n : Nat} (size : c
         rw [← Nat.mul_assoc, Nat.mul_comm n, q, ← Nat.mul_assoc, Nat.mul_comm m]
       · rfl
 
-theorem Link.exact (k : Link c c' f a b stuck) (g : Good c f ret) (st : stuck = true) {i : Nat} {x x' : VM}
-    (hx : c.jobs[i]? = some x) (hx' : c'.jobs[i]? = some x') (d : Nat) :
-    x'.quantities.getD d 0 * b d = x.quantities.getD d 0 * a d := by
+theorem Link.exact (k : Link c c' f a b δ stuck) (g : Good c f ret) (st : stuck = true) {i : Nat} {x x' : VM}
+    (hx : c.jobs[i]? = some x) (hx' : c'.jobs[i]? = some x') {l : Limit} (hl : l ∈ c.limits) :
+    x'.quantities.getD (δ l.dim) 0 * b l.dim = x.quantities.getD l.dim 0 * a l.dim := by
   have t := k.twin i x x' hx hx'
   have p := k.alone st x (List.mem_of_getElem? hx)
   rw [← t.loner p, ← (valid_put.mp (job_ok g hx)).2.2.2.1 p]
-  exact t.before d
+  exact t.before l.dim ⟨l, hl, rfl⟩
 
 /-- When no pool shrinks, loads agree in every state. -/
-theorem Link.live (k : Link c c' f a b stuck) (g : Good c f ret) (st : stuck = true) (s : State) {l l' : Limit}
-    (h : l'.host = l.host) (d : l'.dim = l.dim) (e1 : l'.stay = l.stay) (e2 : l'.free = l.free) :
+theorem Link.live (k : Link c c' f a b δ stuck) (g : Good c f ret) (st : stuck = true) (s : State) {l l' : Limit}
+    (hl : l ∈ c.limits) (h : l'.host = l.host) (d : l'.dim = δ l.dim) (e1 : l'.stay = l.stay) (e2 : l'.free = l.free) :
     live (c'.plan f ret) s l' * b l.dim = live (c.plan f ret) s l * a l.dim := by
   refine live_plan (by simp [plan_jobs, k.size]) h e1 e2 fun i x x' hx hx' => ?_
   rw [get_plan] at hx hx'
   obtain ⟨y, hy, rfl⟩ := Option.map_eq_some_iff.mp hx
   obtain ⟨y', hy', rfl⟩ := Option.map_eq_some_iff.mp hx'
   simp only [held, put, getD_eq, d]
-  exact k.exact g st hy hy' l.dim
+  exact k.exact g st hy hy' hl
 
-theorem Link.state (k : Link c c' f a b stuck) : direct (c'.plan f ret) = direct (c.plan f ret) := by
+theorem Link.state (k : Link c c' f a b δ stuck) : direct (c'.plan f ret) = direct (c.plan f ret) := by
   have dst : (c'.plan f ret).jobs.map VM.dst = (c.plan f ret).jobs.map VM.dst := by
     apply List.ext_getElem?; intro i; rw [List.getElem?_map, List.getElem?_map]; exact k.dst i
   have mv : (Placement.moved (c'.plan f ret)).length = (Placement.moved (c.plan f ret)).length :=
@@ -440,16 +441,24 @@ theorem Link.state (k : Link c c' f a b stuck) : direct (c'.plan f ret) = direct
   simp only [direct] at left log ⊢
   rw [dst, mv, cost, left, log]
 
-theorem Link.measured (k : Link c c' f a b stuck) (g : Good c f ret) (z : ∀ l ∈ c.limits, l.host ≠ 0) {l l' : Limit}
-    (hl : l ∈ c.limits) (h : l'.host = l.host) (sel : l'.selected = l.selected)
+theorem Link.measured (k : Link c c' f a b δ stuck) (g : Good c f ret) (z : ∀ l ∈ c.limits, l.host ≠ 0) {l l' : Limit}
+    (hl : l ∈ c.limits) (h : l'.host = l.host) (sel : l'.selected = true → l.selected = true ∧ (c'.changedOnly = true → (∃ x ∈ c.jobs, x.src = l.host ∧ x.before ≠ x.quantities) ∨
+      ∀ i x x', c.jobs[i]? = some x → c'.jobs[i]? = some x' →
+      x.src = l.host → f i ≠ 0 → x.before = x.quantities → x'.before = x'.quantities))
     (m : measured (c'.plan f ret) (direct (c'.plan f ret)) l' = true) :
     measured (c.plan f ret) (direct (c.plan f ret)) l = true := by
   unfold Placement.measured at m ⊢
-  rw [sel, show (c'.plan f ret).changedOnly = (c.plan f ret).changedOnly from k.changed] at m
   simp only [Bool.and_eq_true, Bool.or_eq_true] at m ⊢
-  refine ⟨m.1, ?_⟩
+  obtain ⟨sel, fair⟩ := sel m.1
+  refine ⟨sel, ?_⟩
+  by_cases ch : c'.changedOnly = false
+  · exact .inl (.inl (by rw [show (c.plan f ret).changedOnly = c'.changedOnly from k.changed.symm, ch]; rfl))
+  rcases fair (by simpa using ch) with ⟨x, hx, h, ne⟩ | fair
+  · refine .inl (.inr (List.any_eq_true.mpr ?_))
+    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hx
+    exact ⟨put f x i, List.mem_iff_getElem?.mpr ⟨i, by simp [get_plan, hi]⟩, by simp [put, h, ne]⟩
   rcases m.2 with (m | m) | m
-  · exact .inl (.inl m)
+  · exact absurd (show c'.changedOnly = false by simpa [Case.plan] using m) ch
   · refine .inl (.inr ?_)
     obtain ⟨y', hy', w⟩ := List.any_eq_true.mp m
     obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hy'
@@ -464,7 +473,7 @@ theorem Link.measured (k : Link c c' f a b stuck) (g : Good c f ret) (z : ∀ l 
       have : f i ≠ 0 := by
         have := z l hl
         rcases w.1 with q | q <;> omega
-      exact (w.2.resolve_left fun n => n e) (t.same same (.inl this))
+      exact (w.2.resolve_left fun n => n e) (fair i x x' hx hx' (by rcases w.1 with q | q <;> omega) this same)
     · exact .inl e
   · refine .inr ?_
     obtain ⟨r', hr', w⟩ := List.any_eq_true.mp m
@@ -476,12 +485,12 @@ theorem Link.measured (k : Link c c' f a b stuck) (g : Good c f ret) (z : ∀ l 
     have st := st (by rw [← e4]; exact w.1.2)
     rw [start_plan] at e ⊢
     refine Nat.eq_of_mul_eq_mul_right b0 ?_
-    rw [k.start e1 e2 e4 e5, ← e, k.state]
+    rw [k.start hr e1 e2 e4 e5, ← e, k.state]
     unfold Placement.load
     rw [e4, e1, show (c'.plan f ret).retired = (c.plan f ret).retired from rfl]
     split
     · simp
-    · exact k.live g st _ e1 e2 e4 e5
+    · exact k.live g st _ hr e1 e2 e4 e5
 end link
 
 /-- What one raise applies to. A service cap covers every host. -/
@@ -500,22 +509,49 @@ def Case.raise (c : Case) (up : Key → Nat) : Case :=
     maxMoves := c.maxMoves.map (· + up .moves)
     moveCaps := c.moveCaps.map fun p => (p.1, p.2 + up (.group p.1)) }
 
-/-- One reading of the snapshot to search. With `gone` it speaks only of plans that remove exactly those VMs. -/
-structure View where
+/-- A way of sharing pools, with the units and loads that go with it. -/
+structure Half where
   units : Units
   way : Share
   q : List (Nat × List Nat)
+
+/-- One case to search. With `gone` it speaks only of plans that remove exactly
+those VMs. With `other` a plan has to fit under a second way of sharing too. -/
+structure View extends Half where
   gone : Option (List Nat)
+  other : Option Half
 
 def View.shut (v : View) (i : Nat) : Bool := (v.gone.getD []).contains i
 
-/-- The case for a view, without soft limits, which depend on the order of moves. -/
-def View.case (s : Snapshot) (v : View) : Case :=
+/-- The case for a view's first way of sharing, without soft limits, which depend on the order of moves. -/
+def View.lone (s : Snapshot) (v : View) : Case :=
   let c := s.case v.units v.way v.q
   { c with
     jobs := s.vms.zipIdx.map fun p => { s.job v.units v.q p.1 p.2 with allowed := if v.shut p.2 then [] else p.1.allowed }
     limits := c.limits.map fun l => { l with soft := none }
     pools := c.pools.map fun p => { p with share := .any } }
+
+def View.mate (v : View) (o : Half) : View := ⟨o, v.gone, none⟩
+
+/-- Whether a limit of a may count toward the peak. If only changed hosts count,
+a host has changed in a once a VM that starts there has a new load in a. Without
+one, a VM there whose load differs in b alone would make the host count wrongly. -/
+def Limit.fair (l : Limit) (a b : Case) : Bool :=
+  l.selected && (!a.changedOnly || a.jobs.any (fun x => x.src == l.host && x.before != x.quantities) ||
+    (a.jobs.zip b.jobs).all fun p =>
+    p.1.src != l.host || p.1.before != p.1.quantities || p.2.before == p.2.quantities)
+
+/-- One case for two ways of sharing. Resources of b follow the n dimensions of a. -/
+def Case.join (n : Nat) (a b : Case) : Case :=
+  { a with
+    jobs := List.zipWith (fun x y => { x with before := x.before ++ y.before, quantities := x.quantities ++ y.quantities }) a.jobs b.jobs
+    limits := (a.limits.map fun l => { l with selected := l.fair a b }) ++
+      (b.limits.filter (·.physical)).map fun l => { l with dim := l.dim + n, selected := l.fair b a } }
+
+def View.case (s : Snapshot) (v : View) : Case :=
+  match v.other with
+  | none => v.lone s
+  | some o => (v.lone s).join (s.credit.length + s.caps.length) ((v.mate o).lone s)
 
 /-- Load of a pool's members, leaving out those in g. -/
 def Case.pooled (c : Case) (id d : Nat) (g : Nat → Bool) : Nat :=
@@ -560,8 +596,8 @@ structure Cover where
 
 def Snapshot.covers (s : Snapshot) (cv : Cover) : Bool :=
   let n := s.credit.length
-  cv.views.all (fun v => s.ways.contains v.way && s.whole v.units v.q &&
-    (s.case v.units v.way v.q).shared n v.gone) &&
+  let ok := fun (v : View) => s.ways.contains v.way && s.whole v.units v.q && (s.case v.units v.way v.q).shared n v.gone
+  cv.views.all (fun v => ok v && match v.other with | none => true | some o => !s.pools.isEmpty && ok (v.mate o)) &&
   (cv.views.any (fun v => v.gone == none) || (s.whole cv.units [] && s.choices.all fun g =>
     cv.views.any (fun v => v.gone == some g) || s.ways.any fun w => (s.case cv.units w []).barren n g))
 
@@ -964,21 +1000,63 @@ theorem row_cross {u' : Units} {q' : List (Nat × List Nat)} (w : Whole s u q) (
       · simp [e]
       · omega
 
+theorem same_loads (w : Whole s u q) (wv : Whole s v.units v.q)
+    (ok : (s.case v.units v.way v.q).shared s.credit.length v.gone = true)
+    (g : Good ((s.case u v.way q).raise up) f ret)
+    (m : ∀ g, v.gone = some g → ∀ (i : Nat) (r : Request), s.vms[i]? = some r →
+      (i ∈ g ↔ spot (s.pools.map (·.service)) r.service ≠ 0 ∧ f i = 0)) {h : Nat} {cap : Key → Nat} :
+    ∀ i x x', ((s.case u v.way q).raise up).jobs[i]? = some x → ((v.lone s).raise cap).jobs[i]? = some x' →
+      x.src = h → f i ≠ 0 → x.before = x.quantities → x'.before = x'.quantities := by
+  intro i x x' hx hx' _ n e
+  obtain ⟨r, hr, rfl⟩ := job_get (way := v.way) hx
+  have hx' : x' = { s.job v.units v.q r i with allowed := if v.shut i then [] else r.allowed } := by
+    simp only [View.lone, Case.raise, List.getElem?_map, List.getElem?_zipIdx, Option.map_map, hr] at hx'
+    simpa using hx'.symm
+  subst hx'
+  have mem := List.mem_of_getElem? hr
+  have share (z : spot (s.pools.map (·.service)) r.service ≠ 0) {d : Nat} (lt : d < s.credit.length) :=
+    share_cross w wv ok g (fun gs e j y hy z => by simpa [z] using m gs e j y hy) hr z n lt
+  have len := wants_length wv mem i
+  have len' := wants_length w mem i
+  have lb (u' : Units) : (tally u' r.demand).length = s.credit.length := by simp [tally, (w.demand r mem).1]
+  · by_cases z : spot (s.pools.map (·.service)) r.service = 0
+    · show (s.job v.units v.q r i).before = (s.job v.units v.q r i).quantities
+      simp [Snapshot.job, z]
+    · show (s.job v.units v.q r i).before = (s.job v.units v.q r i).quantities
+      have e : (s.job u q r i).before = (s.job u q r i).quantities := e
+      rw [quantities_eq]
+      show tally v.units r.demand ++ _ = _
+      congr 1
+      apply List.ext_getElem?
+      intro d
+      by_cases lt : d < s.credit.length
+      · have := (share z lt).2 (by rw [e])
+        simp only [quantities_eq, show ∀ u' q', (s.job u' q' r i).before = tally u' r.demand ++ s.caps.map
+          (fun p => if r.service = p.1 then 1 else 0) from fun _ _ => by simp [Snapshot.job],
+          List.getD_eq_getElem?_getD] at this
+        have l1 := lb v.units
+        rw [List.getElem?_append_left (by omega), List.getElem?_append_left (by omega),
+          List.getElem?_eq_getElem (by omega), List.getElem?_eq_getElem (by omega)] at this
+        rw [List.getElem?_eq_getElem (by omega), List.getElem?_eq_getElem (by omega)]
+        simpa using this
+      · have l1 := lb v.units
+        rw [List.getElem?_eq_none (by omega), List.getElem?_eq_none (by omega)]
+
 theorem view_link (w : Whole s u q) (wv : Whole s v.units v.q)
     (ok : (s.case v.units v.way v.q).shared s.credit.length v.gone = true)
     (g : Good ((s.case u v.way q).raise up) f ret)
     (m : ∀ g, v.gone = some g → ∀ (i : Nat) (r : Request), s.vms[i]? = some r →
       (i ∈ g ↔ spot (s.pools.map (·.service)) r.service ≠ 0 ∧ f i = 0)) :
-    Link ((s.case u v.way q).raise up) ((v.case s).raise ((v.case s).lift v.units up)) f v.units.of u.of s.pools.isEmpty := by
+    Link ((s.case u v.way q).raise up) ((v.lone s).raise ((v.lone s).lift v.units up)) f v.units.of u.of (fun d => d) s.pools.isEmpty := by
   have alone {r : Request} {i : Nat} {u' : Units} {q' : List (Nat × List Nat)}
       (z : spot (s.pools.map (·.service)) r.service = 0) :
       (s.job u' q' r i).before = (s.job u' q' r i).quantities := by simp [Snapshot.job, z]
-  refine ⟨fun d => ⟨wv.pos d, w.pos d⟩, rfl, rfl, rfl, rfl, rfl, by simp [View.case, Case.raise, Snapshot.case],
+  refine ⟨fun d => ⟨wv.pos d, w.pos d⟩, rfl, rfl, rfl, rfl, rfl, by simp [View.lone, Case.raise, Snapshot.case],
     ?_, ?_, ?_, ?_, ?_, rfl, ?_, ?_, ?_⟩
   · intro i x x' hx hx'
     obtain ⟨r, hr, rfl⟩ := job_get (way := v.way) hx
     have hx' : x' = { s.job v.units v.q r i with allowed := if v.shut i then [] else r.allowed } := by
-      simp only [View.case, Case.raise, List.getElem?_map, List.getElem?_zipIdx, Option.map_map, hr] at hx'
+      simp only [View.lone, Case.raise, List.getElem?_map, List.getElem?_zipIdx, Option.map_map, hr] at hx'
       simpa using hx'.symm
     subst hx'
     have mem := List.mem_of_getElem? hr
@@ -988,7 +1066,7 @@ theorem view_link (w : Whole s u q) (wv : Whole s v.units v.q)
     have len := wants_length wv mem i
     have len' := wants_length w mem i
     have lb (u' : Units) : (tally u' r.demand).length = s.credit.length := by simp [tally, (w.demand r mem).1]
-    refine ⟨rfl, rfl, rfl, rfl, rfl, fun z a => ?_, before_cross w wv mem i, fun n d => ?_, fun e n => ?_, alone⟩
+    refine ⟨rfl, rfl, rfl, rfl, rfl, fun z a => ?_, fun d _ => before_cross w wv mem i d, fun n d _ => ?_, alone⟩
     · have : v.shut i = false := by
         unfold View.shut
         cases h : v.gone with
@@ -1009,27 +1087,6 @@ theorem view_link (w : Whole s u q) (wv : Whole s v.units v.q)
           rw [of_ge w (by omega), of_ge wv (by omega), quantities_eq, quantities_eq, List.getD_eq_getElem?_getD,
             List.getD_eq_getElem?_getD, List.getElem?_append_right (by omega), List.getElem?_append_right (by omega), len, len']
           exact Nat.le_refl _
-    · by_cases z : spot (s.pools.map (·.service)) r.service = 0
-      · exact alone z
-      · show (s.job v.units v.q r i).before = (s.job v.units v.q r i).quantities
-        have e : (s.job u q r i).before = (s.job u q r i).quantities := e
-        rw [quantities_eq]
-        show tally v.units r.demand ++ _ = _
-        congr 1
-        apply List.ext_getElem?
-        intro d
-        by_cases lt : d < s.credit.length
-        · have := (share z n lt).2 (by rw [e])
-          simp only [quantities_eq, show ∀ u' q', (s.job u' q' r i).before = tally u' r.demand ++ s.caps.map
-            (fun p => if r.service = p.1 then 1 else 0) from fun _ _ => by simp [Snapshot.job],
-            List.getD_eq_getElem?_getD] at this
-          have l1 := lb v.units
-          rw [List.getElem?_append_left (by omega), List.getElem?_append_left (by omega),
-            List.getElem?_eq_getElem (by omega), List.getElem?_eq_getElem (by omega)] at this
-          rw [List.getElem?_eq_getElem (by omega), List.getElem?_eq_getElem (by omega)]
-          simpa using this
-        · have l1 := lb v.units
-          rw [List.getElem?_eq_none (by omega), List.getElem?_eq_none (by omega)]
   · intro l' hl'
     obtain ⟨_, h1, rfl⟩ := List.mem_map.mp hl'
     obtain ⟨_, h2, rfl⟩ := List.mem_map.mp h1
@@ -1041,7 +1098,7 @@ theorem view_link (w : Whole s u q) (wv : Whole s v.units v.q)
         (s.limit v.units r).physical = (s.limit u r).physical ∧ (s.limit v.units r).stay = (s.limit u r).stay ∧
         (s.limit v.units r).free = (s.limit u r).free := by cases r <;> exact ⟨rfl, rfl, rfl, rfl, rfl⟩
     have key : keyOf { s.limit v.units r with soft := none } = keyOf (s.limit u r) := by cases r <;> rfl
-    refine ⟨same.1, same.2.1, same.2.2.1, same.2.2.2.1, same.2.2.2.2, credit, ?_, by cases r <;> rfl⟩
+    refine ⟨same.1, same.2.1, same.2.2.1, same.2.2.2.1, same.2.2.2.2, credit, ?_, fun sel => ⟨by cases r <;> exact sel, fun _ => .inr (same_loads w wv ok g m)⟩⟩
     have b0 := w.pos (s.limit u r).dim
     dsimp only [Function.comp]
     rw [key]
@@ -1051,10 +1108,10 @@ theorem view_link (w : Whole s u q) (wv : Whole s v.units v.q)
       left
       rw [z]; exact sum0
     · right
-      have mem : { s.limit v.units r with soft := none } ∈ (v.case s).limits := by
-        simp only [View.case, List.mem_map, Snapshot.case]
+      have mem : { s.limit v.units r with soft := none } ∈ (v.lone s).limits := by
+        simp only [View.lone, List.mem_map, Snapshot.case]
         exact ⟨_, ⟨r, hr, rfl⟩, rfl⟩
-      have big := single_le (start (v.case s)) mem
+      have big := single_le (start (v.lone s)) mem
       have at_dim : (match keyOf (s.limit u r) with | .capacity _ d => v.units.of d | _ => 1) = v.units.of (s.limit u r).dim := by
         cases r with
         | amount h d cap => rfl
@@ -1065,15 +1122,15 @@ theorem view_link (w : Whole s u q) (wv : Whole s v.units v.q)
       refine Nat.add_le_add_left (Nat.le_trans ?_ (Nat.mul_le_mul_left _ b0)) _
       omega
   · intro k' hk'
-    simp only [View.case, Case.raise, Snapshot.case, Option.mem_def, Option.map_eq_some_iff] at hk' ⊢
+    simp only [View.lone, Case.raise, Snapshot.case, Option.mem_def, Option.map_eq_some_iff] at hk' ⊢
     obtain ⟨k, hk, rfl⟩ := hk'
     exact ⟨_, ⟨k, hk, rfl⟩, Nat.add_le_add_left (lift_le _ _ _ _ rfl) _⟩
   · intro p' hp'
-    simp only [View.case, Case.raise, Snapshot.case, List.mem_map] at hp'
+    simp only [View.lone, Case.raise, Snapshot.case, List.mem_map] at hp'
     obtain ⟨_, ⟨p, hp, rfl⟩, rfl⟩ := hp'
     exact ⟨_, List.mem_map.mpr ⟨_, List.mem_map.mpr ⟨p, hp, rfl⟩, rfl⟩, rfl, Nat.add_le_add_left (lift_le _ _ _ _ rfl) _⟩
   · intro p' hp'
-    simp only [View.case, Case.raise, List.mem_map] at hp'
+    simp only [View.lone, Case.raise, List.mem_map] at hp'
     obtain ⟨p, hp, rfl⟩ := hp'
     simp only [Snapshot.case, List.mem_map] at hp
     obtain ⟨p, hp, rfl⟩ := hp
@@ -1085,7 +1142,7 @@ theorem view_link (w : Whole s u q) (wv : Whole s v.units v.q)
   · intro p hp
     exact ⟨_, List.mem_map.mpr ⟨p, hp, rfl⟩, rfl⟩
   · intro l' hl' ph x' hx'
-    simp only [View.case, Case.raise, List.map_map, List.mem_map, Snapshot.case] at hl' hx'
+    simp only [View.lone, Case.raise, List.map_map, List.mem_map, Snapshot.case] at hl' hx'
     obtain ⟨r, hr, rfl⟩ := hl'
     obtain ⟨y, hy, rfl⟩ := hx'
     cases r with
@@ -1302,20 +1359,31 @@ def Snapshot.Works (s : Snapshot) (ks : List Key) (P : Case → Prop) (f : Nat �
   ∀ way ∈ s.ways, ∃ c, s.Reads way c ∧ ∃ up : Key → Nat, (∀ k, k ∉ ks → up k = 0) ∧
     Good (c.raise up) f ret ∧ P (c.raise up)
 
+/-- The plan is one for the first way of sharing in v. -/
+def Snapshot.Enters (s : Snapshot) (ks : List Key) (P : Case → Prop) (f : Nat → Nat) (ret : List Nat) (v : View) : Prop :=
+  s.whole v.units v.q = true ∧ ∃ u q, s.whole u q = true ∧ ∃ up : Key → Nat, (∀ k, k ∉ ks → up k = 0) ∧
+    Good ((s.case u v.way q).raise up) f ret ∧ P ((s.case u v.way q).raise up) ∧
+    Link ((s.case u v.way q).raise up) ((v.lone s).raise ((v.lone s).lift v.units up)) f v.units.of u.of (fun d => d) s.pools.isEmpty
+
 /-- Every plan is a plan of some view. -/
 theorem covered {cv : Cover} (ok : s.covers cv = true) {ks : List Key} {P : Case → Prop} (g : s.Works ks P f ret) :
-    ∃ v ∈ cv.views, v.way ∈ s.ways ∧ ∃ u q, s.whole u q = true ∧ ∃ up : Key → Nat, (∀ k, k ∉ ks → up k = 0) ∧
-      Good ((s.case u v.way q).raise up) f ret ∧ P ((s.case u v.way q).raise up) ∧
-      Link ((s.case u v.way q).raise up) ((v.case s).raise ((v.case s).lift v.units up)) f v.units.of u.of s.pools.isEmpty := by
+    ∃ v ∈ cv.views, s.Enters ks P f ret v ∧ ∀ o, v.other = some o → s.pools ≠ [] ∧ s.Enters ks P f ret (v.mate o) := by
   simp only [Snapshot.covers, Bool.and_eq_true, List.all_eq_true] at ok
-  have enter (v : View) (hv : v ∈ cv.views) (m : ∀ g, v.gone = some g → g = s.left f s.pools) : ∃ v ∈ cv.views, v.way ∈ s.ways ∧
-      ∃ u q, s.whole u q = true ∧ ∃ up : Key → Nat, (∀ k, k ∉ ks → up k = 0) ∧ Good ((s.case u v.way q).raise up) f ret ∧
-      P ((s.case u v.way q).raise up) ∧ Link ((s.case u v.way q).raise up) ((v.case s).raise ((v.case s).lift v.units up)) f v.units.of u.of s.pools.isEmpty := by
-    obtain ⟨⟨h1, h2⟩, h3⟩ := ok.1 v hv
-    have h1 : v.way ∈ s.ways := by simpa using h1
-    obtain ⟨_, ⟨u, q, w, rfl⟩, up, z, g, r⟩ := g v.way h1
-    exact ⟨v, hv, h1, u, q, w, up, z, g, r, view_link (whole_iff w) (whole_iff h2) h3 g fun gs e i r hr => by
+  have one (v : View) (ok : (s.ways.contains v.way = true ∧ s.whole v.units v.q = true) ∧
+      (s.case v.units v.way v.q).shared s.credit.length v.gone = true)
+      (m : ∀ g, v.gone = some g → g = s.left f s.pools) : s.Enters ks P f ret v := by
+    obtain ⟨⟨h1, h2⟩, h3⟩ := ok
+    obtain ⟨_, ⟨u, q, w, rfl⟩, up, z, g, r⟩ := g v.way (by simpa using h1)
+    exact ⟨h2, u, q, w, up, z, g, r, view_link (whole_iff w) (whole_iff h2) h3 g fun gs e i r hr => by
       rw [m gs e]; exact mem_left g hr⟩
+  have enter (v : View) (hv : v ∈ cv.views) (m : ∀ g, v.gone = some g → g = s.left f s.pools) : ∃ v ∈ cv.views,
+      s.Enters ks P f ret v ∧ ∀ o, v.other = some o → s.pools ≠ [] ∧ s.Enters ks P f ret (v.mate o) := by
+    have h := ok.1 v hv
+    refine ⟨v, hv, one v h.1 m, fun o e => ?_⟩
+    have h := h.2
+    rw [e] at h
+    simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff] at h
+    exact ⟨h.1, one (v.mate o) h.2 m⟩
   have ne : ∃ way, way ∈ s.ways := by
     unfold Snapshot.ways
     split
@@ -1357,11 +1425,235 @@ theorem hosts_pos {way : Share} : ∀ l ∈ ((s.case u way q).raise up).limits, 
     omega
   rcases List.mem_append.mp hr with hr | hr <;> obtain ⟨_, _, rfl⟩ := List.mem_map.mp hr <;> exact pos
 
-theorem open_soft (up : Key → Nat) : ∀ l ∈ ((v.case s).raise up).limits, l.soft = none := by
+theorem open_soft (up : Key → Nat) : ∀ l ∈ ((v.lone s).raise up).limits, l.soft = none := by
   intro l hl
   obtain ⟨_, h, rfl⟩ := List.mem_map.mp hl
   obtain ⟨_, _, rfl⟩ := List.mem_map.mp h
   rfl
+
+/-! A plan that fits a and b fits their join. Each half of the join's limits links to one of them. -/
+
+structure Mates (n : Nat) (a b : Case) : Prop where
+  soft : (∀ l ∈ a.limits, l.soft = none) ∧ ∀ l ∈ b.limits, l.soft = none
+  size : b.jobs.length = a.jobs.length
+  remove : b.remove = a.remove
+  online : b.online = a.online
+  apart : b.apart = a.apart
+  noWorse : b.noWorse = a.noWorse
+  forbidden : b.forbidden = a.forbidden
+  maxMoves : b.maxMoves = a.maxMoves
+  moveCaps : b.moveCaps = a.moveCaps
+  pools : b.pools = a.pools
+  changed : b.changedOnly = a.changedOnly
+  twin : ∀ (i : Nat) (x y : VM), a.jobs[i]? = some x → b.jobs[i]? = some y → x.before.length = n ∧ x.quantities.length = n ∧
+    y.src = x.src ∧ y.cost = x.cost ∧ y.optional = x.optional ∧ y.pool = x.pool ∧ y.group = x.group ∧
+    y.allowed = x.allowed ∧ (x.pool = 0 → x.before = x.quantities ∧ y.before = y.quantities)
+  dims : ∀ l ∈ a.limits, l.dim < n ∧ l.stay = 0 ∧ l.host ≠ 0
+  stay : ∀ l ∈ b.limits, l.stay = 0 ∧ l.host ≠ 0
+  share : ∀ p ∈ a.pools, p.share = .any
+  service : ∀ l ∈ a.limits, l.physical = false → ∀ x ∈ a.jobs, qty x l = initial x l
+
+section join
+variable {n : Nat} {a b : Case} {f : Nat → Nat} {ret : List Nat}
+
+theorem join_get {i : Nat} {z : VM} (h : (a.join n b).jobs[i]? = some z) :
+    ∃ x y, a.jobs[i]? = some x ∧ b.jobs[i]? = some y ∧
+      z = { x with before := x.before ++ y.before, quantities := x.quantities ++ y.quantities } := by
+  simp only [Case.join, List.getElem?_zipWith] at h
+  cases hx : a.jobs[i]? with
+  | none => simp [hx] at h
+  | some x =>
+    cases hy : b.jobs[i]? with
+    | none => simp [hx, hy] at h
+    | some y => exact ⟨x, y, rfl, rfl, by simpa [hx, hy] using h.symm⟩
+
+theorem fair_same {a b : Case} {l : Limit} (e : l.fair a b = true) : l.selected = true ∧ (a.changedOnly = true →
+    (∃ x ∈ a.jobs, x.src = l.host ∧ x.before ≠ x.quantities) ∨ ∀ (i : Nat) (x y : VM), a.jobs[i]? = some x → b.jobs[i]? = some y → x.src = l.host → x.before = x.quantities → y.before = y.quantities) := by
+  simp only [Limit.fair, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', List.all_eq_true, List.any_eq_true, bne_iff_ne, beq_iff_eq] at e
+  refine ⟨e.1, fun c => ?_⟩
+  rcases e.2 with (o | o) | o
+  · simp [c] at o
+  · exact .inl o
+  refine .inr fun i x y hx hy h s => ?_
+  have := o (x, y) (List.mem_iff_getElem?.mpr ⟨i, by simp [List.zip, List.getElem?_zipWith, hx, hy]⟩)
+  rcases this with (w | w) | w
+  · exact absurd h w
+  · exact absurd s w
+  · exact w
+
+def Case.first (n : Nat) (a b : Case) : Case :=
+  { a.join n b with limits := a.limits.map fun l => { l with selected := l.fair a b } }
+
+def Case.second (n : Nat) (a b : Case) : Case :=
+  { a.join n b with limits := (b.limits.filter (·.physical)).map fun l => { l with dim := l.dim + n, selected := l.fair b a } }
+
+theorem first_link (t : Mates n a b) : Link a (a.first n b) f (fun _ => 1) (fun _ => 1) (fun d => d) false := by
+  refine ⟨fun _ => ⟨Nat.one_pos, Nat.one_pos⟩, rfl, rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_, rfl, by simp, ?_, ?_⟩
+  · simp [Case.first, Case.join, t.size]
+  · intro i x z hx hz
+    obtain ⟨x', y, hx', hy, rfl⟩ := join_get (n := n) hz
+    obtain rfl := Option.some.inj (hx.symm.trans hx')
+    have w := t.twin i x y hx hy
+    refine ⟨rfl, rfl, rfl, rfl, rfl, fun _ h => h, ?_, ?_, fun p => ?_⟩
+    · rintro _ ⟨l, hl, rfl⟩
+      have := (t.dims l hl).1
+      simp only [List.getD_eq_getElem?_getD]
+      rw [List.getElem?_append_left (by omega)]
+    · rintro _ _ ⟨l, hl, rfl⟩
+      have := (t.dims l hl).1
+      simp only [List.getD_eq_getElem?_getD]
+      rw [List.getElem?_append_left (by omega)]
+      exact Nat.le_refl _
+    · have := w.2.2.2.2.2.2.2.2 p
+      show x.before ++ y.before = x.quantities ++ y.quantities
+      rw [this.1, this.2]
+  · intro l' hl'
+    obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hl'
+    refine ⟨l, hl, rfl, rfl, rfl, rfl, rfl, fun h => absurd (t.dims l hl).2.1 h, .inl rfl, fun e => ⟨(fair_same e).1, fun c => ((fair_same e).2 c).imp id fun same i x z hx hz h _ s => ?_⟩⟩
+    obtain ⟨x', y, hx', hy, rfl⟩ := join_get (n := n) hz
+    obtain rfl := Option.some.inj (hx.symm.trans hx')
+    show x.before ++ y.before = x.quantities ++ y.quantities
+    rw [same i x y hx hy h s, s]
+  · exact fun k h => ⟨k, h, Nat.le_refl _⟩
+  · exact fun p h => ⟨p, h, rfl, Nat.le_refl _⟩
+  · exact fun p h => ⟨t.share p h, p, h, rfl, rfl⟩
+  · exact fun p h => ⟨p, h, rfl⟩
+  · intro l' hl' ph z hz
+    obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hl'
+    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hz
+    obtain ⟨x, y, hx, hy, rfl⟩ := join_get (n := n) hi
+    have w := t.twin i x y hx hy
+    have d := (t.dims l hl).1
+    have := t.service l hl ph x (List.mem_of_getElem? hx)
+    simp only [qty, held, initial] at this ⊢
+    rw [List.getElem?_append_left (by omega), List.getElem?_append_left (by omega)]
+    exact this
+
+theorem second_link (t : Mates n a b) : Link b (a.second n b) f (fun _ => 1) (fun _ => 1) (· + n) false := by
+  refine ⟨fun _ => ⟨Nat.one_pos, Nat.one_pos⟩, t.online.symm, t.remove.symm, t.apart.symm, t.noWorse.symm, t.forbidden.symm,
+    ?_, ?_, ?_, ?_, ?_, ?_, t.changed.symm, by simp, ?_, ?_⟩
+  · simp [Case.second, Case.join, t.size]
+  · intro i y z hy hz
+    obtain ⟨x, y', hx, hy', rfl⟩ := join_get (n := n) hz
+    obtain rfl := Option.some.inj (hy.symm.trans hy')
+    have w := t.twin i x y hx hy
+    refine ⟨w.2.2.1.symm, w.2.2.2.1.symm, w.2.2.2.2.1.symm, w.2.2.2.2.2.1.symm, w.2.2.2.2.2.2.1.symm,
+      fun _ h => by rw [w.2.2.2.2.2.2.2.1] at h; exact h, fun d _ => ?_, fun _ d _ => ?_, fun p => ?_⟩
+    · simp only [List.getD_eq_getElem?_getD]
+      rw [List.getElem?_append_right (by omega), w.1, Nat.add_sub_cancel]
+    · simp only [List.getD_eq_getElem?_getD]
+      rw [List.getElem?_append_right (by omega), w.2.1, Nat.add_sub_cancel]
+      exact Nat.le_refl _
+    · have := w.2.2.2.2.2.2.2.2 (by rw [← w.2.2.2.2.2.1]; exact p)
+      show x.before ++ y.before = x.quantities ++ y.quantities
+      rw [this.1, this.2]
+  · intro l' hl'
+    obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hl'
+    have hl := (List.mem_filter.mp hl).1
+    refine ⟨l, hl, rfl, rfl, rfl, rfl, rfl, fun h => absurd (t.stay l hl).1 h, .inl rfl, fun e => ⟨(fair_same e).1, fun c => ((fair_same e).2 (t.changed.trans c)).imp id fun same i y z hy hz h _ s => ?_⟩⟩
+    obtain ⟨x, y', hx, hy', rfl⟩ := join_get (n := n) hz
+    obtain rfl := Option.some.inj (hy.symm.trans hy')
+    show x.before ++ y.before = x.quantities ++ y.quantities
+    rw [same i y x hy hx h s, s]
+  · exact fun k h => ⟨k, by rw [t.maxMoves]; exact h, Nat.le_refl _⟩
+  · exact fun p h => ⟨p, by rw [t.moveCaps]; exact h, rfl, Nat.le_refl _⟩
+  · exact fun p h => ⟨t.share p h, p, by rw [t.pools]; exact h, rfl, rfl⟩
+  · exact fun p h => ⟨p, by rw [t.pools] at h; exact h, rfl⟩
+  · intro l' hl' ph
+    obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hl'
+    have := (List.mem_filter.mp hl).2
+    exact absurd (this.symm.trans ph) (by simp)
+
+theorem join_good (t : Mates n a b) (ga : Good a f ret) (gb : Good b f ret) : Good (a.join n b) f ret := by
+  have ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10⟩ := (first_link (f := f) t).good ga fun l hl => (t.dims l hl).2.2
+  have h := (second_link (f := f) t).good gb fun l hl => (t.stay l hl).2
+  refine ⟨g1, g2, g3, g4, fun p hp => ?_, g6, fun l hl => ?_, g8, g9, g10⟩
+  · have x := g5 p hp
+    have y := h.2.2.2.2.1 p hp
+    simp only [poolOK, Bool.and_eq_true, List.all_eq_true] at x y ⊢
+    refine ⟨x.1, fun l hl => ?_⟩
+    rcases List.mem_append.mp hl with hl | hl
+    · exact x.2 l hl
+    · exact y.2 l hl
+  · rcases List.mem_append.mp hl with hl | hl
+    · exact g7 l hl
+    · exact h.2.2.2.2.2.2.1 l hl
+end join
+
+theorem lone_mates {v : View} {o : Half} (w : Whole s v.units v.q) (w' : Whole s o.units o.q) (ne : s.pools ≠ []) :
+    Mates (s.credit.length + s.caps.length) (v.lone s) ((v.mate o).lone s) := by
+  have pos (v : View) : ∀ l ∈ (v.lone s).limits, l.host ≠ 0 := by
+    intro l hl
+    obtain ⟨l, h, rfl⟩ := List.mem_map.mp hl
+    exact hosts_pos (u := v.units) (q := v.q) (way := v.way) (up := fun _ => 0) { l with cap := l.cap + 0 }
+      (List.mem_map.mpr ⟨l, h, rfl⟩)
+  have stay (v : View) (w : Whole s v.units v.q) : ∀ l ∈ (v.lone s).limits, l.stay = 0 := by
+    intro l hl
+    obtain ⟨l, h, rfl⟩ := List.mem_map.mp hl
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp h
+    refine Decidable.byContradiction fun z => ne ?_
+    exact List.isEmpty_iff.mp ((row_cross w w hr).2 z)
+  have size (v : View) (w : Whole s v.units v.q) {r : Request} (m : r ∈ s.vms) (i : Nat) :
+      (s.job v.units v.q r i).before.length = s.credit.length + s.caps.length ∧
+      (s.job v.units v.q r i).quantities.length = s.credit.length + s.caps.length := by
+    rw [quantities_eq]
+    simp [Snapshot.job, tally, (w.demand r m).1, wants_length w m]
+  have soft (v : View) : ∀ l ∈ (v.lone s).limits, l.soft = none := by
+    intro l hl
+    obtain ⟨_, _, rfl⟩ := List.mem_map.mp hl
+    rfl
+  refine ⟨⟨soft v, soft (v.mate o)⟩, by simp [View.lone, Snapshot.case, View.mate],
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, by simp [View.lone, Snapshot.case, View.mate, Function.comp_def], rfl, ?_, fun l hl => ⟨?_, stay v w l hl, pos v l hl⟩,
+    fun l hl => ⟨stay (v.mate o) w' l hl, pos _ l hl⟩, ?_, ?_⟩
+  · intro i x y hx hy
+    simp only [View.lone, List.getElem?_map, List.getElem?_zipIdx, Option.map_map] at hx hy
+    cases hr : s.vms[i]? with
+    | none => simp [hr] at hx
+    | some r =>
+      simp only [hr, Option.map_some, Function.comp, Option.some.injEq, Nat.zero_add] at hx hy
+      subst hx hy
+      have := size v w (List.mem_of_getElem? hr) i
+      refine ⟨this.1, this.2, rfl, rfl, rfl, rfl, rfl, rfl, fun p => ?_⟩
+      have p : spot (s.pools.map (·.service)) r.service = 0 := p
+      constructor
+      · show (s.job v.units v.q r i).before = (s.job v.units v.q r i).quantities
+        simp [Snapshot.job, p]
+      · show (s.job o.units o.q r i).before = (s.job o.units o.q r i).quantities
+        simp [Snapshot.job, p]
+  · obtain ⟨l, h, rfl⟩ := List.mem_map.mp hl
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp h
+    obtain ⟨host, _, hr⟩ := List.mem_flatMap.mp hr
+    rcases List.mem_append.mp hr with hr | hr <;> obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hr
+    · show p.2 < _
+      have hp := List.mem_zipIdx_iff_getElem?.mp hp
+      cases e : s.capacity[host-1]? with
+      | none => simp [e] at hp
+      | some xs =>
+        rw [e, Option.getD_some] at hp
+        have := (List.getElem?_eq_some_iff.mp hp).1
+        have := (w.capacity xs (List.mem_of_getElem? e)).1
+        omega
+    · show s.credit.length + p.2 < _
+      have := (List.getElem?_eq_some_iff.mp (List.mem_zipIdx_iff_getElem?.mp hp)).1
+      omega
+  · intro p hp
+    obtain ⟨_, _, rfl⟩ := List.mem_map.mp hp
+    rfl
+  · intro l hl ph x hx
+    obtain ⟨l, h, rfl⟩ := List.mem_map.mp hl
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp h
+    obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+    cases r with
+    | amount h d cap => simp [Snapshot.limit] at ph
+    | count h d cap =>
+      have mem := List.fst_mem_of_mem_zipIdx hy
+      have ge := row_dim hr
+      have l1 := wants_length w mem y.2
+      have l2 : (tally v.units y.1.demand).length = s.credit.length := by simp [tally, (w.demand _ mem).1]
+      show (s.job v.units v.q y.1 y.2).quantities[d]?.getD 0 * _ = (s.job v.units v.q y.1 y.2).before[d]?.getD 0 * _
+      rw [quantities_eq, show (s.job v.units v.q y.1 y.2).before = tally v.units y.1.demand ++ s.caps.map
+        (fun p => if y.1.service == p.1 then 1 else 0) from rfl, List.getElem?_append_right (by omega),
+        List.getElem?_append_right (by omega), l1, l2]
 
 theorem last (P : Case → Prop) (s : Snapshot) : ∀ v ∈ [], P (View.case s v) := by simp
 
@@ -1370,16 +1662,28 @@ theorem each {P : Case → Prop} {v : View} {vs : List View} {c : Case} (e : c =
     (t : ∀ v ∈ vs, P (v.case s)) : ∀ w ∈ v::vs, P (w.case s) :=
   List.forall_mem_cons.mpr ⟨e ▸ h, t⟩
 
+theorem Snapshot.Enters.good {P : Case → Prop} (e : s.Enters [] P f ret v) : Good (v.lone s) f ret := by
+  obtain ⟨_, u, q, _, up, z, g, _, k⟩ := e
+  have := k.good g hosts_pos
+  rwa [raise_zero fun k => lift_zero _ _ (z k (by simp))] at this
+
+theorem case_good {P : Case → Prop} (e : s.Enters [] P f ret v)
+    (o : ∀ o, v.other = some o → s.pools ≠ [] ∧ s.Enters [] P f ret (v.mate o)) : Good (v.case s) f ret := by
+  unfold View.case
+  split
+  · exact e.good
+  · rename_i h eq
+    obtain ⟨ne, m⟩ := o h eq
+    exact join_good (lone_mates (whole_iff e.1) (whole_iff m.1) ne) e.good m.good
+
 /-- No choice of destinations and retired hosts is a plan of the snapshot. -/
 def Snapshot.NoPlan (s : Snapshot) : Prop := ∀ f ret, ¬ s.Works [] (fun _ => True) f ret
 
 theorem Snapshot.no_plan {s : Snapshot} (cv : Cover) (ok : s.covers cv = true)
     (h : ∀ v ∈ cv.views, Placement.NoPlan (v.case s)) : s.NoPlan := by
   intro f ret w
-  obtain ⟨v, hv, _, u, q, _, up, z, g, _, k⟩ := covered ok w
-  have := k.good g hosts_pos
-  rw [raise_zero fun k => lift_zero _ _ (z k (by simp))] at this
-  exact h v hv f ret this
+  obtain ⟨v, hv, e, o⟩ := covered ok w
+  exact h v hv f ret (case_good e o)
 
 #print axioms Snapshot.no_plan
 end enter

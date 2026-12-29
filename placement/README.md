@@ -391,8 +391,10 @@ moves. The file says so. For proportional pools the search first counts each
 survivor at its own load, which its share never falls below. If that is not
 enough, it writes one proof for each choice of removed VMs, with exact shares, up to
 256 choices. [Cover.lean](isc_placement/Cover.lean) proves that such cases cover
-every plan. With `["equal", "proportional"]` each case is refuted under one of
-the two ways, so a conflict that needs both at once is not found.
+every plan. With `["equal", "proportional"]` it tries each way alone, then one
+case holding both, which finds conflicts that need the two ways at once. With
+`peak_over: "changed_hosts"`, a pool member that declares no demand can still
+leave the best peak unproved.
 
 Tested with Lean 4.35.0 and 4.38.0-rc2. Use fresh output paths. Generation and verification
 are separate. Only run Lean on locally generated, trusted source files.
