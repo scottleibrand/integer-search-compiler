@@ -439,8 +439,15 @@ nonnegative price on each limit, the move cost and the retired hosts, adds
 up the cheapest option for every VM, and finds that the total exceeds what
 the limits allow. OR-Tools suggests prices if installed. Lean recomputes the
 whole sum in integers. [Tests](test_optimal.py) compare every claim with
-exhaustive enumeration. On one four-core Linux guest, replaying a plan and
-its least cost for 600 VMs on 60 hosts took about 75 seconds.
+exhaustive enumeration. Lean checking times on one four-core
+Linux guest, with several running at once, for synthetic fleets of 600 VMs on 60 hosts:
+
+| Proof | Seconds |
+| --- | --- |
+| Replay of a plan with soft limits and half departure credit | 45 |
+| A plan is best on all three objectives | 77 |
+| The same with half departure credit | 101 |
+| `explain` names the fewest limits, half departure credit | 81 |
 
 ### When no plan exists
 
@@ -480,7 +487,7 @@ equal shares of a shrinking pool, complete rows, service dimensions, IDs and
 hashes. Lean does not verify JSON parsing, CP-SAT, global optimality, or that
 the input captures the operator's intended constraints. On one four-core
 Linux guest with Lean 4.35.0, synthetic refutations of 600 and 1,200 VMs took
-10 to 71 seconds to check.
+12 to 60 seconds to check.
 Large replays may hit kernel resource limits. Treat a failed replay as
 unverified. Generated Lean files contain private numeric inventory data.
 
