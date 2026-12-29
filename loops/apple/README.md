@@ -86,3 +86,24 @@ The final run had substantial competing load. The unchanged CPU control varied f
 ~~~sh
 python3 -B loops/bench.py 3 10 0 512 48 --modes 0145 --audit 45
 ~~~
+
+## Does unrolling improve the whole search?
+
+The [three-round replay](recheck.txt) on 82e785e gave medians of 20.545 s for hand CPU, 12.524 s for hand Metal, 13.010 s for generated independent Metal and 14.814 s for generated cooperative Metal. Both full mask audits passed. This used the ordinary 0/512 job under concurrent laptop load.
+
+The [six-order experiment](recheck-paired.txt) compared the hand-written path (H), the packed independent shader with just its two unroll hints removed (P) and the shipping independent shader (U). The [driver](paired.py) uses a single host, a common CPU reference and every possible order once. It checks all counters and sorted outputs each time and audits masks separately for all three. Removing the hints leaves compiler optimization enabled.
+
+| Implementation | Median seconds | Total seconds over six passes |
+|---|---:|---:|
+| Hand-written H | 10.773 | 64.992 |
+| Packed without hints P | 9.446 | 59.715 |
+| Packed with hints U | 10.294 | 63.355 |
+
+U won three of six against H and two of six against P. It took 6.1% more time in total than P. The faster isolated kernel did not yield a consistent wall-clock advantage. These measurements cover one shard on a busy M1 Pro. They do not establish a preferred schedule across devices or a change in search coverage.
+
+From the repository root, pass a new output directory on a Metal Mac.
+
+~~~sh
+python3 -B loops/bench.py 3 10 0 512 48 --modes 0145 --audit 45
+python3 -B loops/apple/paired.py "$HOME/Library/Developer/IntegerSearchCompiler/paired-run"
+~~~
