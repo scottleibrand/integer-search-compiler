@@ -32,7 +32,46 @@ def table(group, directory):
             yield name, n, int(lb), int(best)
 
 
-def proof(label, items, cap, weights, bins, lb, k, rule=None):
+def chunks(rows, cap, maximum, threshold):
+    """Separate kernel declarations bound peak memory. Splitting is untrusted."""
+    decls = []
+
+    def visit(i, room, limit):
+        attempts = 0
+
+        def count(j, left):
+            nonlocal attempts
+            for idx in range(j, len(rows)):
+                attempts += 1
+                if attempts > threshold:
+                    break
+                rest = [a-b for a, b in zip(left, rows[idx][1])]
+                if min(rest) >= 0:
+                    count(idx+1, rest)
+
+        count(i, room)
+        proof = "by decide +kernel"
+        if attempts > threshold:
+            w, demand = rows[i]
+            rest = [a-b for a, b in zip(room, demand)]
+            skip = visit(i+1, room, limit)
+            args = f"(i := {rows[i]}) (is := xs.drop {i+1})"
+            if min(rest) < 0:
+                proof = f"skipItem {args} (by decide +kernel) {skip}"
+            else:
+                take = visit(i+1, rest, limit-w)
+                proof = (f"fork {args} (r := {rest}) (t := {limit-w}) "
+                         f"(by decide +kernel) (by decide +kernel) {skip} {take}")
+        name = f"branch{len(decls)}"
+        decls.append(f"theorem {name} : maxPrice (xs.drop {i}) {room} ≤ {limit} := {proof}")
+        return name
+
+    root = visit(0, list(cap), maximum)
+    return "\n".join(decls), f"boundedMinimum {root}"
+
+
+def proof(label, items, cap, weights, bins, lb, k, rule=None, maximum=None):
+    branches = ""
     rows = list(zip(weights or [0]*len(items), map(list, items)))
     # Put large items first to prune infeasible branches early in the kernel.
     if weights and len(items) > 40:
@@ -41,9 +80,21 @@ def proof(label, items, cap, weights, bins, lb, k, rule=None):
         bins = [bins[i] for i in order]
     if weights:
         rule = rule or "minimum"
+        if len(rows) > 40:
+            branches, rule = chunks(rows, cap, maximum, 16000)
     else:
         j = next(j for j, c in enumerate(cap) if sum(x[j] for x in items) > (lb-1)*c)
-        rule = f"volume_minimum {j}"
+        groups = [[row for row, h in zip(rows, bins) if h == i] for i in range(k)]
+        return f"""
+namespace {label}
+def groups : List (List Item) := {groups}
+def cap : List Nat := {list(cap)}
+theorem feasible : Fits groups.flatten cap groups ∧ groups.length = {k} :=
+  ⟨grouped (by decide +kernel), rfl⟩
+theorem bound {{bs}} (ok : Fits groups.flatten cap bs) : {lb} ≤ bs.length :=
+  volume_minimum {j} (by decide +kernel) ok
+end {label}
+"""
 
     return f"""
 namespace {label}
@@ -52,6 +103,7 @@ def cap : List Nat := {list(cap)}
 def assignment : List Nat := {bins}
 theorem feasible : ∃ bs, Fits xs cap bs ∧ bs.length = {k} :=
   witness (labels := assignment) (by decide +kernel)
+{branches}
 theorem bound {{bs}} (ok : Fits xs cap bs) : {lb} ≤ bs.length :=
   {rule} (by decide +kernel) ok
 end {label}
@@ -103,7 +155,8 @@ set_option maxHeartbeats 50000000
                 if not old <= lb <= k <= best:
                     raise ValueError(label)
                 print(label, old, best, lb, k, flush=True)
-                batch.append(proof(label, items, cap, weights, bins, lb, k, rule))
+                batch.append(proof(label, items, cap, weights, bins, lb, k, rule,
+                                   c["per_host"] if weights else None))
     if not args.export and results:
         raise ValueError("unexpected cases")
     if args.lean:

@@ -1,26 +1,26 @@
 # Larger public packing certificates
 
 The two pinned benchmark tables have 704 rows with more than 20 items and
-`OPT = -1`. We targeted 320 of them, all 20 New class 6 rows at 40 and 60
-items plus all 300 Panigrahy class 4 and 5 rows above 20. The remaining
-384 were outside this run. The [results](results.json) contain only our
-prices and assignments, in original file order. They cover all 282 matched
-lower and upper bounds and 25 additional strict improvements. The other
-13 targeted rows have no result here.
+`OPT = -1`. We attempted 701, skipping three whose listed
+bounds already met. The [results](results.json) contain our prices and
+assignments in original file order. They cover all 309 matched lower and
+upper bounds we established plus 194 additional strict improvements.
+No result is claimed here for the other 201 rows.
 
 | Items | Checked rows | Exact minima | Better than best_overall | Stronger than LB |
 |---:|---:|---:|---:|---:|
 | 40 | 70 | 70 | 7 | 9 |
 | 60 | 67 | 67 | 21 | 9 |
-| 120 | 54 | 54 | 17 | 0 |
-| 250 | 59 | 49 | 34 | 0 |
-| 500 | 57 | 42 | 48 | 0 |
-| Total | 307 | 282 | 127 | 18 |
+| 120 | 73 | 58 | 36 | 0 |
+| 250 | 138 | 63 | 113 | 0 |
+| 500 | 155 | 51 | 146 | 0 |
+| Total | 503 | 309 | 323 | 18 |
 
-105 previously nonzero gaps closed. The other 177 exact rows already
-had matching lower bounds and heuristic counts. Across 127 improvements
-the total reduction is 168 bins, counting independent instances. These
-are benchmark scores, not fleet savings or a speed comparison.
+132 previously nonzero gaps closed. The other 177 exact rows already
+had matching lower bounds and heuristic counts. Across 323 improvements
+the total reduction is 688 bins, counting independent instances. These
+are benchmark scores, not fleet savings or a speed comparison. For example,
+New class1_500_3_8 drops from 188 bins to 178. Its lower bound is still 164.
 
 ## Replay
 
@@ -41,10 +41,19 @@ named `New.csv` and `Panigrahy.csv` locally (upstream suffix
 `_summary_known.csv`). All four checksums are pinned. The Lean files
 contain normalized input data, so regenerate locally. The script checks
 assignments directly and through the placement SDK. It uses exact volume
-bounds on Panigrahy and the SDK's weighted bounds on New. Python translates
-the inputs. The generated kernel proofs check both sides within the
-[packing model](../isc_placement/Packing.lean). Some cases need substantial
-memory. Run sequentially. Generating a file alone does not verify it.
+bounds on 483 cases and SDK weighted bounds on the 20 New class 6
+cases of sizes 40 and 60. Python translates
+the inputs, grouping items by assigned host for volume proofs and
+sorting the 60-item weighted cases to reduce kernel work. The generated kernel proofs check both sides within the
+[packing model](../isc_placement/Packing.lean). The larger weighted proofs split exhaustive
+checks into smaller kernel declarations to bound memory use. Run sequentially.
+Generating a file alone does not verify it.
+
+All 503 stored bounds and assignments passed Lean 4.38.0-rc2 kernel
+checks during development. Checks included batched declarations and
+different item orders. No native evaluation axiom was used. The C++ search,
+LP, CP-SAT, input parser, assignment regrouping and table comparison are
+outside the proof.
 
 ## Why the 40-item exception works
 
@@ -54,15 +63,28 @@ price is 3,919, so at 14 bins there is one unit of unused price. Hence
 every bin must score at least 279. Among those patterns the second price
 never exceeds 280, yet its total is 3,948, above 14 × 280 = 3,920.
 This rules out 14. Both sets of prices are stored with the assignment.
-The other New rows use one price vector each.
+The other 19 weighted cases use one price vector each.
 
 For discovery we used LP prices with violated single-bin constraints added
 iteratively and a CP-SAT exact cover search over feasible patterns. For the
 exception we split on whether items 5 and 12 (zero-based) share a bin and
 used LP perturbations of the tight patterns to find the two price maps.
 The final certificate needs no branch assumption or floating-point LP.
-Panigrahy uses a local move and exchange search starting at the volume
-bound. Higher counts in the file are upper bounds only.
+For the remaining families, the candidate generator searches local moves
+and swaps. A miss only guides the next guess. It never raises a lower bound.
+
+### Reproduce the local search
+
+```sh
+g++ -std=c++17 -O3 vectorpack/search.cpp -o /tmp/vp-search
+python3 bench_large.py --export > /tmp/vp-input
+python3 vectorpack/local.py /tmp/vp-search < /tmp/vp-input > /tmp/vp-plans
+```
+
+The search uses the pinned integer ranges. Random shuffles can vary by
+standard library. Output rows are family, instance, bin count and
+zero-based bin numbers in input order. See the separate replay above for
+the stored evidence. The price generation and local search are untrusted.
 
 ## Scope and prior art
 

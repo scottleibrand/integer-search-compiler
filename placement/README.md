@@ -1,6 +1,6 @@
 # Offline placement replay
 
-[Public packing benchmarks and Lean replay](BENCHMARKS.md) cover 70 minimum-host problems, including nine stronger lower bounds.
+[Public packing benchmarks and Lean replay](BENCHMARKS.md) cover 20–500 items. The [larger sweep](vectorpack/README.md) proves 309 minima and improves 323 published heuristic counts.
 
 Start with the [synthetic snapshot](examples/snapshot.json) and [candidate plan](examples/plan.json).
 From this directory, Python 3.10+ works without dependencies.

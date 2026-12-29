@@ -256,3 +256,52 @@ theorem dualMinimum {base a b gap xs c k}
 
 #print axioms dualMinimum
 end Packing
+
+namespace Packing
+
+-- A grouped witness avoids scanning the entire fleet once per host.
+def loadsFit : List Item → List Nat → Bool
+  | [], _ => true
+  | i::is, c => match takeItem i.2 c with
+    | some r => loadsFit is r
+    | none => false
+
+theorem binSublist {xs ys : List Item} {c} (p : ys.Sublist xs)
+    (h : loadsFit ys c = true) : Bin xs c ys := by
+  induction p generalizing c with
+  | slnil => exact .empty
+  | cons _ _ ih => exact .skip (ih h)
+  | cons_cons i _ ih =>
+    cases e : takeItem i.2 c with
+    | none => simp [loadsFit, e] at h
+    | some r => exact .take e (ih (by simpa [loadsFit, e] using h))
+
+theorem grouped {bins : List (List Item)} {c}
+    (h : bins.all (fun b => loadsFit b c) = true) : Fits bins.flatten c bins :=
+  ⟨List.Perm.refl _, fun _ hb => binSublist (List.sublist_flatten_of_mem hb)
+    (List.all_eq_true.mp h _ hb)⟩
+
+#print axioms grouped
+end Packing
+
+namespace Packing
+-- Split costly single-bin searches across kernel declarations.
+theorem fork {i : Item} {is c r b t} (e : takeItem i.2 c = some r)
+    (priceOK : i.1 + t ≤ b) (skip : maxPrice is c ≤ b)
+    (take : maxPrice is r ≤ t) : maxPrice (i::is) c ≤ b := by
+  rw [maxPrice, e]
+  simp only [Nat.max_le]
+  omega
+
+theorem skipItem {i : Item} {is c b} (e : takeItem i.2 c = none)
+    (skip : maxPrice is c ≤ b) : maxPrice (i::is) c ≤ b := by
+  rw [maxPrice, e]
+  exact skip
+
+theorem boundedMinimum {xs c k d}
+    (bound : maxPrice xs c ≤ d) (h : (k-1)*d < price xs)
+    {bins} (ok : Fits xs c bins) : k ≤ bins.length :=
+  minimum (Nat.lt_of_le_of_lt (Nat.mul_le_mul_left _ bound) h) ok
+
+#print axioms boundedMinimum
+end Packing

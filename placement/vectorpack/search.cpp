@@ -14,9 +14,11 @@ int main(int argc,char** argv) {
     string family, name;
     int n,d,k,lb,ub;
     while (cin>>family>>name>>n>>d>>k>>lb>>ub) {
+        if(n<1 || n>500 || d<1 || d>10 || k<1 || k>n || steps<0 || steps>1000000)
+            return 2;
         vector<int> cap(d), x(n*d);
-        for (int& z:cap) cin>>z;
-        for (int& z:x) cin>>z;
+        for (int& z:cap) if(!(cin>>z) || z<1 || z>1000) return 2;
+        for (int& z:x) if(!(cin>>z) || z<0 || z>1000) return 2;
         mt19937 rng(seed);
         vector<int> order(n), bin(n), load(k*d);
         iota(order.begin(),order.end(),0);
@@ -29,19 +31,19 @@ int main(int argc,char** argv) {
             for(int j=0;j<d;j++) load[h*d+j]+=sign*x[i*d+j];
         };
         for(int i:order){
-            int best=1000000000, b=0;
+            long long best=1LL<<60; int b=0;
             for(int h=0;h<k;h++){
-                int cost=0;
+                long long cost=0;
                 for(int j=0;j<d;j++){
-                    int a=load[h*d+j], z=a+x[i*d+j];
-                    cost+=z*z-a*a+1000*max(0,z-cap[j]);
+                    long long a=load[h*d+j], z=a+x[i*d+j];
+                    cost+=z*z-a*a+1000*max(0LL,z-cap[j]);
                 }
                 if(cost<best) best=cost,b=h;
             }
             bin[i]=b; add(i,b,1);
         }
         vector<int> hot, tabu(n);
-        auto loss=[](int z){return z>0?z*z+8*z:0;};
+        auto loss=[](long long z){return z>0?z*z+8*z:0;};
         for(int step=0;step<=steps;step++){
             hot.clear();
             for(int h=0;h<k;h++) for(int j=0;j<d;j++)
@@ -52,13 +54,14 @@ int main(int argc,char** argv) {
                 cout<<endl;
                 break;
             }
-            int a=hot[rng()%hot.size()], best=1000000000, u=-1,v=-1,b=-1, ties=0;
+            long long best=1LL<<60;
+            int a=hot[rng()%hot.size()], u=-1,v=-1,b=-1, ties=0;
             // Exchange one item on an overloaded host with an item or empty slot.
             for(int i=0;i<n;i++) if(bin[i]==a){
                 for(int q=0;q<n+k;q++){
                     int h=q<n?bin[q]:q-n;
                     if(h==a) continue;
-                    int diff=0;
+                    long long diff=0;
                     for(int j=0;j<d;j++){
                         int z=x[i*d+j]-(q<n?x[q*d+j]:0);
                         int l=load[a*d+j]-cap[j], r=load[h*d+j]-cap[j];
