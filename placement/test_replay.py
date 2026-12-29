@@ -37,7 +37,7 @@ example : accept sample 0 1 2 0 = false := by decide +kernel
             (dict(hosts=hosts(a=4, b=4), pools={"s": dict(remove=1)},
                   vms=dict(x=vm(1, "a"), y=vm(2, "b"), z=vm(8, optional=True, service="other"))),
              dict(assign={"x":"a"}, retired=[], removed=["y"]), """
-example : accept { sample with pools := [⟨1,0⟩] } 0 3 4 0 = false := by decide +kernel
+example : accept { sample with pools := [⟨1,0,.equal⟩] } 0 3 4 0 = false := by decide +kernel
 example : accept { sample with jobs := sample.jobs.map (fun j => { j with optional := false }) }
     0 3 4 0 = false := by decide +kernel
 """),
@@ -75,35 +75,36 @@ class PolicyReplay(unittest.TestCase):
         pool = dict(hosts=hosts(a=8, b=6, c=7), pools=dict(s=dict(remove=1, redistribute=["equal", "proportional"])),
                     vms=dict(x=vm(6, "a"), y=vm(3, "b"), z=vm(3, "c")))
         removed = dict(assign=dict(x="a", y="b"), retired=[], removed=["z"])
-        source, proved = optimality(pool, removed)
-        self.assertEqual(proved, [])
-        self.assertEqual(source, replay(pool, removed))
+        # No VM moves, so the cost is least. Peaks are not compared across splits.
+        self.assertEqual(optimality(pool, removed)[1:], (["unplaced", "cost"], False))
 
-        # The changed rules keep the original numerical assignment and score.
+        # The changed rules keep the original assignment and score.
         # Lean must reject each one independently of the Python parser.
         cases = [
             (fleet, moved, """
-example : ¬ Policy.Verified sample { rules with moveCaps := [([0],0)] } 1 17 20 1 := by decide +kernel
-example : ¬ Policy.Verified sample { rules with bands := [⟨1,0,60,65⟩] } 1 17 20 1 := by decide +kernel
-example : ¬ Policy.Verified sample { rules with retained := [(1,1)] } 1 9 10 1 := by decide +kernel
-example : ¬ Policy.Verified sample rules 1 4 5 1 := by decide +kernel
+def without (f : Limit → Limit) : Case := { sample with limits := sample.limits.map f }
+example : accept { sample with moveCaps := [(1,0)] } 1 17 20 1 = false := by decide +kernel
+example : accept (without fun l => { l with soft := l.soft.map fun (s,_) => (s,260) })
+    1 17 20 1 = false := by decide +kernel
+example : accept (without fun l => { l with stay := 4, free := 0 }) 1 9 10 1 = false := by decide +kernel
+example : accept sample 1 4 5 1 = false := by decide +kernel
 """),
             (pool, removed, """
 -- Lower the proportional load of x from 8 to 7. This would fit, but loses load.
-example : ¬ Policy.Verified sample { rules with scenarios :=
-    [⟨[],[]⟩,⟨[1],[[7],[4],[6]]⟩] } 0 1 1 0 := by decide +kernel
-example : ¬ Policy.Verified sample rules 0 3 4 0 := by decide +kernel
+example : accept { proportional with jobs := proportional.jobs.map fun x =>
+    if x.dst = 1 then { x with quantities := [7] } else x } 0 1 1 0 = false := by decide +kernel
+example : accept proportional 0 3 4 0 = false := by decide +kernel
 """),
             (dict(hosts=hosts(a=2, b=80), pools=dict(s=dict(remove=1, redistribute="proportional")),
                   vms=dict(x=vm(1, "a"), y=vm(9, "a"), z=vm(50, "b"))),
              dict(assign=dict(x="a", z="b"), removed=["y"], retired=[]), """
-example : ¬ Policy.Verified sample rules 0 1 1 0 := by decide +kernel
+example : accept sample 0 1 1 0 = false := by decide +kernel
 """),
             (dict(hosts=hosts(a=4, b=5), departure_credit=dict(ram="0.5"), max_moves_by_service=dict(s=2),
                   vms=dict(x=vm(2, "a"), n=vm(1)), objective=dict(peak_over="changed_hosts")),
              dict(assign=dict(x="a", n="b"), retired=[], steps=[go("x", "b"), go("x", "a"), go("n", "b")]), """
 -- Two moves count despite the return to the original host. A first placement is free.
-example : ¬ Policy.Verified sample { rules with moveCaps := [([0,1],1)] } 0 3 4 0 := by decide +kernel
+example : accept { sample with moveCaps := [(1,1)] } 0 3 4 0 = false := by decide +kernel
 """),
         ]
         chunks = []

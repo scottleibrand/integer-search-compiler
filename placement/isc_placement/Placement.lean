@@ -11,18 +11,31 @@ structure VM where
   cost : Nat
   optional : Bool
   pool : Nat
+  group : Nat
 
+/-- A VM that uses q of dimension dim loads its host by q*(stay+free). Once it
+leaves, q*stay remains. With a pair (soft, hard), a step may pass soft only to
+relieve a hotter host, and must stay below hard. -/
 structure Limit where
   host : Nat
   dim : Nat
   cap : Nat
   physical : Bool
   selected : Bool
-  sticky : Bool
+  stay : Nat
+  free : Nat
+  soft : Option (Nat × Nat)
+
+/-- How the survivors of a shrinking pool share its load. `any` leaves it open. -/
+inductive Share where
+  | equal
+  | proportional
+  | any
 
 structure Pool where
   id : Nat
   remove : Nat
+  share : Share
 
 inductive Step where
   | put (vm host : Nat)
@@ -42,13 +55,16 @@ structure Case where
   limits : List Limit
   noWorse : Bool
   maxMoves : Option Nat
+  moveCaps : List (Nat × Nat)
   forbidden : List (List (Nat × Nat))
   pools : List Pool
   changedOnly : Bool
   trace : Option Trace
 
-def qty (x : VM) (l : Limit) : Nat := x.quantities[l.dim]?.getD 0
-def initial (x : VM) (l : Limit) : Nat := x.before[l.dim]?.getD 0
+def held (x : VM) (l : Limit) : Nat := x.quantities[l.dim]?.getD 0
+def qty (x : VM) (l : Limit) : Nat := held x l * (l.stay + l.free)
+def keep (x : VM) (l : Limit) : Nat := held x l * l.stay
+def initial (x : VM) (l : Limit) : Nat := x.before[l.dim]?.getD 0 * (l.stay + l.free)
 
 def start (c : Case) (l : Limit) : Nat :=
   (c.jobs.map fun x => if x.src = l.host then initial x l else 0).sum
@@ -66,7 +82,7 @@ def validJob (c : Case) (x : VM) : Bool :=
   (if x.pool == 0 then x.before == x.quantities
    else c.pools.any (fun p => p.id == x.pool))
 
--- Every survivor has the same share of each resource. Service quantities are unchanged.
+-- Survivors share each resource as the pool says. Service quantities are unchanged.
 def poolOK (c : Case) (p : Pool) : Bool :=
   let xs := c.jobs.filter fun x => x.pool == p.id
   let kept := xs.filter fun x => x.dst != 0
@@ -74,7 +90,12 @@ def poolOK (c : Case) (p : Pool) : Bool :=
     c.limits.all fun l =>
       if l.physical then
         let demand := (xs.map fun x => initial x l).sum
-        kept.all fun x => qty x l * kept.length == demand
+        match p.share with
+        | .equal => kept.all fun x => qty x l * kept.length == demand
+        | .proportional =>
+          let rest := (kept.map fun x => initial x l).sum
+          (demand == 0 || rest != 0) && kept.all fun x => qty x l * rest == initial x l * demand
+        | .any => true
       else kept.all fun x => qty x l == initial x l
 
 def separatedAt (a : List Nat) (p : Nat × Nat) : Bool :=
@@ -86,48 +107,61 @@ def separated (c : Case) (p : Nat × Nat) : Bool :=
   separatedAt atEnd p ||
     (c.noWorse && atStart[p.1]? == atEnd[p.1]? && atStart[p.2]? == atEnd[p.2]?)
 
+-- `left` lists each departure from a host and `log` each migration.
 structure State where
   loc : List Nat
-  arrivals : List (Nat × Nat)
+  left : List (Nat × Nat)
   moves : Nat
   cost : Nat
+  log : List Nat
 
-def startState (c : Case) : State := ⟨c.jobs.map VM.src, [], 0, 0⟩
+def startState (c : Case) : State := ⟨c.jobs.map VM.src, [], 0, 0, []⟩
+
+/-- Load of everything on the host, plus what departed VMs left behind. -/
+def live (c : Case) (s : State) (l : Limit) : Nat :=
+  ((c.jobs.zip s.loc).map fun (x,h) => if h == l.host then qty x l else 0).sum +
+    (s.left.map fun (v,h) => if h == l.host then (c.jobs[v]?.map (fun x => keep x l)).getD 0 else 0).sum
 
 def load (c : Case) (s : State) (l : Limit) : Nat :=
-  if l.sticky then
-    if c.retired.contains l.host then 0 else
-    start c l + (s.arrivals.map fun (v,h) =>
-      if h == l.host then (c.jobs[v]?.map (fun x => qty x l)).getD 0 else 0).sum
-  else
-    ((c.jobs.zip s.loc).map fun (x,h) => if h == l.host then qty x l else 0).sum
+  if l.stay != 0 && c.retired.contains l.host then 0 else live c s l
 
 def over (c : Case) (l : Limit) : Bool := c.noWorse && decide (l.cap < start c l)
 
-def allowedArrival (c : Case) (next : State) (v h : Nat) : Bool :=
+/-- Above a soft limit, the destination must end below its hard one, and it and
+the source must both end below where the source began, relative to capacity. -/
+def relieves (c : Case) (s next : State) (v : Nat) (l : Limit) : Bool :=
+  match l.soft with
+  | none => true
+  | some (soft, hard) => decide (live c next l ≤ soft) || c.limits.any fun r =>
+    r.host != 0 && r.host == s.loc[v]?.getD 0 && r.dim == l.dim && decide (0 < r.cap) &&
+      decide (live c next l < hard ∧ live c next l * r.cap < live c s r * l.cap ∧
+        live c next r < live c s r)
+
+def allowedArrival (c : Case) (s next : State) (v h : Nat) : Bool :=
   match c.jobs[v]? with
   | none => false
   | some x =>
     okHost c x h &&
-    c.limits.all (fun l => l.host != h || qty x l == 0 ||
-      (!over c l && decide (load c next l ≤ l.cap))) &&
+    c.limits.all (fun l => l.host != h || ((qty x l == 0 ||
+      (!over c l && decide (load c next l ≤ l.cap))) && relieves c s next v l)) &&
     c.apart.all (fun p => (p.1 != v && p.2 != v) || separatedAt next.loc p)
 
 -- A swap tests both arrivals in the same simultaneous successor.
 def arrive (c : Case) (s : State) (v h : Nat) : State :=
-  let charge := s.loc[v]?.getD 0 != 0
-  ⟨s.loc.set v h, (v,h)::s.arrivals, s.moves + (if charge then 1 else 0),
-    s.cost + (if charge then (c.jobs[v]?.map VM.cost).getD 0 else 0)⟩
+  let old := s.loc[v]?.getD 0
+  if old != 0 then
+    ⟨s.loc.set v h, (v,old)::s.left, s.moves + 1, s.cost + (c.jobs[v]?.map VM.cost).getD 0, v::s.log⟩
+  else ⟨s.loc.set v h, s.left, s.moves, s.cost, s.log⟩
 
 def step (c : Case) (s : State) : Step → Option State
   | .put v h =>
     let next := arrive c s v h
-    if s.loc[v]? != some h && allowedArrival c next v h then some next else none
+    if s.loc[v]? != some h && allowedArrival c s next v h then some next else none
   | .swap v w =>
     let a := s.loc[v]?.getD 0
     let b := s.loc[w]?.getD 0
     let next := arrive c (arrive c s v b) w a
-    if a != 0 && b != 0 && a != b && allowedArrival c next v b && allowedArrival c next w a
+    if a != 0 && b != 0 && a != b && allowedArrival c s next v b && allowedArrival c s next w a
     then some next else none
 
 def run (c : Case) (s : State) : List Step → Option State
@@ -137,8 +171,9 @@ def run (c : Case) (s : State) : List Step → Option State
 -- With no sequence, score only the direct final assignment.
 def direct (c : Case) : State :=
   ⟨c.jobs.map VM.dst, c.jobs.zipIdx.filterMap (fun (x,v) =>
-     if x.dst != 0 && x.src != x.dst then some (v,x.dst) else none),
-    (moved c).length, ((moved c).map VM.cost).sum⟩
+     if x.src != 0 && x.src != x.dst then some (v,x.src) else none),
+    (moved c).length, ((moved c).map VM.cost).sum, c.jobs.zipIdx.filterMap (fun (x,v) =>
+     if x.src != 0 && x.dst != 0 && x.src != x.dst then some v else none)⟩
 
 def finish (c : Case) : Option State :=
   match c.trace with
@@ -153,7 +188,7 @@ def measured (c : Case) (s : State) (l : Limit) : Bool :=
   l.selected && (!c.changedOnly ||
     c.jobs.any (fun x => (x.src == l.host || x.dst == l.host) &&
       (x.src != x.dst || x.before != x.quantities)) ||
-    c.limits.any (fun r => r.host == l.host && r.sticky && load c s r != start c r))
+    c.limits.any (fun r => r.host == l.host && r.stay != 0 && load c s r != start c r))
 
 def Within (c : Case) (s : State) (l : Limit) : Prop :=
   if over c l && (!l.physical || l.cap != 0) then
@@ -165,6 +200,16 @@ instance (c : Case) (s : State) (l : Limit) : Decidable (Within c s l) := by
   unfold Within
   split <;> infer_instance
 
+def inGroup (c : Case) (g v : Nat) : Bool := (c.jobs[v]?.map VM.group) == some g
+
+/-- Moves of one group, counting each VM once and then every migration. -/
+def GroupOK (c : Case) (s : State) (p : Nat × Nat) : Prop :=
+  ((moved c).filter fun x => x.group == p.1).length ≤ p.2 ∧ (s.log.filter (inGroup c p.1)).length ≤ p.2
+
+instance (c : Case) (s : State) (p : Nat × Nat) : Decidable (GroupOK c s p) := by
+  unfold GroupOK
+  infer_instance
+
 def Fits (c : Case) (s : State) : Prop :=
   c.retired.Nodup ∧ c.retired.length = c.remove ∧
   (∀ h ∈ c.retired, h ∈ c.online) ∧
@@ -173,6 +218,7 @@ def Fits (c : Case) (s : State) : Prop :=
   (∀ p ∈ c.apart, separated c p = true) ∧
   (∀ l ∈ c.limits, Within c s l) ∧
   (∀ k ∈ c.maxMoves.toList, (moved c).length ≤ k ∧ s.moves ≤ k) ∧
+  (∀ p ∈ c.moveCaps, GroupOK c s p) ∧
   ∀ row ∈ c.forbidden, ∃ p ∈ row, (c.jobs[p.1]?.map VM.dst) ≠ some p.2
 
 def Score (c : Case) (s : State) (moves num den cost : Nat) : Prop :=
@@ -189,6 +235,7 @@ def accept (c : Case) (moves num den cost : Nat) : Bool :=
     c.jobs.all (validJob c) && c.pools.all (poolOK c) && c.apart.all (separated c) &&
     c.limits.all (fun l => decide (Within c s l)) &&
     c.maxMoves.toList.all (fun k => decide ((moved c).length ≤ k ∧ s.moves ≤ k)) &&
+    c.moveCaps.all (fun p => decide (GroupOK c s p)) &&
     c.forbidden.all (fun row => row.any fun p => c.jobs[p.1]?.map VM.dst != some p.2) &&
     moves == (moved c).length && cost == ((moved c).map VM.cost).sum &&
     decide (0 < den) &&
@@ -244,10 +291,10 @@ def guests (c : Case) (s : State) (h : Nat) : List Nat :=
   total (((c.jobs.zip s.loc).filter fun p => p.2 == h).map fun p => p.1.quantities)
 
 def rowLoad (c : Case) (s : State) (l : Limit) (here : List Nat) : Nat :=
-  if l.sticky then load c s l else here[l.dim]?.getD 0
+  if l.stay != 0 then load c s l else here[l.dim]?.getD 0 * (l.stay + l.free)
 
 def rowOK (c : Case) (s : State) (num den : Nat) (l : Limit) (was : List Nat) (here : List Nat) : Bool :=
-  (if c.noWorse && decide (l.cap < was[l.dim]?.getD 0) then decide (Within c s l)
+  (if c.noWorse && decide (l.cap < was[l.dim]?.getD 0 * (l.stay + l.free)) then decide (Within c s l)
     else decide (rowLoad c s l here ≤ l.cap)) &&
   (decide (rowLoad c s l here * den ≤ l.cap * num) || !measured c s l)
 
@@ -270,22 +317,43 @@ def quick (c : Case) (moves num den cost : Nat) : Bool :=
     c.retired.all (fun h => c.online.contains h) &&
     c.jobs.all (validJob c) && c.pools.all (poolOK c) && c.apart.all (separated c) &&
     c.maxMoves.toList.all (fun k => decide ((moved c).length ≤ k ∧ s.moves ≤ k)) &&
+    c.moveCaps.all (fun p => decide (GroupOK c s p)) &&
     c.forbidden.all (fun row => row.any fun p => c.jobs[p.1]?.map VM.dst != some p.2) &&
     moves == (moved c).length && cost == ((moved c).map VM.cost).sum &&
     decide (0 < den) && scan c s num den c.limits 0 (residents c 0) (guests c s 0) (num == 0)
 
+theorem sum_mul {α : Type} (xs : List α) (k : Nat) (h : α → Nat) :
+    (xs.map fun x => k * h x).sum = k * (xs.map h).sum := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => rw [List.map_cons, List.map_cons, List.sum_cons, List.sum_cons, ih, Nat.mul_add]
+
+theorem zero_sum {α : Type} (xs : List α) : (xs.map fun _ => 0).sum = 0 := by
+  induction xs <;> simp_all
+
+theorem left_zero (c : Case) (s : State) {l : Limit} (z : l.stay = 0) : (s.left.map fun (v,h) =>
+    if h == l.host then (c.jobs[v]?.map (fun x => keep x l)).getD 0 else 0).sum = 0 := by
+  refine Eq.trans (congrArg List.sum (List.map_congr_left (g := fun _ => 0) fun p _ => ?_)) (zero_sum s.left)
+  obtain ⟨v, h⟩ := p
+  cases k : c.jobs[v]? <;> simp [keep, z, k]
+
 theorem rowLoad_eq (c : Case) (s : State) (l : Limit) : rowLoad c s l (guests c s l.host) = load c s l := by
-  unfold rowLoad load guests
+  unfold rowLoad load
   split
   · rfl
-  · rw [total_get, List.map_map, sum_filter]
-    rfl
+  · rename_i z
+    have z : l.stay = 0 := by simpa using z
+    simp only [z, bne_self_eq_false, Bool.false_and, Bool.false_eq_true, ite_false, live,
+      left_zero c s z, Nat.add_zero]
+    unfold guests
+    rw [total_get, List.map_map, Nat.mul_comm, ← sum_mul, sum_filter]
+    simp [qty, held, z, Nat.mul_comm]
 
 theorem residents_eq (c : Case) (l : Limit) :
-    (residents c l.host)[l.dim]?.getD 0 = start c l := by
+    (residents c l.host)[l.dim]?.getD 0 * (l.stay + l.free) = start c l := by
   unfold residents start
-  rw [total_get, List.map_map, sum_filter]
-  simp [initial]
+  rw [total_get, List.map_map, Nat.mul_comm, ← sum_mul, sum_filter]
+  simp [initial, Nat.mul_comm]
 
 theorem rowOK_sound {c : Case} {s : State} {num den : Nat} {l : Limit}
     (h : rowOK c s num den l (residents c l.host) (guests c s l.host) = true) :
@@ -340,8 +408,8 @@ theorem quick_sound {c : Case} {m n d w : Nat} (h : quick c m n d w = true) :
     obtain ⟨all, tight⟩ := scan_sound k
     simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true, List.any_eq_true,
       List.contains_iff_mem, bne_iff_ne] at h
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨a, b⟩, c'⟩, d'⟩, e'⟩, f⟩, g⟩, i⟩, j⟩, q⟩, r⟩ := h
-    exact ⟨s, rfl, ⟨a, b, c', d', e', f, fun l hl => (all l hl).1, g, i⟩,
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨a, b⟩, c'⟩, d'⟩, e'⟩, f⟩, g⟩, y⟩, i⟩, j⟩, q⟩, r⟩ := h
+    exact ⟨s, rfl, ⟨a, b, c', d', e', f, fun l hl => (all l hl).1, g, y, i⟩,
       j, q, r, fun l hl => (all l hl).2, by simpa using tight⟩
 
 -- Every proposed distribution of a forced total over a vector of upper

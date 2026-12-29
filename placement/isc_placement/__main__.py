@@ -18,8 +18,8 @@ def main():
     args = p.parse_args()
     if args.optimal and not args.lean:
         p.error("--optimal needs --lean")
-    if args.explain and (args.plan or args.lean or args.executable or args.peak_scale is not None):
-        p.error("--explain takes only --seconds and --workers")
+    if args.explain and (args.plan or args.optimal or args.executable or args.peak_scale is not None):
+        p.error("--explain takes only --seconds, --workers and --lean")
     try:
         snapshot = read(args.snapshot)
         if args.plan:
@@ -39,10 +39,19 @@ def main():
                                  peak_scale=args.peak_scale, executable=args.executable)
             plan = result.get("plan")
         if args.lean:
-            from .proof import optimality, replay
-            if args.optimal and plan is not None:
-                source, result["proved_best"] = optimality(snapshot, plan)
-            else:
+            from .proof import explanation, optimality, replay, unordered
+            source = None
+            if args.explain:
+                if plan is None:
+                    p.error("no plan to replay")
+                source, result["proved_fewest"] = explanation(snapshot, result)
+            elif args.optimal and plan is not None:
+                source, result["proved_best"], among = optimality(snapshot, plan)
+                if among:
+                    result["proved_best_among"] = "plans with a direct order"
+            elif args.executable and plan is None:
+                source = unordered(snapshot)
+            if source is None:
                 source = replay(snapshot, plan)
             with open(args.lean, "x", encoding="utf-8") as f:
                 f.write(source)

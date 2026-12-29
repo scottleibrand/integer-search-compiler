@@ -3,6 +3,7 @@
 Nothing here is trusted by the Lean replay. Refute.lean rechecks every step
 against the same numeric case that a plan's replay uses.
 """
+from functools import cached_property
 from time import monotonic
 
 
@@ -24,12 +25,15 @@ class Refuter:
         self.must = [not x["optional"] and (not x["pool"] or not x["src"]) for x in self.jobs]
         self.options = [[0]*(not must) + [h for h in x["allowed"] if h in on]
                         for x, must in zip(self.jobs, self.must)]
-        self.start, self.most, self.excused = [], [], []
+        self.unit = [l["stay"]+l["free"] for l in self.limits]
+        self.start, self.base, self.most, self.excused = [], [], [], []
         self.rows = {}
         for k, l in enumerate(self.limits):
-            start = sum(x["before"][l["dim"]] for x in self.jobs if x["src"] == l["host"])
+            mine = [x for x in self.jobs if x["src"] == l["host"]]
+            start = sum(x["before"][l["dim"]] for x in mine)*self.unit[k]
             excused = case["no_worse"] and start > l["cap"] and (not l["physical"] or l["cap"] != 0)
             self.start.append(start)
+            self.base.append(sum(x["after"][l["dim"]] for x in mine)*l["stay"])
             self.excused.append(excused)
             self.most.append(start if excused else l["cap"])
             self.rows.setdefault(l["host"], []).append(k)
@@ -42,6 +46,11 @@ class Refuter:
             for v, h in row:
                 self.banned.setdefault((v, h), []).append((k, row))
         self.at, self.on = {}, {}
+
+    def adds(self, v, k):
+        """Load that v adds to limit k by being on its host, beyond what the host's own VMs leave behind."""
+        x, l = self.jobs[v], self.limits[k]
+        return x["after"][l["dim"]]*(l["free"] if x["src"] == l["host"] else self.unit[k])
 
     @staticmethod
     def stop(reason):
@@ -60,20 +69,14 @@ class Refuter:
         if h:
             here = self.on.get(h, ())
             for k in self.rows.get(h, ()):
-                l = self.limits[k]
-                d = l["dim"]
-                need = x["after"][d]
-                base = self.start[k] if l["sticky"] else 0
-                if l["sticky"] and x["src"] == h:
-                    need = 0
-                elif need and self.excused[k] and x["src"] != h:
+                need = self.adds(v, k)
+                if need and self.excused[k] and x["src"] != h:
                     return f".limit {k}", set()
                 most, why, facts = self.top(k, v)
-                room = most-base-need
+                room = most-self.base[k]-need
                 if room < 0:
                     return why, facts
-                sizes = sorted(((self.jobs[u]["after"][d], u) for u in here
-                                if not l["sticky"] or self.jobs[u]["src"] != h), reverse=True)
+                sizes = sorted(((self.adds(u, k), u) for u in here), reverse=True)
                 if sum(s for s, _ in sizes) > room:
                     for s, u in sizes:
                         facts.add((u, h))
@@ -90,21 +93,29 @@ class Refuter:
                 away = [u for u, g in self.at.items() if self.gone(u, g)]
                 if self.stuck+len(away)+(not self.counted(v)) > c["max_moves"]:
                     return ".moves 0", {(u, self.at[u]) for u in away}
+            if x["src"] and x["src"] != h:
+                for g, most in c["move_caps"]:
+                    if g == x["group"]:
+                        away = [u for u, i in self.at.items() if self.gone(u, i) and self.jobs[u]["group"] == g]
+                        if self.leavers(g)+len(away)+(not self.counted(v)) > most:
+                            return f".group {g} {most}", {(u, self.at[u]) for u in away}
         if x["pool"]:
-            k, (_, remove) = next((k, p) for k, p in enumerate(c["pools"]) if p[0] == x["pool"])
+            k, (_, remove, _) = next((k, p) for k, p in enumerate(c["pools"]) if p[0] == x["pool"])
             same = [u for u, y in enumerate(self.jobs) if y["pool"] == x["pool"]]
             facts = {(u, self.at[u]) for u in same if u in self.at and bool(self.at[u]) == bool(h)}
             if len(facts)+1 > (len(same)-remove if h else remove):
                 return f".pool {k}", facts
         return None
 
-    @property
+    @cached_property
     def stuck(self):
         """VMs that must leave because their current host is not an option."""
-        if not hasattr(self, "_stuck"):
-            self._stuck = sum(must and x["src"] != 0 and x["src"] not in opts
-                              for x, must, opts in zip(self.jobs, self.must, self.options))
-        return self._stuck
+        return sum(must and x["src"] != 0 and x["src"] not in opts
+                   for x, must, opts in zip(self.jobs, self.must, self.options))
+
+    def leavers(self, g):
+        """Those of stuck in one group."""
+        return sum(self.counted(v) and x["src"] != 0 for v, x in enumerate(self.jobs) if x["group"] == g)
 
     def counted(self, u):
         """Whether stuck already includes u."""
@@ -119,10 +130,13 @@ class Refuter:
         c = self.c
         closed = {}
         for k, l in enumerate(self.limits):
-            if l["sticky"] and self.start[k] > self.most[k]:
+            if self.base[k] > self.most[k]:
                 closed.setdefault(l["host"], k)
         if len(closed) > c["remove"]:
             return f".closed [{','.join(map(str, closed.values()))}]", set()
+        for g, most in c["move_caps"]:
+            if self.leavers(g) > most:
+                return f".group {g} {most}", set()
         keep = len(self.online)-c["remove"]
         if c["max_moves"] is not None:
             count, rest = self.stuck, dict.fromkeys((h for h in self.online if h not in self.on), 0)
@@ -140,18 +154,26 @@ class Refuter:
                 pools.setdefault(frozenset(opts))
         dims = {}
         for k, l in enumerate(self.limits):
-            dims.setdefault(l["dim"], {})[l["host"]] = self.most[k]
+            if self.unit[k]:
+                dims.setdefault(l["dim"], {})[l["host"]] = self.most[k], self.unit[k]
         for hs in pools:
             inside = [(v, x) for v, x in enumerate(self.jobs) if not x["pool"] and
                       (self.at[v] in hs if v in self.at else self.must[v] and hs.issuperset(self.options[v]))]
             for d, caps in dims.items():
-                sizes = sorted((caps[h] for h in hs), reverse=True)
+                if not hs or not hs <= caps.keys():
+                    continue        # Some host has no such limit.
+                unit = caps[next(iter(hs))][1]
+                sizes = sorted((caps[h][0] for h in hs), reverse=True)
                 t = sizes[keep-1] if 0 < keep < len(sizes) else 0
                 room = keep*t+sum(max(0, s-t) for s in sizes) if keep else 0
-                if sum(x["after"][d] for _, x in inside) > room:
+                if sum(x["after"][d] for _, x in inside)*unit > room:
                     return (f".room {d} {t} [{','.join(map(str, sorted(hs)))}]",
                             {(v, self.at[v]) for v, x in inside if v in self.at and not (
                                 self.must[v] and hs.issuperset(self.options[v]))})
+        return None
+
+    def leaf(self):
+        """A reason against the plan that the current facts spell out in full, or None."""
         return None
 
     def put(self, v, h):
@@ -192,7 +214,7 @@ class Refuter:
                         best = len(live), v, opts, dead
                 if why or moved:
                     continue
-                found = self.overall()
+                found = self.overall() or (best is None and self.leaf())
                 if found:
                     why = [self.stop(found[0])], found[1]
                 elif best is None or not search:

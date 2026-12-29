@@ -42,7 +42,7 @@ class Optimal(unittest.TestCase):
                 continue
             best = min(score for score, _ in good)
             for score, plan in (min(good, key=lambda x: x[0]), rng.choice(good)):
-                source, proved = optimality(s, plan, seconds=10)
+                source, proved, _ = optimality(s, plan, seconds=10)
                 true = next((i for i in range(3) if score[i] != best[i]), 3)
                 self.assertLessEqual(len(proved), true, (s, plan))
                 if true == 3:
@@ -64,13 +64,14 @@ class Optimal(unittest.TestCase):
             p=vm(4, "a", move_cost=3), q=vm(4, "b", move_cost=2), r=vm(4, "c", move_cost=5),
             n=vm(2), o=vm(9, optional=True, priority=1)))
         plan = dict(assign=dict(p="a", q="a", r="c", n="c"), retired=["b"])
-        source, proved = optimality(s, plan)
+        source, proved, _ = optimality(s, plan)
         self.assertEqual(proved, ["unplaced", "cost", "peak"])
         run = lean(source)
         self.assertEqual(run.returncode, 0, run.stdout+run.stderr)
         self.assertNotIn("sorryAx", run.stdout)
         # A bound one step too strong must fail even with the same script.
-        for old, new in ((" 1 2 :=\n  cheapest", " 1 3 :=\n  cheapest"), (" 1 2 4 5 :=", " 1 2 5 5 :="),
+        for old, new in ((" 1 2 false :=\n  cheapest", " 1 3 false :=\n  cheapest"),
+                         (" 1 2 4 5 false :=", " 1 2 5 5 false :="),
                          ("Cheapest sample weights 1 2", "Cheapest sample weights 2 2")):
             self.assertEqual(source.count(old), 1, old)
             run = lean(source.replace(old, new))
@@ -78,7 +79,7 @@ class Optimal(unittest.TestCase):
 
     def test_second_best(self):
         s = dict(hosts=hosts(a=10, b=10), vms=dict(p=vm(4, "a"), q=vm(4, "b")))
-        source, proved = optimality(s, dict(assign=dict(p="a", q="a"), retired=[]))
+        source, proved, _ = optimality(s, dict(assign=dict(p="a", q="a"), retired=[]))
         self.assertEqual(proved, ["unplaced"])
         self.assertNotIn("leastCost", source)
 

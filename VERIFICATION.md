@@ -73,18 +73,20 @@ proofs, all on Lean's standard library.
 
 | Model | What Lean establishes | Evidence specific to a snapshot |
 |---|---|---|
-| [Placement](placement/isc_placement/Placement.lean) | The executable checker accepts exactly the plans that satisfy every final-state rule with the stated moves, cost and peak | One plan, with its explicit steps if given |
+| [Placement](placement/isc_placement/Placement.lean) | The executable checker accepts exactly the plans that satisfy every final-state rule with the stated moves, cost and peak. Steps are replayed under capacity, soft and hard limits | One plan per way of sharing pools, with its explicit steps if given |
 | [Refute](placement/isc_placement/Refute.lean) | An accepted script rules out every destination and every choice of retired hosts | One script for the whole snapshot |
-| [Optimal](placement/isc_placement/Optimal.lean) | No plan leaves less weight unplaced, or ties and costs less, or ties again with a lower peak | One script per objective |
+| [Optimal](placement/isc_placement/Optimal.lean) | No plan leaves less weight unplaced, or ties and costs less, or ties again with a lower peak. If needed, only among plans with a direct order of moves. Or no plan has such an order | One script per objective |
+| [Fewest](placement/isc_placement/Fewest.lean) | Raising fewer limits than stated, however far, never allows a plan | One refutation per set of lifted limits |
 | [Bounds](placement/isc_placement/Bounds.lean) | A threshold bounds the weight of any set of retired hosts from below | Resident and forced weights supplied by Python |
 | [Packing](placement/isc_placement/Packing.lean) | Item prices bound the number of identical hosts from below | Prices and normalized demands |
 | [Components](placement/Components.lean) | Independent groups of moves can be ordered separately | None. The Python partition is trusted |
 
-The first three share one numeric translation of the snapshot, which remains
+The first four share one numeric translation of the snapshot, which remains
 trusted together with JSON parsing. Not covered by Lean: optimality
-where the search finds no script, that no direct move order exists, the
-minimum relaxation from `--explain`, and the destination elimination in
-[certify](placement/isc_placement/certify.py). Those rely on CP-SAT or Python
+where the search finds no script, the least peak with proportional pools, the
+effect of soft limits on claims about all plans, swaps and detours when no direct
+order exists, the relative-increase tie break of `--explain`, callbacks, and the
+destination elimination in [certify](placement/isc_placement/certify.py). Those rely on CP-SAT or Python
 and are compared with exhaustive enumeration in the tests.
 
 ## Shared weighted counts

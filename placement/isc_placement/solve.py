@@ -244,17 +244,41 @@ class Search:
                 for v in where[h]:
                     model.add_implication(x[v, h], off[h].negated())
 
+        def slot(key, most):
+            if key not in slack:
+                most = len(m.vms) if key[0] == "service_cap" else most      # Shared by all hosts.
+                slack[key] = model.new_int_var(0, most, ""), most
+                excess[key] = [0]
+
+        def exceeded(pairs, base, cap, start, limit, arrivals, forced, key):
+            """A limit that starts exceeded. Without a raise it takes no arrivals and may not get worse.
+            A raise must cover the starting load too, or the limit would stay exceeded."""
+            pairs = [(c, var) for c, var in pairs if c]
+            high = base+sum(c for c, _ in pairs if c > 0)
+            if high <= limit and not arrivals and not forced:
+                return
+            most = max(high, start)-cap
+            require(most < BIG, "one host's total demand is too large for CP-SAT")
+            slot(key, most)
+            lift, need, term = model.new_bool_var(""), model.new_int_var(start-cap, most, ""), model.new_int_var(0, most, "")
+            load = total([var for _, var in pairs], [c for c, _ in pairs])+base
+            model.add(load <= limit).only_enforce_if(lift.negated())
+            for var in arrivals:
+                model.add_implication(var, lift)
+            if forced:
+                model.add(lift == 1)
+            model.add_max_equality(need, [load-cap, start-cap])
+            model.add(term == need).only_enforce_if(lift)
+            model.add(term == 0).only_enforce_if(lift.negated())
+            excess[key].append(term)
+
         def at_most(pairs, bound, key=None):
             pairs = [(c, var) for c, var in pairs if c]
             if relax and key:
                 most = max(0, sum(c for c, _ in pairs if c > 0)-bound)
                 if most:     # A negative coefficient belongs to a host that may retire.
                     require(most < BIG, "one host's total demand is too large for CP-SAT")
-                    if key[0] == "service_cap":     # Shared by all hosts.
-                        most = len(m.vms)
-                    if key not in slack:
-                        slack[key] = model.new_int_var(0, most, ""), most
-                        excess[key] = [0]
+                    slot(key, most)
                     excess[key].append(total([v for _, v in pairs], [c for c, _ in pairs])-bound)
                 return
             if bound < sum(c for c, _ in pairs if c < 0):
@@ -284,7 +308,13 @@ class Search:
                 base = sum(counted)
                 pairs = [(self.part(v, i, h), x[v, h]) for v in where[h] if self.part(v, i, h)]
                 empty = off.get(h) if r in m.sticky and base else None     # Retiring clears a kept load.
-                at_most(pairs+([(-base, empty)] if empty is not None else []), self.limit[h][i]-base, None if (h, r) in m.over else ("capacity", h, r))
+                room = pairs+([(-base, empty)] if empty is not None else [])
+                if relax and (h, r) in m.over:
+                    exceeded(room, base, self.capacity[h][i], int(m.start[h][r]*self.unit[r]), self.limit[h][i],
+                             [x[v, h] for v in where[h] if m.current[v] != h and self.demand[v][i]],
+                             any(m.current[v] != h and self.demand[v][i] for v in held[h]), ("capacity", h, r))
+                else:
+                    at_most(room, self.limit[h][i]-base, ("capacity", h, r))
                 if cool and r in m.soft.get(h, {}):
                     room = int(m.soft[h][r]*self.unit[r])-base
                     if any(m.current[v] != h for v in held[h]):
@@ -317,8 +347,12 @@ class Search:
                 if m.service[v] in m.caps:
                     used[m.service[v]] = used.get(m.service[v], 0)+1
             for s in groups.keys() | used.keys():
-                at_most(groups.get(s, []), m.slots(h, s)-used.get(s, 0),
-                        None if (h, s) in m.over_service else ("service_cap", s))
+                if relax and (h, s) in m.over_service:
+                    exceeded(groups.get(s, []), used.get(s, 0), m.caps[s], m.count[h, s], m.count[h, s],
+                             [x[v, h] for v in where[h] if m.service[v] == s and m.current[v] != h],
+                             any(m.service[v] == s and m.current[v] != h for v in held[h]), ("service_cap", s))
+                else:
+                    at_most(groups.get(s, []), m.slots(h, s)-used.get(s, 0), ("service_cap", s))
 
         def exclude(row):
             """Not every VM of row on its given host under the specified retirements."""
@@ -904,6 +938,10 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
             result["status"] = "infeasible_unverified"
             if rejected:
                 result["reason"] = "no executable order" if not count["accept"] else "no plan passed every check"
+            if executable and not count["accept"] and not _cuts:
+                found = contradiction(snapshot) or _unordered(snapshot)
+                if found:
+                    result.update(status="infeasible", certificate=found)
     else:
         found = contradiction(snapshot)
         if found:
@@ -950,6 +988,15 @@ def contradiction(snapshot):
                 contradiction=dict(kind="case_split", steps=len(items)))
 
 
+def _unordered(snapshot):
+    """A certificate that no plan has a direct order of moves, or None."""
+    from .optimal import NO_ORDER, bound
+    from .proof import numbers
+    items = bound(numbers(snapshot), NO_ORDER, budget=50_000, seconds=1)
+    return items and dict(schema=1, snapshot_sha256=digest(snapshot), status="infeasible",
+                          contradiction=dict(kind="no_direct_order", steps=len(items)))
+
+
 def propose_many(snapshot, limit=20, seconds=5, **options):
     """Yield distinct assignments, in objective order if optimal. seconds applies to each."""
     require(type(limit) is int and limit >= 0, "bad limit")
@@ -988,6 +1035,24 @@ def _relative(model, terms):
         model.add(part*den >= var*num)
         parts.append(part)
     return sum(parts), "millionths"
+
+
+def raised(snapshot, changes):
+    """The snapshot with the raise_limits of explain() applied."""
+    # A caller may reuse a capacity dict for multiple hosts. Copy each row
+    # independently so changing one host cannot alter another host's limits.
+    result = dict(snapshot, hosts={h: dict(row) for h, row in snapshot["hosts"].items()})
+    for change in changes:
+        kind, more = change["limit"], change["increase"]
+        if kind == "capacity":
+            row, r = result["hosts"][change["host"]], change["resource"]
+            row[r] = decimal(Fraction(row[r])+Fraction(more))
+        elif kind == "max_moves":
+            result["max_moves"] += more
+        else:
+            part = "service_caps" if kind == "service_cap" else kind
+            result[part] = result[part] | {change["service"]: result[part][change["service"]]+more}
+    return result
 
 
 def _stationary_repair(search, until):
@@ -1082,7 +1147,7 @@ def explain(snapshot, seconds=5, *, workers=1):
     m = Model(snapshot)
     require(not m.proportional, "explain does not support proportional pools")
     search = Search(m, 1)
-    every = {v: m.allowed[v]+[None]*(v in m.optional or v in m.removable) for v in m.vms}
+    every = {v: m.reach[v]+[None]*(v in m.optional or v in m.removable) for v in m.vms}
     result = dict(status="unknown", snapshot_sha256=digest(snapshot))
 
     def attempt(options, until, best):
@@ -1180,25 +1245,16 @@ def explain(snapshot, seconds=5, *, workers=1):
     fewest = not best["raised"] or status == "OPTIMAL" and len(best["raised"]) == bound
     if best is not full and full:
         best["refined"] = False
-    # A caller may reuse a capacity dict for multiple hosts. Copy each row
-    # independently so changing one host cannot alter another host's limits.
     changes = []
-    relaxed = dict(snapshot, hosts={h: dict(row) for h, row in snapshot["hosts"].items()})
-    for part in ("service_caps", "max_moves_by_service"):
-        if part in snapshot:
-            relaxed[part] = dict(snapshot[part])
     for key, more in best["raised"].items():
         if key[0] == "capacity":
             _, h, r = key
-            increase = decimal(Fraction(more, search.unit[r]))
-            relaxed["hosts"][h][r] = decimal(m.capacity[h][r]+Fraction(increase))
-            changes.append(dict(limit="capacity", host=h, resource=r, increase=increase))
+            changes.append(dict(limit="capacity", host=h, resource=r, increase=decimal(Fraction(more, search.unit[r]))))
         elif key[0] == "max_moves":
-            relaxed["max_moves"] += more
             changes.append(dict(limit="max_moves", increase=more))
         else:
-            relaxed["service_caps" if key[0] == "service_cap" else key[0]][key[1]] += more
             changes.append(dict(limit=key[0], service=key[1], increase=more))
+    relaxed = raised(snapshot, changes)
     plan = dict(assign={v: h for v, h in best["assign"].items() if h is not None}, retired=best["retired"])
     if m.pools:
         plan["removed"] = sorted(v for v in m.removable if best["assign"][v] is None)

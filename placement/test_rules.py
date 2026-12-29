@@ -1,0 +1,235 @@
+"""Lean proofs that use move limits per service, partial credit, soft limits, pool shares, move order and raised limits."""
+from itertools import permutations
+from random import Random
+from unittest.mock import patch
+import importlib.util
+import shutil
+import unittest
+
+from isc_placement import check
+from isc_placement.optimal import Bounder
+from isc_placement.proof import (explanation, library, minimum, numbers, optimality, refutation, replay, unordered)
+from isc_placement.refute import script
+from test_moves import go
+from test_optimal import plans
+from test_options import extend, sample as fleet, walk
+from test_policies import hosts, vm
+from test_refute import lean
+
+HAS_SOLVER = importlib.util.find_spec("ortools")
+SWAP = dict(hosts=hosts(a=10, b=10, c=99), vms=dict(     # p and q could only trade places.
+    p=vm(6, "a", ["b"]), q=vm(6, "b", ["a"]), r=vm(2, "c")))
+DEAD_END = dict(hosts=hosts(a=5, b=7, c=5), vms=dict(
+    p=vm(1, "c", ["b"]), q=vm(2, "c", ["b"]), r=vm(5, "b", ["c"]), s=vm(2, "b", ["a"])))
+# Trading q and s takes two moves but has no order, so three moves are the fewest that do.
+TRADE = (dict(hosts=hosts(a=7, b=7, c=4), vms=dict(
+    p=vm(2, "c"), q=vm(5, "a"), r=vm(1, "b"), s=vm(4, "b"), n=vm(3, eligible=["a"]))),
+    dict(assign=dict(n="a", p="a", q="b", r="b", s="c"), retired=[],
+         steps=[go("p", "a"), go("s", "c"), go("q", "b"), go("n", "a")]))
+
+
+def body(source):
+    """Drop the library a proof starts with."""
+    for names in (("Placement", "Refute", "Optimal"), ("Placement", "Refute", "Fewest"), ("Placement", "Refute"),
+                  ("Placement",)):
+        if source.startswith(library(*names)):
+            return source[len(library(*names)):].replace("\nopen Placement\n", "")
+    raise AssertionError("unknown library")
+
+
+def together(*sources):
+    """One Lean file with the library once."""
+    lib = library("Placement", "Refute", "Optimal", "Fewest")
+    return lib + "\nopen Placement\n" + "".join(
+        f"namespace T{i}\n{body(x)}\nend T{i}\n" for i, x in enumerate(sources))
+
+
+class Search(unittest.TestCase):
+    def test_claims(self):
+        """No false claim on random fleets with every option, and hardly any gap."""
+        rng, seen = Random(31), {}
+
+        def note(kind, found):
+            hit, total = seen.get(kind, (0, 0))
+            seen[kind] = hit+bool(found), total+1
+        for _ in range(250):
+            s = extend(rng, fleet(rng))
+            soft = {k: s.pop(k) for k in ("soft_limits", "hard_limits") if k in s}
+            rough = any("proportional" in row["redistribute"] for row in s["pools"].values())
+            good = list(plans(s))
+            proof = refutation(s)
+            self.assertFalse(proof and good, s)
+            if not good and not rough:
+                note("none", proof)
+            if soft and good:
+                self.assertIsNone(refutation(s | soft))
+            if not good or s["pools"]:
+                continue
+
+            def direct(plan):
+                a = {v: plan["assign"].get(v) for v in s["vms"]}
+                movers = [v for v, h in plan["assign"].items() if h != s["vms"][v]["current"]]
+                return any(walk(s, a, p, plan["retired"]) for p in permutations(movers))
+            ordered = [score for score, plan in good if direct(plan)]
+            proof = unordered(s)
+            self.assertFalse(proof and ordered, s)
+            if not ordered:
+                note("order", proof)
+        self.assertEqual(seen["none"][0], seen["none"][1])
+        self.assertGreater(seen["none"][1], 100)
+        self.assertEqual(seen.get("order", (0, 0))[0], seen.get("order", (0, 0))[1])
+
+    def test_order(self):
+        self.assertTrue(unordered(SWAP))
+        self.assertIsNone(refutation(SWAP))
+        self.assertIsNone(unordered(SWAP | dict(hosts=hosts(a=12, b=10, c=99))))
+        # No plan exists here at all, so none has an order. An optional VM must not break the search.
+        s = dict(hosts=hosts(a=4, b=4), max_moves=1, vms=dict(
+            x=vm(3, "a"), y=vm(3, "a"), z=vm(2, "a"), n=vm(3, optional=True)))
+        self.assertTrue(refutation(s))
+        self.assertTrue(unordered(s))
+        # p or q can go first, but not both, so r never can. No fixed set blocks itself.
+        self.assertTrue(unordered(DEAD_END))
+        with patch.object(Bounder, "leaf", return_value=None):
+            self.assertIsNone(unordered(DEAD_END))
+
+    def test_best_among_ordered(self):
+        self.assertEqual(check(*TRADE)["moves"], 3)
+        self.assertEqual(check(TRADE[0], dict(assign=dict(n="a", p="c", q="b", r="b", s="a"), retired=[]))["moves"], 2)
+        self.assertEqual(optimality(*TRADE)[1:], (["unplaced", "cost", "peak"], True))
+        loose = dict(assign=TRADE[1]["assign"], retired=[])
+        self.assertEqual(optimality(TRADE[0], loose)[1:], (["unplaced"], False))
+
+    @unittest.skipUnless(HAS_SOLVER, "requires solve extra")
+    def test_explain_raises_an_exceeded_limit(self):
+        """a starts over its cap of 5. One raise of a is enough, though it has to cover the starting load too."""
+        from isc_placement.solve import explain, propose, raised
+        s = dict(hosts=hosts(a=5, b=1), existing_violations="no_worse",
+                 vms=dict(x=vm(7, "a", ["a"]), n=vm(2)))
+        r = explain(s)
+        self.assertEqual((len(r["raise_limits"]), r["fewest"]), (1, True))
+        s["vms"]["m"] = vm(2, eligible=["a"])
+        r = explain(s)
+        self.assertEqual(r["raise_limits"], [dict(limit="capacity", host="a", resource="ram", increase="6")])
+        self.assertEqual(propose(raised(s, r["raise_limits"]))["status"], "feasible")
+        # The same for a service cap that some host already exceeds.
+        s = dict(hosts=hosts(a=9), service_caps=dict(web=1), existing_violations="no_worse", vms=dict(
+            x=vm(1, "a", service="web"), y=vm(1, "a", service="web"), z=vm(1, service="web")))
+        self.assertEqual(explain(s)["raise_limits"], [dict(limit="service_cap", service="web", increase=2)])
+
+    @unittest.skipUnless(HAS_SOLVER, "requires solve extra")
+    def test_fewest(self):
+        from isc_placement.solve import explain
+        rng, counts = Random(32), {}
+        for _ in range(150):
+            s = extend(rng, fleet(rng))
+            s.pop("soft_limits", None), s.pop("hard_limits", None)
+            if "proportional" in str(s["pools"]):
+                continue
+            r = explain(s, 10)
+            n = len(r.get("raise_limits", ()))
+            if not n:
+                continue
+            self.assertTrue(r["fewest"])
+            self.assertTrue(explanation(s, r)[1], s)
+            self.assertIsNone(minimum(s, n+1, seconds=2), s)
+            counts[n] = counts.get(n, 0)+1
+        self.assertTrue(counts.get(1) and counts.get(2) and counts.get(3), counts)
+
+
+@unittest.skipUnless(shutil.which("lean"), "requires Lean")
+class Kernel(unittest.TestCase):
+    def verify(self, good, altered):
+        """Lean accepts every source, and rejects each alteration (index, old text, new text)."""
+        run = lean(together(*good))
+        self.assertEqual(run.returncode, 0, run.stdout+run.stderr)
+        self.assertNotIn("sorryAx", run.stdout)
+        text = []
+        for i, old, new in altered:
+            source = body(good[i])
+            self.assertEqual(source.count(old), 1, (i, old, source))
+            text.append(source.replace(old, new))
+        lib = library("Placement", "Refute", "Optimal", "Fewest") + "\nopen Placement\n"
+        run = lean(lib + "".join(f"namespace T{i}\n{x}\nend T{i}\n" for i, x in enumerate(text)))
+        self.assertNotEqual(run.returncode, 0)
+        for i in range(len(text)):      # Each one fails, not only the first.
+            self.assertRegex(run.stdout, rf"(?s)T{i}\.\w+' depends on axioms: \[[^\]]*sorryAx")
+
+    def test_steps(self):
+        soft = dict(hosts=hosts(s=100, t=100, d=100), soft_limits=dict(d=dict(ram=60)), departure_credit=dict(ram="0.75"),
+                    max_moves_by_service=dict(web=2), vms=dict(
+                        here=vm(45, "d"), a=vm(20, "s", service="web"), b=vm(10, "s"), rest=vm(60, "s"),
+                        c=vm(10, "t", service="web"), other=vm(69, "t")))
+        at = dict(here="d", a="d", b="s", rest="s", c="d", other="t")
+        good = replay(soft, dict(assign=at, retired=[], steps=[go("a", "d"), go("c", "d")]))
+        half = dict(hosts=hosts(a=10, b=14), departure_credit=dict(ram="0.5"),
+                    vms=dict(x=vm(8, "a"), y=vm(6, "b", ["b"]), n=vm(6, eligible=["a"])))
+        tight = replay(half, dict(assign=dict(x="b", y="b", n="a"), retired=[]))
+        pool = dict(hosts=hosts(a=8, b=6, c=7), pools=dict(web=dict(remove=1, redistribute=["equal", "proportional"])),
+                    vms=dict(x=vm(6, "a", service="web"), y=vm(3, "b", service="web"), z=vm(3, "c", service="web")))
+        plan = dict(assign=dict(x="a", y="b"), removed=["z"], retired=[])
+        shares = replay(pool, plan)
+        self.assertIn("verifiedProportional", shares)
+        self.assertEqual(check(pool, plan)["peak_by_split"], dict(equal="1", proportional="1"))
+        cool = dict(hosts=hosts(s=100, d=100), soft_limits=dict(d=dict(ram=60)),
+                    vms=dict(here=vm(45, "d"), a=vm(15, "s")))
+        full = replay(cool, dict(assign=dict(here="d", a="d"), retired=[], steps=[go("a", "d")]))
+        self.verify([good, tight, shares, full], [
+            (0, "[(1,2)]", "[(1,1)]"),              # moves of web
+            (3, "some (60,100)⟩", "some (59,100)⟩"),            # soft limit of d, just met from a cooler host
+            (0, "⟨1,0,400,", "⟨1,0,260,"),          # hard limit of d, just met
+            (1, "⟨1,0,20,", "⟨1,0,19,"),            # half credit
+            (2, ".proportional⟩", ".equal⟩")])      # shares
+
+    def test_proofs(self):
+        caps = dict(hosts=hosts(a=9, b=9), max_moves_by_service=dict(web=1), vms=dict(
+            x=vm(1, "a", ["b"], service="web"), y=vm(1, "a", ["b"], service="web")))
+        kept = dict(hosts=hosts(a=9, b=20), departure_credit=dict(ram="0.5"),
+                    vms=dict(x=vm(8, "a"), n=vm(6, eligible=["a"])))
+        self.assertEqual(script(numbers(caps))[-1], ".stop (.group 1 1)")
+        self.verify([refutation(caps), refutation(kept), unordered(SWAP), unordered(DEAD_END), optimality(*TRADE)[0]], [
+            (0, "[(1,1)]", "[(1,2)]"), (1, "⟨1,0,18,", "⟨1,0,20,"), (2, "⟨1,0,10,", "⟨1,0,12,"),
+            (3, "⟨2,0,7,", "⟨2,0,8,"),
+            (4, "Cheapest sample weights 0 3 true", "Cheapest sample weights 0 3 false")])
+
+    @unittest.skipUnless(HAS_SOLVER, "requires solve extra")
+    def test_fewest(self):
+        from isc_placement.solve import explain
+        s = dict(hosts=hosts(a=5, b=5), max_moves=0, vms=dict(
+            x=vm(4, "a", ["b"]), y=vm(3, eligible=["b"]), z=vm(6, eligible=["a"])))
+        r = explain(s)
+        self.assertEqual(len(r["raise_limits"]), 3)
+        source, proved = explanation(s, r)
+        self.assertTrue(proved)
+        self.verify([source], [(0, "Fewest original 3", "Fewest original 4")])
+
+    def test_random(self):
+        rng, sources = Random(33), []
+        while len(sources) < 40:
+            s = extend(rng, fleet(rng))
+            soft = {k: s.pop(k) for k in ("soft_limits", "hard_limits") if k in s}
+            good = list(plans(s))
+            if not good:
+                sources.append(refutation(s))
+                continue
+            if soft and not s["pools"]:
+                s |= soft
+                for _, plan in good:
+                    a = {v: plan["assign"].get(v) for v in s["vms"]}
+                    movers = [v for v, h in plan["assign"].items() if h != s["vms"][v]["current"]]
+                    steps = next((p for p in permutations(movers) if walk(s, a, p, plan["retired"])), None)
+                    if steps:
+                        plan["steps"] = [go(v, a[v]) for v in steps]
+                        break
+                else:
+                    continue
+            else:
+                plan = min(good, key=lambda x: x[0])[1]
+            sources.append(optimality(s, plan, seconds=5)[0])
+        run = lean(together(*filter(None, sources)))
+        self.assertEqual(run.returncode, 0, run.stdout+run.stderr)
+        self.assertNotIn("sorryAx", run.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

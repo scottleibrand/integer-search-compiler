@@ -66,7 +66,7 @@ It says nothing about other possible plans. Use `read(path)` to reject duplicate
   VMs of service `web`. The pool's total demand, new members included, is split equally among
   the members that stay. `"proportional"` splits it by the declared demand of each survivor.
   With `["equal", "proportional"]` the plan must fit both ways, the peak is the higher
-  one, and the receipt adds `loads_by_split`. With several pools, all use the
+  one, and the receipt adds `loads_by_split` and `peak_by_split`. With several pools, all use the
   same way at a time. The search tries every choice of removed VMs for
   proportional pools and refuses more than 500. `explain` does not support them.
   The plan lists `removed`. Removal is not a move. `steps` do not work with pools.
@@ -224,10 +224,12 @@ applies to each one. They are in objective order when each search reaches
 
 `explain(snapshot)` (CLI `--explain`) tries to raise as few capacities, service caps
 and move limits as possible to place the required VMs. It never relaxes eligibility,
-apart pairs, retirement, forbidden assignments or limits protected by `no_worse`.
+apart pairs, retirement or forbidden assignments. A limit that `no_worse` protects
+can be raised too, but the raise must then cover the load the host starts with.
 Optional VMs may be omitted even when they fit. The receipt checks the plan against
 the revised snapshot and lists any unplaced VMs. A service cap is one limit shared
-across hosts. The `fewest` flag is a solver claim. If it is false, the result is
+across hosts. The `fewest` flag is a solver claim. With `--lean`,
+`proved_fewest` says whether [Lean confirms it](#when-explain-names-the-fewest-limits). If `fewest` is false, the result is
 the best found and `fewest_at_least` is a lower bound. Before building a solver
 model, the search tries each eligible destination for a required addition with
 residents fixed. It takes the cheapest option for each addition in turn. This
@@ -284,8 +286,8 @@ hosts with two resources and 40 capped services:
 | Status | Meaning |
 | --- | --- |
 | feasible | A witness passed the independent Python check. Solver status and bounds are advisory. OPTIMAL covers every goal, up to rounding if `peak_exact` is false. |
-| infeasible | No plan exists, shown without trusting CP-SAT. `shortage` names a pool of VMs that even the largest possible capacities or service slots cannot hold. Otherwise `certificate` holds a [case split](#when-no-plan-exists), [independent evidence](#independent-bounds-and-certificates) or a [weighted host count](#weighted-host-count-certificates). |
-| infeasible_unverified | CP-SAT proved that no plan exists, but none of the independent checks could confirm it. `reason` is "no executable order" if plans exist and none has a direct order. |
+| infeasible | No plan exists, shown without trusting CP-SAT. `shortage` names a pool of VMs that even the largest possible capacities or service slots cannot hold. Otherwise `certificate` holds a [case split](#when-no-plan-exists), [independent evidence](#independent-bounds-and-certificates), a [weighted host count](#weighted-host-count-certificates) or, with `executable`, `no_direct_order`: plans exist, but none has a direct order. |
+| infeasible_unverified | CP-SAT proved that no plan exists, but none of the independent checks could confirm it. `reason` is "no executable order" if plans exist and the solver found no direct order for any. |
 | unknown | Time ran out before an answer. Try longer. |
 
 The shortage scan checks the full online pool and each distinct eligibility
@@ -372,25 +374,19 @@ still returned `unknown`.
 
 ## Optional Lean replay
 
-For partial departure credit, service move caps, soft limits or proportional
-pools, [Policy.lean](isc_placement/Policy.lean) checks the numerical witness
-with `decide +kernel`. It computes the retained fraction of every departure
-from admissions and live occupancy. It replays soft and hard ceilings on
-explicit steps, including swaps. Supply steps whenever soft limits are set.
-It checks each requested redistribution by cross multiplication, with the
-same assignment in every scenario, and requires the reported peak to be
-attained when positive. Service caps on moves count detours and exempt a
-new VM's first placement.
+Replay of a plan covers every rule in this file. The kernel recomputes partial
+departure credit, `max_moves_by_service`, soft and hard limits on each step,
+and the shares of a shrinking pool. With `["equal", "proportional"]` each split
+gets its own case and theorem, and its peak appears in `peak_by_split`. Supply
+steps whenever soft limits are set.
 
-The additional policy checks apply to plan replay. Lower bounds on the
-objectives and whole-snapshot refutations use the base model with these
-extra constraints omitted. A proof against that larger set of possible
-plans still applies. For proportional pools, `--optimal` returns plan
-verification alone and `proved_best: []`. The case-split refutation needs
-an equal split in every pool. Python translates inputs to numbers. Lean
-checks those numbers. It does not verify the translation, solver or callbacks.
+A proof about all plans leaves out soft limits, because they judge the order
+of moves. If a pool can only split proportionally, the proof counts each
+survivor at its own load, which its share never falls below. The file names
+such weaker rules. If no plan meets those, none meets yours. The search can then
+miss a proof that the exact rules would allow.
 
-Tested with Lean 4.35.0 and the base checker also with 4.38.0-rc2. Use fresh output paths. Generation and verification
+Tested with Lean 4.35.0 and 4.38.0-rc2. Use fresh output paths. Generation and verification
 are separate. Only run Lean on locally generated, trusted source files.
 
 ```sh
@@ -422,9 +418,16 @@ Add `--optimal` to prove more than validity. The `proved_best` field lists
 the objectives proved in order: `unplaced`, `cost`, `peak`. All three give the
 theorem `optimal`, and the first two give `leastCost`. Each says that no
 choice of destinations, removals and retired hosts scores better under the
-base `Fits` and `Score` rules. A plan with detours or swaps
+same `Fits` and `Score` rules as plan replay. A plan with detours or swaps
 is compared by its final assignment. A shorter list means that the search
-found no proof, not that a better plan exists.
+found no proof, not that a better plan exists. With proportional pools the
+list never has `peak`.
+
+If the best placement has no order of moves, a costlier plan may still be the best
+you can carry out. When the plan has steps that move each VM once, the search
+then tries to prove it best among plans with such an order. The output says so in
+`proved_best_among`. Plans that need a swap or a stop on a third host are not
+compared in that case.
 
 ```sh
 isc-placement examples/snapshot.json examples/plan.json --lean Plan.lean --optimal
@@ -451,13 +454,26 @@ The [search](isc_placement/refute.py) that writes the script is untrusted and
 drops VMs that play no part in the conflict. [Tests](test_refute.py) require
 Lean to reject each script after a limit is relaxed or a step is removed.
 
-This proves that no final assignment exists. It says nothing about whether
-a direct move order exists for some assignment, so "no executable order"
-remains unverified. If the search runs out of steps, replay falls back to a
+With `--executable`, plans may exist while none has a direct order. `--lean`
+then writes `NoOrder`: no plan can be reached by moving each VM once, in any
+order. Swaps and stops on a third host are not ruled out. The conflict is a set of
+VMs of which none can move first, or a chain of such dead ends.
+
+If the search runs out of steps, replay falls back to a
 narrower statement about one pool. A shortage replay proves that the supplied
 total cannot fit the supplied vector of upper bounds, and a weighted replay
 proves a host count for the relaxed problem. The theorem name shows which
 you have: `impossible`, `impossibleDistribution` or `hostBound`.
+
+### When explain names the fewest limits
+
+`--explain --lean` replays the plan under the raised limits. If the search
+succeeds, it also proves `Fewest`: raising fewer limits, however far, never
+allows a plan. [Fewest.lean](isc_placement/Fewest.lean) starts from a proof that
+no plan exists, notes the limits that it uses, and repeats the proof with each of
+them lifted. The tie break by relative increase stays a solver claim, and soft
+limits and the order of moves are ignored as they are in `explain`.
+[Tests](test_rules.py) compare these claims and those about order with enumeration.
 
 Python is trusted to translate the snapshot, including resource units, the
 equal shares of a shrinking pool, complete rows, service dimensions, IDs and

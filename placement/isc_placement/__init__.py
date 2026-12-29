@@ -224,6 +224,7 @@ class Model:
                     self.start[h][r] += x
         self.limit = {h: dict(self.capacity[h]) for h in self.hosts}
         self.over, self.over_service, self.together = set(), set(), set()
+        self.reach = dict(self.allowed)     # Destinations if exceeded limits could be raised.
         if not self.no_worse:
             return
         for h in self.hosts:
@@ -317,8 +318,9 @@ def check(snapshot, plan):
     def highest(loads, hosts, resources):
         return max((loads[h][r] / m.capacity[h][r] for h in hosts for r in resources
                     if m.capacity[h][r]), default=Fraction(0))
-    peak = max(highest(rows, changed(m, a, rows, demands[way]) if m.changed_only else rows, m.peak_resources)
-               for way, rows in tables.items())
+    peaks = {way: highest(rows, changed(m, a, rows, demands[way]) if m.changed_only else rows, m.peak_resources)
+             for way, rows in tables.items()}
+    peak = max(peaks.values())
     result = dict(schema=1, status="feasible", snapshot_sha256=digest(snapshot),
                 plan_sha256=digest(plan), moves=moves, peak=str(peak),
                 loads={h: {r: str(x) for r, x in row.items()} for h, row in loads.items()})
@@ -335,6 +337,7 @@ def check(snapshot, plan):
     if len(tables) > 1:
         result["loads_by_split"] = {way: {h: {r: str(x) for r, x in row.items()} for h, row in rows.items()}
                                     for way, rows in tables.items()}
+        result["peak_by_split"] = {way: str(x) for way, x in peaks.items()}
     if m.no_worse:
         result["existing_violations"] = (
             [dict(host=h, resource=r, limit=str(m.capacity[h][r]), start=str(m.start[h][r]),

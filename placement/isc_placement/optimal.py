@@ -10,7 +10,7 @@ from .refute import Refuter, _Stop
 
 
 class Bounder(Refuter):
-    """Refute every plan that meets goal = dict(weights, missed, cost, peak)."""
+    """Refute every plan that meets goal = dict(weights, missed, cost, peak, ordered)."""
     def __init__(self, case, goal, budget, until):
         super().__init__(case, budget, until)
         self.goal = goal
@@ -24,7 +24,7 @@ class Bounder(Refuter):
 
     @staticmethod
     def stop(reason):
-        return f".stop ({reason})" if reason.startswith((".roof", ".full", ".price")) else f".stop (.base ({reason}))"
+        return f".stop ({reason})" if reason.startswith((".roof", ".full", ".price", ".jam")) else f".stop (.base ({reason}))"
 
     def touched(self, h, v=None):
         """Facts showing that h counts toward the peak, or None. v is about to be placed on h."""
@@ -50,27 +50,94 @@ class Bounder(Refuter):
                  for t, m, l in zip(self.tight, self.most, self.limits)]
         full = {}
         for k, l in enumerate(self.limits):
-            if l["sticky"] and self.start[k] > roofs[k]:
+            if self.base[k] > roofs[k]:
                 full.setdefault(l["host"], k)
         if len(full) > self.c["remove"]:
             return f".full [{','.join(map(str, full.values()))}]", set(self.at.items())
         for h, here in self.on.items():
             for k in self.rows.get(h, ()):
                 # A host can start to count toward the peak after its VMs were placed.
-                l = self.limits[k]
-                load = self.start[k] if l["sticky"] else 0
-                load += sum(self.jobs[u]["after"][l["dim"]] for u in here
-                            if not l["sticky"] or self.jobs[u]["src"] != h)
-                if load > roofs[k]:
+                if self.base[k]+sum(self.adds(u, k) for u in here) > roofs[k]:
                     return f".roof {k}", set(self.at.items())
+        if self.goal["ordered"]:
+            found = self.deadlock()
+            if found:
+                return found
         for p in self.candidates(roofs):
             got = self.price(p, roofs)
             if got:
                 return got, set(self.at.items())
         return None
 
+    def blocked(self, v, there, wait, stay):
+        """Whether v cannot arrive while wait and stay are where they started and there have arrived."""
+        h = self.at[v]
+        rests = [u for u in (*wait, *stay) if u != v and self.jobs[u]["src"] == h]
+        came = [u for u in there if self.at[u] == h]
+        for k in self.rows.get(h, ()):
+            l = self.limits[k]
+            d = l["dim"]
+            need = self.jobs[v]["after"][d]*self.unit[k]
+            if need and ((self.c["no_worse"] and self.start[k] > l["cap"]) or
+                         need+self.base[k]+sum(self.jobs[u]["after"][d] for u in rests)*l["free"] +
+                         sum(self.adds(u, k) for u in came) > l["cap"]):
+                return True
+        others = {*rests, *came}
+        return any(u in others and u != v for _, u in self.partners.get(v, ()))
+
+    def movers(self):
+        return {v for v, h in self.at.items() if h and h != self.jobs[v]["src"]}
+
+    def deadlock(self):
+        """Few VMs that block each other whichever goes first, whatever the others do."""
+        group = self.movers()
+        stay = {v for v, h in self.at.items() if h and h == self.jobs[v]["src"]}
+
+        def shrink(group, stay):
+            while True:
+                free = {v for v in group if not self.blocked(v, (), group, stay)}
+                if not free:
+                    return group
+                group = group-free
+        group = shrink(group, stay)
+        if not group:
+            return None
+        ends = {self.at[v] for v in group}
+        stay = {v for v in stay if self.at[v] in ends}
+        for v in sorted(group | stay, key=lambda v: (v in group, v)):
+            if v in stay:
+                if shrink(group, stay-{v}) == group:
+                    stay = stay-{v}
+            elif v in group:
+                group = shrink(group-{v}, stay) or group
+        return f".jam [{','.join(map(str, sorted(group)))}]", {(v, self.at[v]) for v in group | stay}
+
+    def leaf(self):
+        """Try every order of moves that share hosts. Lean repeats the same walk."""
+        if not self.goal["ordered"]:
+            return None
+        todo, stay = self.movers(), {v for v, h in self.at.items() if h and h == self.jobs[v]["src"]}
+        while todo:
+            group, grew = {todo.pop()}, True
+            while grew:
+                ends = {h for v in group for h in (self.at[v], self.jobs[v]["src"]) if h}
+                more = {v for v in todo if {self.at[v], self.jobs[v]["src"]} & ends}
+                todo -= more
+                group |= more
+                grew = bool(more)
+            steps = 5_000
+
+            def jam(there, wait):
+                nonlocal steps
+                steps -= len(wait)
+                return steps > 0 and bool(wait) and all(
+                    self.blocked(v, there, wait, stay) or jam((v, *there), wait-{v}) for v in sorted(wait))
+            if jam((), frozenset(group)):
+                return f".jam [{','.join(map(str, sorted(group)))}]", set(self.at.items())
+        return None
+
     def candidates(self, roofs):
-        none = dict(missed=0, cost=0, move=0, pools=[0]*len(self.c["pools"]), rows={})
+        none = dict(missed=0, cost=0, move=0, groups=[0]*len(self.c["move_caps"]), pools=[0]*len(self.c["pools"]), rows={})
         if self.goal["missed"] is not None:
             yield none | dict(missed=1)
         if self.goal["cost"] is not None:
@@ -86,8 +153,8 @@ class Bounder(Refuter):
                 yield none | dict(rows={k: 1 for k, l in enumerate(self.limits) if l["dim"] == d})
 
     def spare(self, k, roofs):
-        """Room for arrivals, or for every resident too unless the limit keeps departed load."""
-        return roofs[k]-(self.start[k] if self.limits[k]["sticky"] else 0)
+        """Room beyond what the host's own VMs leave behind."""
+        return roofs[k]-self.base[k]
 
     def choices(self, v):
         return [self.at[v]] if v in self.at else self.options[v]
@@ -99,8 +166,10 @@ class Bounder(Refuter):
         on = {}
         for k, w in rows.items():
             on.setdefault(self.limits[k]["host"], []).append((k, w))
-        fee = {i: w for (i, _), w in zip(c["pools"], p["pools"])}
-        left = sum(w*r for (_, r), w in zip(c["pools"], p["pools"])) + p["missed"]*(g["missed"] or 0)
+        fee = {i: w for (i, *_), w in zip(c["pools"], p["pools"])}
+        toll = {i: w for (i, _), w in zip(c["move_caps"], p["groups"])}
+        left = sum(w*r for (_, r, *_), w in zip(c["pools"], p["pools"])) + p["missed"]*(g["missed"] or 0)
+        left += sum(w*n for (_, n), w in zip(c["move_caps"], p["groups"]))
         left += p["cost"]*(g["cost"] or 0) + p["move"]*(c["max_moves"] or 0)
         left += sum(w*self.spare(k, roofs) for k, w in rows.items())
         shut = {h: sum(w*self.spare(k, roofs) for k, w in on.get(h, ())) for h in self.online if h not in self.on}
@@ -110,12 +179,11 @@ class Bounder(Refuter):
             src = x["src"]
             for h in self.choices(v):
                 if h:
-                    pay = p["cost"]*x["cost"]+p["move"] if src and src != h else 0
+                    pay = p["cost"]*x["cost"]+p["move"]+toll.get(x["group"], 0) if src and src != h else 0
                     for k, w in on.get(h, ()):
-                        if not (src == h and self.limits[k]["sticky"]):
-                            pay += w*x["after"][self.limits[k]["dim"]]
+                        pay += w*self.adds(v, k)
                 else:
-                    pay = (p["missed"]*g["weights"][v] if x["optional"] else 0) + fee.get(x["pool"], 0)
+                    pay = (p["missed"]*g["weights"][v] if x["optional"] and p["missed"] else 0) + fee.get(x["pool"], 0)
                 best = pay if best is None else min(best, pay)
                 if h != src:
                     other = pay if other is None else min(other, pay)
@@ -135,7 +203,8 @@ class Bounder(Refuter):
         if left+sum(max(0, t-w) for w in shut.values()) >= total+c["remove"]*t:
             return None
         prices = ",".join(f"({k},{w})" for k, w in sorted(rows.items()))
-        return (f'.price ⟨{p["missed"]},{p["cost"]},{p["move"]},[{",".join(map(str, p["pools"]))}],'
+        return (f'.price ⟨{p["missed"]},{p["cost"]},{p["move"]},[{",".join(map(str, p["groups"]))}],'
+                f'[{",".join(map(str, p["pools"]))}],'
                 f'[{prices}],{t},{2*big}⟩')
 
     def program(self, roofs):
@@ -169,13 +238,14 @@ class Bounder(Refuter):
             named["cost"] = limit(g["cost"])
         if c["max_moves"] is not None:
             named["move"] = limit(c["max_moves"])
-        pools = {i: limit(r) for i, r in c["pools"]}
+        groups = {i: limit(n) for i, n in c["move_caps"]}
+        pools = {i: limit(r) for i, r, *_ in c["pools"]}
         possible = {}
         for v, x in enumerate(self.jobs):
             for h in self.choices(v):
                 for k in self.rows.get(h, ()):
-                    if h and not (self.limits[k]["sticky"] and x["src"] == h):
-                        possible[k] = possible.get(k, 0)+x["after"][self.limits[k]["dim"]]
+                    if h:
+                        possible[k] = possible.get(k, 0)+self.adds(v, k)
         rows = {}
         for k, need in possible.items():
             room = self.spare(k, roofs)
@@ -200,13 +270,16 @@ class Bounder(Refuter):
                         if name in named and amount:
                             r, size = named[name]
                             r.SetCoefficient(a, amount/size)
+                    if x["group"] in groups:
+                        r, size = groups[x["group"]]
+                        r.SetCoefficient(a, 1/size)
                 if x["src"] == h and c["remove"]:
                     r = lp.Constraint(-inf, 1)
                     r.SetCoefficient(a, 1)
                     r.SetCoefficient(off[h], 1)
                 for k in self.rows.get(h, ()):
-                    if k in rows and not (self.limits[k]["sticky"] and x["src"] == h):
-                        amount = x["after"][self.limits[k]["dim"]]
+                    if k in rows:
+                        amount = self.adds(v, k)
                         if amount:
                             r, size = rows[k]
                             r.SetCoefficient(a, amount/size)
@@ -215,14 +288,15 @@ class Bounder(Refuter):
             raise _Stop
         if z.solution_value() < 1e-9:
             return False
-        every = [*named.values(), *pools.values(), *rows.values()]
+        every = [*named.values(), *groups.values(), *pools.values(), *rows.values()]
         scale = 10**6*max((size for _, size in every), default=1)
 
         def whole(entry):
             r, size = entry
             return max(0, round(-r.dual_value()/size*scale))
         return dict(missed=0, cost=0, move=0) | {k: whole(r) for k, r in named.items()} | dict(
-            pools=[whole(pools[i]) for i, _ in c["pools"]], rows={k: whole(r) for k, r in rows.items()})
+            groups=[whole(groups[i]) for i, _ in c["move_caps"]],
+            pools=[whole(pools[i]) for i, *_ in c["pools"]], rows={k: whole(r) for k, r in rows.items()})
 
 
 def bound(case, goal, *, budget=200_000, seconds=5):
@@ -235,9 +309,15 @@ def bound(case, goal, *, budget=200_000, seconds=5):
     return found and found[0]
 
 
-def goals(weights, missed, cost, peak):
-    """One goal per objective. Refuting all three proves the lexicographic optimum. None needs no proof."""
+def goals(weights, missed, cost, peak, ordered=False):
+    """One goal per objective. Refuting all three proves the lexicographic optimum. None needs no proof.
+
+    With ordered, only plans whose moves have a direct order need refuting.
+    """
     peak = Fraction(peak)
-    row = dict(weights=weights, missed=missed, cost=None, peak=None)
+    row = dict(weights=weights, missed=missed, cost=None, peak=None, ordered=ordered)
     return [row | dict(missed=missed-1) if missed else None, row | dict(cost=cost-1) if cost else None,
             row | dict(cost=cost, peak=(peak.numerator, peak.denominator)) if peak else None]
+
+
+NO_ORDER = dict(weights=[], missed=None, cost=None, peak=None, ordered=True)

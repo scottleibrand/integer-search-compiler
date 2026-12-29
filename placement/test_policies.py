@@ -126,7 +126,7 @@ class Solve(unittest.TestCase):
     def test_executable(self):
         self.assertEqual(propose(CROSS)["receipt"]["moves"], 2)
         r = propose(CROSS, executable=True)
-        self.assertEqual((r["status"], r["reason"]), ("infeasible_unverified", "no executable order"))
+        self.assertEqual((r["status"], r["reason"]), ("infeasible", "no executable order"))
         s = dict(CROSS, hosts=hosts(a=10, b=10, c=6), vms={k: dict(v) for k, v in CROSS["vms"].items()})
         s["vms"]["p"]["eligible"] = ["b", "c"]
         r = propose(s, executable=True)

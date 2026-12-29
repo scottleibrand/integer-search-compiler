@@ -26,6 +26,7 @@ inductive Reason where
   | hosts (hs : List Nat)
   | closed (ks : List Nat)
   | moves (t : Nat)
+  | group (g cap : Nat)
   | room (d t : Nat) (hosts : List Nat)
 
 /-- A step of a proof script. R lists the ways a branch can end. -/
@@ -43,9 +44,16 @@ def most (c : Case) (l : Limit) : Nat := if excused c l then start c l else l.ca
 def arrives (q : Known) (l : Limit) (x : VM) (i : Nat) : Bool :=
   q.contains (i, l.host) && x.src != l.host
 
+/-- What the host's own VMs leave there even if they all go. -/
+def base (c : Case) (l : Limit) : Nat :=
+  if l.stay = 0 then 0 else sumJobs c fun x _ => if x.src = l.host then keep x l else 0
+
+/-- Load that x adds to a limit by being on h, beyond `base`. -/
+def adds (x : VM) (l : Limit) (h : Nat) : Nat :=
+  if l.host = h then (if x.src = h then held x l * l.free else qty x l) else 0
+
 def least (c : Case) (q : Known) (l : Limit) : Nat :=
-  if l.sticky then start c l + sumJobs c fun x i => if arrives q l x i then qty x l else 0
-  else sumJobs c fun x i => if q.contains (i, l.host) then qty x l else 0
+  base c l + sumJobs c fun x i => if q.contains (i, l.host) then adds x l l.host else 0
 
 def used (q : Known) (h : Nat) : Bool := q.any fun p => p.2 == h
 
@@ -66,7 +74,7 @@ def rows (c : Case) (d : Nat) (hs : List Nat) : List Limit :=
 def reason (c : Case) (q : Known) : Reason → Bool
   | .limit k => match c.limits[k]? with
     | none => false
-    | some l => l.host != 0 && (!l.sticky || used q l.host) &&
+    | some l => l.host != 0 && (l.stay == 0 || used q l.host) &&
       (decide (most c l < least c q l) || (excused c l && c.jobs.zipIdx.any fun p =>
         arrives q l p.1 p.2 && decide (0 < qty p.1 l)))
   | .apart k => match c.apart[k]? with
@@ -88,18 +96,22 @@ def reason (c : Case) (q : Known) : Reason → Bool
   | .closed ks =>
     let ls := ks.filterMap fun k => c.limits[k]?
     decide (ls.map Limit.host).Nodup && decide (c.remove < ls.length) &&
-    ls.all fun l => l.sticky && decide (most c l < start c l)
+    ls.all fun l => l.host != 0 && decide (most c l < base c l)
   | .moves t => match c.maxMoves with
     | none => false
     | some k =>
       let free := c.online.filter fun h => !used q h
       c.online.all (· != 0) && decide (k + (free.map fun h => t - rests c q h).sum <
         (sumJobs c fun x i => if goes c q x i then 1 else 0) + c.remove * t)
+  | .group g cap => c.moveCaps.contains (g, cap) &&
+    decide (cap < sumJobs c fun x i => if goes c q x i && x.group == g then 1 else 0)
   | .room d t hs =>
     let rs := rows c d hs
+    let unit := (rs.head?.map fun l => l.stay + l.free).getD 0
+    rs.all (fun l => l.stay + l.free == unit) &&
     decide (rs.map Limit.host).Nodup && hs.all (fun h => h != 0 && (rs.map Limit.host).contains h) &&
     decide ((c.online.length - c.remove) * t + (rs.map fun l => most c l - t).sum <
-      sumJobs c fun x i => if inside c q hs x i && x.pool == 0 then x.quantities[d]?.getD 0 else 0)
+      sumJobs c fun x i => if inside c q hs x i && x.pool == 0 then x.quantities[d]?.getD 0 * unit else 0)
 
 /-- Read one refutation of everything that agrees with q, and return the unread items. -/
 def refute {R : Type} (c : Case) (ends : Known → R → Bool) : Nat → Known → List (Item R) → Option (List (Item R))
@@ -230,30 +242,49 @@ theorem zipIdx_plan : (c.plan f ret).jobs.zipIdx = c.jobs.zipIdx.map fun p => (p
   intro i
   simp [plan_jobs, List.getElem?_map, List.getElem?_zipIdx, Function.comp_def]
 
-theorem load_loose (l : Limit) (h : l.sticky = false) :
+/-- Everything placed on the host counts in full, and so does what the departed left. -/
+theorem load_direct (l : Limit) (hr : l.stay = 0 ∨ l.host ∉ ret) :
     load (c.plan f ret) (direct (c.plan f ret)) l =
-      sumJobs c fun x i => if f i = l.host then qty x l else 0 := by
+      (sumJobs c fun x i => if f i = l.host then qty x l else 0) +
+      sumJobs c fun x i => if x.src ≠ 0 ∧ x.src ≠ f i ∧ x.src = l.host then keep x l else 0 := by
   have z (xs : List VM) (k : VM × Nat → Nat) :
       (xs.zip (xs.map VM.dst)).map k = xs.map fun x => k (x, x.dst) := by
     induction xs <;> simp_all
-  rw [load, ite_eq_right (by simp [h]), show (direct (c.plan f ret)).loc = (c.plan f ret).jobs.map VM.dst from rfl,
-    z, sum_plan]
-  simp [put, qty]
-
-theorem load_sticky (l : Limit) (h : l.sticky = true) (hr : l.host ∉ ret) :
-    load (c.plan f ret) (direct (c.plan f ret)) l = start c l +
-      sumJobs c fun x i => if f i ≠ 0 ∧ x.src ≠ f i ∧ f i = l.host then qty x l else 0 := by
-  rw [load, ite_eq_left h, ite_eq_right (by simpa [Case.plan] using hr), start_plan]
+  rw [load, ite_eq_right (by simpa [Case.plan, Classical.or_iff_not_imp_left] using hr), live]
   congr 1
-  simp only [direct, sum_filterMap]
-  rw [zipIdx_plan, List.map_map, sumJobs]
+  · rw [show (direct (c.plan f ret)).loc = (c.plan f ret).jobs.map VM.dst from rfl, z, sum_plan]
+    simp [put, qty, held]
+  · simp only [direct, sum_filterMap]
+    rw [zipIdx_plan, List.map_map, sumJobs]
+    congr 1
+    apply List.map_congr_left
+    intro p hp
+    have hp := List.mem_zipIdx_iff_getElem?.mp hp
+    simp only [Function.comp_def, put]
+    by_cases a : p.1.src = 0 <;> by_cases b : p.1.src = f p.2 <;> by_cases d : p.1.src = l.host <;>
+      simp_all [get_plan, put, keep, held]
+
+theorem load_plan (l : Limit) (z : l.host ≠ 0) (hr : l.stay = 0 ∨ l.host ∉ ret) :
+    load (c.plan f ret) (direct (c.plan f ret)) l = base c l + sumJobs c fun x i => adds x l (f i) := by
+  have b : base c l = sumJobs c fun x _ => if x.src = l.host then keep x l else 0 := by
+    unfold base
+    split
+    · rename_i s
+      refine Eq.symm (Eq.trans (congrArg List.sum
+        (List.map_congr_left (g := fun _ => 0) fun p _ => ?_)) (zero_sum c.jobs.zipIdx))
+      simp [keep, s]
+    · rfl
+  rw [load_direct l hr, b, ← sumJobs_add, ← sumJobs_add]
+  unfold sumJobs
   congr 1
   apply List.map_congr_left
-  intro p hp
-  have hp := List.mem_zipIdx_iff_getElem?.mp hp
-  simp only [Function.comp_def, put]
-  by_cases a : f p.2 = 0 <;> by_cases b : p.1.src = f p.2 <;> by_cases d : f p.2 = l.host <;>
-    simp_all [get_plan, put, qty]
+  intro p _
+  have e : qty p.1 l = held p.1 l * l.stay + held p.1 l * l.free := Nat.mul_add _ _ _
+  simp only [adds, keep, e]
+  by_cases a : f p.2 = l.host
+  · by_cases b : p.1.src = l.host <;> simp [a, b, z]
+  · have a' : l.host ≠ f p.2 := fun e => a e.symm
+    by_cases b : p.1.src = l.host <;> simp [a, a', b, z]
 end Placement
 namespace Placement
 variable {c : Case} {f : Nat → Nat} {ret : List Nat} {q : Known}
@@ -326,32 +357,22 @@ theorem no_arrival (g : Good c f ret) {l : Limit} (m : l ∈ c.limits) (e : excu
   exact w.2 (put f x i) (List.mem_iff_getElem?.mpr ⟨i, by simp [get_plan, h]⟩) d p
 
 theorem least_le (g : Good c f ret) (a : Agrees c q f) (l : Limit) (z : l.host ≠ 0)
-    (u : l.sticky = true → used q l.host = true) :
+    (u : l.stay = 0 ∨ used q l.host = true) :
     least c q l ≤ load (c.plan f ret) (direct (c.plan f ret)) l := by
-  unfold least
-  cases s : l.sticky with
-  | false =>
-    rw [load_loose l s, ite_eq_right (by simp)]
-    refine sumJobs_le fun x i _ => ?_
-    split
-    · rename_i h
-      simp [a.val h]
-    · omega
-  | true =>
-    have hr : l.host ∉ ret := by
-      obtain ⟨p, hp, e⟩ := List.any_eq_true.mp (u s)
-      obtain ⟨v, x, hx⟩ := a.job hp
-      have v : f p.1 = l.host := v.trans (by simpa using e)
-      have k := (placed g hx (by rw [v]; exact z)).2.2
-      rwa [v] at k
-    rw [load_sticky l s hr, ite_eq_left rfl]
-    refine Nat.add_le_add_left (sumJobs_le fun x i _ => ?_) _
-    split
-    · rename_i h
-      simp only [arrives, Bool.and_eq_true, bne_iff_ne] at h
-      have := a.val h.1
-      simp [this, z, h.2]
-    · omega
+  have hr : l.stay = 0 ∨ l.host ∉ ret := by
+    refine u.imp_right fun u => ?_
+    obtain ⟨p, hp, e⟩ := List.any_eq_true.mp u
+    obtain ⟨v, x, hx⟩ := a.job hp
+    have v : f p.1 = l.host := v.trans (by simpa using e)
+    have k := (placed g hx (by rw [v]; exact z)).2.2
+    rwa [v] at k
+  rw [load_plan l z hr, least]
+  refine Nat.add_le_add_left (sumJobs_le fun x i _ => ?_) _
+  split
+  · rename_i h
+    rw [a.val h]
+    exact Nat.le_refl _
+  · omega
 
 theorem limit_sound (g : Good c f ret) (a : Agrees c q f) (k : Nat) : reason c q (.limit k) = false := by
   cases e : reason c q (.limit k) with
@@ -363,11 +384,10 @@ theorem limit_sound (g : Good c f ret) (a : Agrees c q f) (k : Nat) : reason c q
     · contradiction
     · rename_i l hl
       have m := List.mem_of_getElem? hl
-      simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, decide_eq_true_eq, List.any_eq_true,
-        Bool.not_eq_true'] at e
+      simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, decide_eq_true_eq, List.any_eq_true] at e
       obtain ⟨⟨z, u⟩, e⟩ := e
       rcases e with e | ⟨x, p, hp, r, pos⟩
-      · have := least_le g a l z (fun s => by simpa [s] using u)
+      · have := least_le g a l z (by simpa using u)
         have := within g m
         omega
       · have j := List.mem_zipIdx_iff_getElem?.mp hp
@@ -402,7 +422,7 @@ theorem row_sound (g : Good c f ret) (a : Agrees c q f) (k : Nat) : reason c q (
     split at e
     · contradiction
     · rename_i r hr
-      obtain ⟨p, hp, n⟩ := g.2.2.2.2.2.2.2.2 r (List.mem_of_getElem? hr)
+      obtain ⟨p, hp, n⟩ := g.2.2.2.2.2.2.2.2.2 r (List.mem_of_getElem? hr)
       obtain ⟨v, x, hx⟩ := a.job (show (p.1, p.2) ∈ q by simpa using List.all_eq_true.mp e p hp)
       apply n
       simp [get_plan, hx, put, v]
@@ -578,25 +598,13 @@ end Placement
 namespace Placement
 variable {c : Case} {f : Nat → Nat} {ret : List Nat} {q : Known}
 
-/-- Everything placed on an open host counts against its limit, retained load included. -/
-theorem load_covers (g : Good c f ret) (l : Limit) (z : l.host ≠ 0) (hr : l.host ∉ ret) :
+/-- Everything placed on an open host counts against its limit. -/
+theorem load_covers (l : Limit) (hr : l.host ∉ ret) :
     (sumJobs c fun x i => if f i = l.host ∧ x.pool = 0 then qty x l else 0) ≤
       load (c.plan f ret) (direct (c.plan f ret)) l := by
-  cases s : l.sticky with
-  | false =>
-    rw [load_loose l s]
-    refine sumJobs_le fun x i _ => ?_
-    split <;> simp_all
-  | true =>
-    rw [load_sticky l s hr, start, sum_jobs, ← sumJobs_add]
-    refine sumJobs_le fun x i h => ?_
-    split
-    · rename_i k
-      have b := before_ok g h k.2
-      by_cases e : x.src = l.host
-      · simp [e, initial, qty, b]
-      · simp [k.1, z, e]
-    · omega
+  rw [load_direct l (.inr hr)]
+  refine Nat.le_trans (sumJobs_le fun x i _ => ?_) (Nat.le_add_right _ _)
+  split <;> simp_all
 
 theorem room_sound (g : Good c f ret) (a : Agrees c q f) (d t : Nat) (hs : List Nat) :
     reason c q (.room d t hs) = false := by
@@ -605,7 +613,10 @@ theorem room_sound (g : Good c f ret) (a : Agrees c q f) (d t : Nat) (hs : List 
   | true =>
     exfalso
     simp only [reason, Bool.and_eq_true, decide_eq_true_eq] at e
-    obtain ⟨⟨nd, cover⟩, e⟩ := e
+    obtain ⟨⟨⟨same, nd⟩, cover⟩, e⟩ := e
+    have same : ∀ l ∈ rows c d hs, l.stay + l.free =
+        ((rows c d hs).head?.map fun l => l.stay + l.free).getD 0 := by simpa using same
+    generalize ((rows c d hs).head?.map fun l => l.stay + l.free).getD 0 = unit at same e
     have cover := List.all_eq_true.mp cover
     have dim : ∀ l ∈ rows c d hs, l ∈ c.limits ∧ l.dim = d ∧ l.host ∈ hs := by
       intro l hl
@@ -615,15 +626,15 @@ theorem room_sound (g : Good c f ret) (a : Agrees c q f) (d t : Nat) (hs : List 
       have := cover l.host (dim l hl).2.2
       simp only [Bool.and_eq_true, bne_iff_ne] at this
       exact this.1
-    generalize rows c d hs = rs at nd cover dim zero e
+    generalize rows c d hs = rs at nd cover dim zero same e
     -- Give each VM that must stay inside the pool to the row of its host.
-    have give : (sumJobs c fun x i => if inside c q hs x i && x.pool == 0 then x.quantities[d]?.getD 0 else 0) ≤
+    have give : (sumJobs c fun x i => if inside c q hs x i && x.pool == 0 then x.quantities[d]?.getD 0 * unit else 0) ≤
         (rs.map fun l => sumJobs c fun x i => if f i = l.host ∧ x.pool = 0 then qty x l else 0).sum := by
       have sw := sum_swap rs c.jobs.zipIdx
         (fun l p => if f p.2 = l.host ∧ p.1.pool = 0 then qty p.1 l else 0)
       unfold sumJobs
       rw [sw]
-      refine sumJobs_le (c := c) (g := fun x i => if inside c q hs x i && x.pool == 0 then x.quantities[d]?.getD 0 else 0)
+      refine sumJobs_le (c := c) (g := fun x i => if inside c q hs x i && x.pool == 0 then x.quantities[d]?.getD 0 * unit else 0)
         (h := fun x i => (rs.map fun l => if f i = l.host ∧ x.pool = 0 then qty x l else 0).sum) fun x i h => ?_
       split
       · rename_i k
@@ -641,14 +652,14 @@ theorem room_sound (g : Good c f ret) (a : Agrees c q f) (d t : Nat) (hs : List 
         simp only [Bool.and_eq_true, List.contains_iff_mem, List.mem_map] at r
         obtain ⟨_, l, hl, r⟩ := r
         have := single_le (fun l => if f i = l.host ∧ x.pool = 0 then qty x l else 0) hl
-        simpa [r, k.2, qty, (dim l hl).2.1] using this
+        simpa [r, k.2, qty, held, (dim l hl).2.1, same l hl] using this
       · omega
     let live := rs.filter fun l => c.online.contains l.host && !ret.contains l.host
     have bound : (rs.map fun l => sumJobs c fun x i => if f i = l.host ∧ x.pool = 0 then qty x l else 0).sum ≤
         (live.map fun l => most c l).sum := by
       have : (live.map fun l => most c l).sum =
           (rs.map fun l => if c.online.contains l.host && !ret.contains l.host then most c l else 0).sum := by
-        clear give e nd cover dim zero
+        clear give e nd cover dim zero same
         simp only [live]
         clear live
         induction rs with
@@ -662,7 +673,7 @@ theorem room_sound (g : Good c f ret) (a : Agrees c q f) (d t : Nat) (hs : List 
       · rename_i k
         simp only [Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_true_eq,
           decide_eq_false_iff_not] at k
-        exact Nat.le_trans (load_covers g l (zero l hl) k.2) (within g (dim l hl).1)
+        exact Nat.le_trans (load_covers l k.2) (within g (dim l hl).1)
       · rename_i k
         refine Nat.le_of_eq (Nat.eq_zero_of_le_zero ?_)
         refine Nat.le_trans (sumJobs_le (h := fun _ _ => 0) fun x i h => ?_) (Nat.le_of_eq (sum_zero _))
@@ -706,16 +717,32 @@ theorem closed_sound (g : Good c f ret) (ks : List Nat) : reason c q (.closed ks
       intro h m
       obtain ⟨l, hl, rfl⟩ := List.mem_map.mp m
       have b := List.all_eq_true.mp bad l hl
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at b
+      simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne] at b
       obtain ⟨k, _, hk⟩ := List.mem_filterMap.mp hl
       refine Decidable.byContradiction fun n => ?_
       have w := within g (List.mem_of_getElem? hk)
-      rw [load_sticky l b.1 n] at w
+      rw [load_plan l b.1 (.inr n)] at w
       omega
     have := List.Nodup.length_le_of_subset nd sub
     have r2 : ret.length = c.remove := g.2.1
     rw [List.length_map] at this
     omega
+
+theorem group_sound (g : Good c f ret) (a : Agrees c q f) (k cap : Nat) : reason c q (.group k cap) = false := by
+  cases e : reason c q (.group k cap) with
+  | false => rfl
+  | true =>
+    exfalso
+    simp only [reason, Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem] at e
+    have w := (g.2.2.2.2.2.2.2.2.1 (k, cap) e.1).1
+    rw [moved, List.filter_filter, length_filter_sum, sum_plan] at w
+    refine Nat.not_lt_of_ge (Nat.le_trans (sumJobs_le fun x i h => ?_) w) e.2
+    split
+    · rename_i t
+      simp only [beq_iff_eq] at t
+      have m := goes_moves g a h t.1
+      simp [put, t.2, m]
+    · omega
 
 theorem reason_sound (g : Good c f ret) (a : Agrees c q f) (r : Reason) : reason c q r = false := by
   cases r with
@@ -726,6 +753,7 @@ theorem reason_sound (g : Good c f ret) (a : Agrees c q f) (r : Reason) : reason
   | hosts hs => exact hosts_sound g a hs
   | closed ks => exact closed_sound g ks
   | moves t => exact moves_sound g a t
+  | group k cap => exact group_sound g a k cap
   | room d t hs => exact room_sound g a d t hs
 
 theorem fold_some {α β : Type} {step : β → α → Option β} {xs : List α} {s e : β}

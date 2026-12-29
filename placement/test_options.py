@@ -50,6 +50,9 @@ def extend(rng, s):
     if not s["pools"] and rng.random() < .6:
         s["soft_limits"] = {h: {r: rng.choice([0, 1, 2, 3, "3.5", 4]) for r in RESOURCES if rng.random() < .6}
                             for h in s["hosts"]}
+        if rng.random() < .5:
+            s["hard_limits"] = {h: {r: x for r in row if (x := rng.choice(range(1, 7))) and
+                                    F(row[r]) <= x <= F(s["hosts"][h][r])} for h, row in s["soft_limits"].items()}
     return s
 
 
@@ -77,7 +80,7 @@ def walk(s, a, steps, retired):
                 was = load[src][r]/F(hosts[src][r])
                 left = (load[src][r]-x*F(s["departure_credit"].get(r, 1)))/F(hosts[src][r])
                 there = (load[h][r]+x)/cap
-                if not (was > there and max(left, there) < was and there < 1):
+                if not (max(left, there) < was and load[h][r]+x < F(s.get("hard_limits", {}).get(h, {}).get(r, cap))):
                     return False
         if k in s["service_caps"] and (sum(vms[u]["service"] == k for u in on[h]) >= s["service_caps"][k] or
                                        (no_worse and count[h, k] > s["service_caps"][k])):
@@ -152,10 +155,11 @@ def judge_split(s, a, retired, way):
         for r in RESOURCES:
             cap = F(hosts[h][r])
             before, after = sum(old[v][r] for v in was), final(h, r)
-            if no_worse and before > cap and h not in s["offline"]:
-                if (not cap and after) or after > before or any(size[v][r] for v in now-was):
-                    return None
-            elif after > cap and h not in s["offline"]:
+            worse = after > cap
+            if no_worse and before > cap:       # A raise has to clear the starting load too.
+                worse = (not cap and after) or after > before or any(size[v][r] for v in now-was)
+                after = max(after, before)
+            if worse and h not in s["offline"]:
                 if not cap:
                     # The tie break prices a zero capacity in integer model units.
                     # Partial credit and soft ceilings can refine that unit.
@@ -171,12 +175,11 @@ def judge_split(s, a, retired, way):
         for service, cap in s["service_caps"].items():
             n = {v for v in now if vms[v]["service"] == service}
             b = {v for v in was if vms[v]["service"] == service}
-            if no_worse and len(b) > cap and h not in s["offline"]:
-                if n-b:
-                    return None
-            elif len(n) > cap:
+            excused = no_worse and len(b) > cap and h not in s["offline"]
+            if n-b if excused else len(n) > cap:
                 k = "cap", service
-                over[k] = max(over.get(k, 0), F(len(n)-cap, max(1, cap)))
+                most = max(len(n), len(b)) if excused else len(n)
+                over[k] = max(over.get(k, 0), F(most-cap, max(1, cap)))
         for pair in s["apart"]:
             if set(pair) <= now and not (no_worse and set(pair) <= was):
                 return None
