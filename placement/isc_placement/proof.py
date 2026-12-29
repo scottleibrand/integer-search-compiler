@@ -480,6 +480,11 @@ theorem leastCost : fleet.Cheapest weights {missed} {cost} {o} :=
     return source, proved, ordered
 
 
+def operations(c, steps):
+    return [".swap {} {}".format(*map(c["vid"].get, step["swap"])) if "swap" in step else
+            f'.put {c["vid"][step["vm"]]} {c["hid"][step["to"]]}' for step in steps]
+
+
 def replay(snapshot, plan=None, *, final=False):
     """Lean source checking a plan, or without one, that every plan fails.
 
@@ -518,19 +523,14 @@ def replay(snapshot, plan=None, *, final=False):
     require(final or not m.soft or "steps" in plan, "Lean replay of soft limits needs explicit steps")
     receipt = check(snapshot, plan)
     tables = m.split(set(plan.get("removed", ())))
-    hid, vid = numbers(snapshot, m)["hid"], {v: i for i, v in enumerate(m.vms)}
+    numbered = numbers(snapshot, m)
+    hid, vid = numbered["hid"], numbered["vid"]
     out = library(*CORE) + head(snapshot, f"-- plan {digest(plan)}\n")
     if m.soft and "steps" not in plan:
         out += "-- soft limits judge single moves and were not checked\n"
     trace = "none"
     if "steps" in plan:
-        ops = []
-        for step in plan["steps"]:
-            if "swap" in step:
-                a, b = step["swap"]
-                ops.append(f".swap {vid[a]} {vid[b]}")
-            else:
-                ops.append(f'.put {vid[step["vm"]]} {hid[step["to"]]}')
+        ops = operations(numbered, plan["steps"])
         trace = f'some ⟨{array(ops)},{receipt["sequence_moves"]},{receipt["sequence_cost"]}⟩'
     assign = {vid[v]: hid[h] for v, h in plan["assign"].items()}
     out += stated(snapshot, m) + f"def final : List Nat := {array(assign.get(i, 0) for i in range(len(m.vms)))}\n"
@@ -548,3 +548,57 @@ def replay(snapshot, plan=None, *, final=False):
 #print axioms {theorem}
 """
     return out
+
+
+def nights_replay(snapshot, result, spec):
+    """Return (Lean source, whether fewest is proved) for a result of nights.nightly.
+
+    The source replays the plan, the time and arrivals of each night, and that
+    the plan may stop where the nights say so. If no night has to be followed by
+    another and time alone calls for this many nights, it proves that too.
+    """
+    from .nights import MEASURES, Progress, Spec, movers, weights
+    from . import State
+    rows = result.get("nights")
+    require(rows, "no nights to replay")
+    m = Model(snapshot)
+    limits, c = Spec(m, spec), numbers(snapshot, m)
+    steps = [step for row in rows for step in row["steps"]]
+    state = State(m, result["retired"])
+    progress, first = Progress(m), dict(state.at)
+    windows = limits.windows or [limits.each]*len(rows)
+    unit = lcm(*(x.denominator for x in [*limits.minutes.values(), *windows]))
+    top = lcm(*(l["cap"] for l in c["limits"] if l["selected"] and l["cap"]))
+    last, nights = progress(state), []
+    for i, row in enumerate(rows):
+        for step in row["steps"]:
+            vs = movers(step)
+            for v, h in zip(vs, [step["to"]] if "to" in step else [state.at[vs[1]], state.at[vs[0]]]):
+                state.put(v, h)
+        now = progress(state)
+        # The highest load that differs shows that the state is cooler.
+        t = next((a for a, b in zip(last[-1], now[-1]) if a != b), 0)*top
+        nights.append(f'⟨{array(operations(c, row["steps"]))},{maybe(int(t) if row["stop"] else None)}⟩')
+        last = now if row["stop"] else last
+    source = replay(snapshot, dict(assign=dict(state.at), retired=result["retired"], steps=steps))
+    weight, end = weights(m), array(c["hid"].get(h) for h in result["retired"])
+    vid = c["vid"]
+    source = library(*CORE, "Nights") + source[len(library(*CORE)):]
+    arrivals = pairs((c["hid"][h], n) for h, n in sorted(limits.most.items()))
+    source += sample(c, {vid[v]: c["hid"][h] for v, h in state.at.items()}, map(c["hid"].get, result["retired"]), name="calm")
+    source += f"""def rules : Rules := ⟨{array(int(limits.minutes[v]*unit) for v in m.vms)},{array(int(x*unit) for x in windows)},
+  {arrivals},{array(weight.get(v, 0) for v in m.vms)},{top}⟩
+def nights : List Night := {array(nights)}
+theorem scheduled : fleet.Scheduled rules final {end} nights :=
+  Snapshot.scheduled {array(c["units"])} calm (by decide +kernel) (by kernel_rfl) (by decide +kernel)
+#print axioms scheduled
+"""
+    n = len(rows)-1
+    moved = sum(limits.minutes[v] for v, h in state.at.items() if first.get(v) != h)
+    proved = all(row["stop"] for row in rows) and sum(windows[:n]) < moved
+    if proved:
+        source += f"""theorem fewest (ns : List Night) (h : fleet.Scheduled rules final {end} ns) : {n} < ns.length :=
+  Snapshot.more_nights {n} (by decide +kernel) h
+#print axioms fewest
+"""
+    return source, proved

@@ -186,6 +186,62 @@ and tests. Claude Code extended the model and solver in
 [PR #3](https://github.com/scottleibrand/integer-search-compiler/pull/3).
 OpenAI Codex reviewed the changes and added further checks.
 
+## Nightly batches
+
+`nightly(snapshot, plan, spec)` in `isc_placement.nights` splits a plan into nights that
+run one move at a time. The spec says how long moves take and how long each night is:
+
+```json
+{"minutes": 16, "minutes_by_vm": {"db1": 83}, "window": 480, "arrivals_per_host": 1}
+```
+
+* `minutes` applies to every move of an existing VM. `minutes_by_vm` overrides it. Placing
+  a new VM takes no time unless listed there. A swap takes the time of both VMs.
+* `window` is the minutes per night, or a list with one entry per night. Use a list
+  if weekends are longer, or to skip a night with 0. The plan has to finish within the list.
+* `arrivals_per_host` (optional) limits how many VMs a host may receive in one night.
+  `{"h7": 1}` limits only that host.
+
+Each night in the result has its `steps`, `minutes`, the `state` it ends in, and `stop`. If
+`stop` is true, you can end the plan there. No rule is broken further than at the start,
+and the state beats the previous stop on the first of these that differs:
+
+1. `must_leave`: VMs on hosts that are offline or that they may not use
+2. `hosts_to_empty`: hosts being retired that still hold VMs
+3. `violations`: exceeded limits, broken separations and forbidden combinations
+4. `unplaced`: new VMs without a host, required ones first and then by priority
+5. `balance`: load over capacity of every host and resource, highest first
+
+`improves` names the one that decided. The last night always ends the plan. If its
+`improves` is null, the plan was already as good or better at the previous stop. Nights that
+have to go together, because stopping between them would leave you no better off, are
+listed in `together`, as in `[[2, 3]]`.
+
+The search tries every direct order of the moves. It wants as few nights as possible
+that need another one after them, and then as few nights as possible. `fewest` says
+whether it finished. If not, you get the best split found in `seconds` (default 10). A plan
+with swaps or several moves of one VM keeps the order of its `steps`. A sudden loss
+of capacity between nights is not foreseen, so take a new snapshot and plan again before
+each night. Moves run one at a time, so two VMs of a redundant pair never move together,
+except in a swap. Plan each site on its own if sites run in parallel. Bandwidth is not modeled.
+
+```sh
+isc-placement snapshot.json plan.json --nights nights.json --lean nights.lean
+```
+
+Leave out the plan to search for one first. The `nights` key of the output holds the result.
+`check_nights(snapshot, plan, spec, nights)` checks a split of your own. With `--lean`,
+Lean replays the plan and proves `Scheduled`: each night fits its window and its arrivals, and
+every stop is as good as described above. If no nights have to go together and the moves
+cannot fit into fewer nights by time alone, it also proves `fewest` for every possible
+order, and `proved_fewest` says so. Otherwise `fewest` is the search's own claim. [Tests](test_nights.py)
+compare it with every order and every split of small plans.
+
+In synthetic tests with 160 VMs on 20 hosts, plans of 16 to 24 moves that drained or
+retired hosts or made room for new VMs took 1 to 4 seconds to split. One case
+stopped at its limit of 20 seconds without proof that its two nights were the fewest. Lean took
+3 minutes for 30 moves among 600 VMs, about half of it for the plan itself.
+
 ## Search and private replay
 
 Use a virtual environment. The optional solver was tested with OR-Tools

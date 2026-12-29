@@ -79,15 +79,17 @@ proofs, none of which need Mathlib.
 | [Cover](placement/isc_placement/Cover.lean) | Every plan of the snapshot, in any units, is a plan of some searched case, with the same cost and no higher peak | The cases, one per choice of removed VMs if proportional shares need it. A case can hold two ways of sharing |
 | [Optimal](placement/isc_placement/Optimal.lean) | No plan leaves less weight unplaced, or ties and costs less, or ties again with a lower peak. If needed, only among plans with a direct order of moves. Or no plan has such an order | One script per objective and case |
 | [Fewest](placement/isc_placement/Fewest.lean) | Raising fewer limits than stated, however far, never allows a plan | One refutation per set of lifted limits and case |
+| [Nights](placement/isc_placement/Nights.lean) | Each night fits its window and arrival limits. Every stop breaks no rule further than the start did and has less left to do than the last stop. No order fits into fewer nights, if time alone rules that out | The steps of each night, the stops and one load per stop |
 | [Bounds](placement/isc_placement/Bounds.lean) | A threshold bounds the weight of any set of retired hosts from below | Resident and forced weights supplied by Python |
 | [Packing](placement/isc_placement/Packing.lean) | Item prices bound the number of identical hosts from below | Prices and normalized demands |
 | [Components](placement/Components.lean) | Independent groups of moves can be ordered separately | None. The Python partition is trusted |
 
-The first six share one numbered statement of the snapshot. Python is trusted to
+The first seven share one numbered statement of the snapshot. Python is trusted to
 write it from the JSON, including defaults and priority weights. Not covered by Lean: claims
 where the search finds no script (for one, some peaks over changed hosts when a pool shares in two
 ways and a member declares no demand), the effect of soft limits on claims about all plans, swaps and detours when no direct
-order exists, the relative-increase tie break of `--explain`, callbacks, and the
+order exists, that as few nights as possible need another after them, or the fewest nights where
+time alone does not decide it, the relative-increase tie break of `--explain`, callbacks, and the
 destination elimination in [certify](placement/isc_placement/certify.py). Those rely on CP-SAT or Python
 and are compared with exhaustive enumeration in the tests.
 
