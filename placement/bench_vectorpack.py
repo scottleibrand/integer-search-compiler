@@ -74,15 +74,15 @@ def archive(family, directory):
     return tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz")
 
 
-def instance(bundle, family, name):
+def instance(bundle, family, name, size=20):
     group = name.split("_")[0]
     with bundle.extractfile(f"{family}_instances_multidim/{group}/{name}.vbp") as stream:
         dim, cap, count, *rows = stream.read().splitlines()
     cap = tuple(map(int, cap.split()))
     items = [tuple(map(int, row.split())) for row in rows]
-    if not (len(cap) == int(dim) and min(cap) > 0 and len(items) == int(count) == 20
+    if not (len(cap) == int(dim) and min(cap) > 0 and len(items) == int(count) == size
             and all(len(row) == len(cap)+1 and row[-1] == 1 and min(row) >= 0 for row in items)):
-        raise ValueError("expected twenty nonnegative unit-multiplicity vectors")
+        raise ValueError("expected requested number of nonnegative unit-multiplicity vectors")
     return cap, [row[:-1] for row in items]
 
 
