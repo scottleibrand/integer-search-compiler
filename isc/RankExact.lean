@@ -6,9 +6,31 @@ def tiny (m : Nat) (jobs : List (Nat × Nat)) : Bool :=
   decide (m ≤ 9) && decide
     (jobs.foldl (fun acc job => acc + m*job.1+1) 0 ≤ Shift.period m * (m+1))
 
+-- Immutable lazy constants shared by cutoffs, counts and shift intervals.
+-- Never retain caller-provided sizes, budgets, rank lists or observations.
+private def rows := FixedMemo.make 10 fun m => Shift.pre m (Shift.period m)
+private def guides (d : Nat) := FixedMemo.make 10 fun m => Shift.guide m d
+
+private def reuse (m : Nat) (jobs : List (Nat × Nat)) : List Nat :=
+  if m ≤ 9 then
+    let p := Shift.period m
+    let value := Shift.speedy (rows.get m) m p
+    let a := (guides 40).get m
+    let c := (guides 200).get m
+    jobs.map fun (n,b) => Shift.one m (Shift.guess m a c n b) value n b
+  else solve m jobs
+
+private theorem reuse_eq (m : Nat) (jobs : List (Nat × Nat)) :
+    reuse m jobs = solve m jobs := by
+  unfold reuse
+  split
+  · rename_i small
+    rw [rows.correct, (guides 40).correct, (guides 200).correct, solve, ite_eq_left small]
+  · rfl
+
 def cutoffs (m : Nat) (jobs : List (Nat × Nat)) : List Nat :=
   if tiny m jobs then jobs.map fun (n,b) => Shift.fallback m n b
-  else solve m jobs
+  else reuse m jobs
 
 theorem cutoffs_ok (m : Nat) (jobs : List (Nat × Nat)) :
     cutoffs m jobs = target m jobs := by
@@ -20,15 +42,15 @@ theorem cutoffs_ok (m : Nat) (jobs : List (Nat × Nat)) :
     refine Shift.one_ok m 0 (fun _ i => (Shift.table m n (m*n+1))[i]?.getD 0) n b ?_
     intro i hi
     rw [Shift.prefixOK _ _ _ _ hi, Option.getD_some, RankTail.count_correct, ← Shift.enumerated]
-  · exact correct m jobs
+  · exact (reuse_eq m jobs).trans (correct m jobs)
 
 -- For counts the second coordinate is a score (inclusive), not a budget.
 -- Decline long periods before computing an LCM or allocating any table.
 def counts (m : Nat) (jobs : List (Nat × Nat)) : Option (List Nat) :=
   if m ≤ 9 then
     let p := Shift.period m
-    let rows := Shift.pre m p
-    some (jobs.map fun (n,k) => Shift.speedy rows m p n k)
+    let value := Shift.speedy (rows.get m) m p
+    some (jobs.map fun (n,k) => value n k)
   else none
 
 theorem counts_ok (m : Nat) (jobs : List (Nat × Nat)) (values : List Nat)
@@ -36,7 +58,7 @@ theorem counts_ok (m : Nat) (jobs : List (Nat × Nat)) (values : List Nat)
     values = jobs.map (fun j => raw m j.1 j.2) := by
   unfold counts at ok
   split at ok
-  · rw [← Option.some.inj ok]
+  · rw [← Option.some.inj ok, rows.correct]
     apply List.map_congr_left
     intro ⟨n,k⟩ _
     exact Shift.speedy_ok _ _ _

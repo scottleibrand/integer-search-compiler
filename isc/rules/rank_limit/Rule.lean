@@ -187,11 +187,10 @@ private def above (m d mass budget : Nat) : Nat → Bool :=
 -- sample sizes. Only constants independent of requests enter this cache.
 private def scale : Nat := 2^44
 private def guides (divisor : Nat) :=
-  (List.range 9).map fun m => Thunk.mk fun _ =>
+  FixedMemo.make 9 fun m =>
     bisect (above m scale divisor 1) 0 (scale*m/2)
 
-private def fixedGuess (xs : List (Thunk Nat)) (m n : Nat) : Nat :=
-  let u := (xs[m]?.getD (Thunk.mk fun _ => 0)).get
+private def fixedGuess (u m n : Nat) : Nat :=
   (u*(2*n+m+1) + scale - m*(m+1)/2*scale) / (2*scale)
 
 def forecast (r : Request) (periodic : Bool) : Nat :=
@@ -204,8 +203,8 @@ def forecast (r : Request) (periodic : Bool) : Nat :=
   else
     let total := binom (m+n) m
     if total ≤ budget then stop
-    else if periodic && budget == total/40 then min stop (fixedGuess (guides 40) m n)
-    else if periodic && budget == total/200 then min stop (fixedGuess (guides 200) m n)
+    else if periodic && budget == total/40 then min stop (fixedGuess ((guides 40).get m) m n)
+    else if periodic && budget == total/200 then min stop (fixedGuess ((guides 200).get m) m n)
     else
       let cap := if periodic then min stop (m*n) else min (stop/2) (m*n/2+1)
       let test := above m (2*n+m+1) total budget
@@ -217,24 +216,16 @@ def forecast (r : Request) (periodic : Bool) : Nat :=
 open RankSDK.Periodic
 
 -- One immutable, lazy table per small dimension. No caller state is retained.
-private def deferred (m : Nat) := Thunk.mk fun _ => pre m (period m)
-private def tables := (List.range 9).map deferred
-private def rows (m : Nat) := (tables[m]?.getD (deferred m)).get
-
-private theorem rows_ok (m : Nat) : rows m = pre m (period m) := by
-  simp only [rows, tables, List.getElem?_map]
-  by_cases h : m < 9
-  · rw [List.getElem?_range h]; rfl
-  · rw [List.getElem?_eq_none (by simp; omega)]; rfl
+private def rows := FixedMemo.make 9 fun m => pre m (period m)
 
 def periodicValue (r : Request) : Nat → Nat :=
   let m := min (arg r 0).toNat (arg r 1).toNat
   let n := max (arg r 0).toNat (arg r 1).toNat
-  speedy (rows m) m (period m) n
+  speedy (rows.get m) m (period m) n
 
 theorem periodic_ok (r : Request) (i : Nat) :
     periodicValue r i = raw (arg r 0).toNat (arg r 1).toNat i := by
-  simp only [periodicValue, rows_ok, speedy_ok, enumerated]
+  simp only [periodicValue, rows.correct, speedy_ok, enumerated]
   by_cases h : (arg r 0).toNat ≤ (arg r 1).toNat
   · rw [Nat.min_eq_left h, Nat.max_eq_right h]
   · have ge := Nat.le_of_not_ge h

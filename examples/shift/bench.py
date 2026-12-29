@@ -31,7 +31,7 @@ def build(name, dest, driver='Driver.lean'):
     src = block('Spec.lean') + block('Interval.lean') + entry + block(driver)
     if name == 'SDK':
         # Post-trial SDK. The two submitted entries above stay unchanged.
-        api = (ROOT/'isc/RankExact.lean').read_text()
+        api = (ROOT/'isc/FixedMemo.lean').read_text() + '\n' + (ROOT/'isc/RankExact.lean').read_text()
         caller = block(driver).replace('solve', 'RankExact.cutoffs').replace(
             ' correct ', ' RankExact.cutoffs_ok ').replace(
             '#print axioms correct', '#print axioms RankExact.cutoffs_ok')

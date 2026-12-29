@@ -21,7 +21,8 @@ def source():
     """Append a Lean caller to this source and check the complete file with Lean 4.35."""
     here = Path(__file__).resolve().parent
     trial = here.parent / 'examples' / 'shift'
-    parts = (trial/'Spec.lean', trial/'Interval.lean', trial/'Blue.lean', here/'RankExact.lean')
+    parts = (trial/'Spec.lean', trial/'Interval.lean', trial/'Blue.lean',
+             here/'FixedMemo.lean', here/'RankExact.lean')
     return ''.join(path.read_text(encoding='utf-8') + '\n' for path in parts)
 
 

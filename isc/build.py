@@ -124,7 +124,8 @@ def generate(rules):
                        'end RankSDK'])
     if any(p.rule == RULES/'rank_limit' for p in rules):
         from .rank_exact import periodic_core
-        chunks.extend(['namespace RankSDK', periodic_core(), 'end RankSDK'])
+        chunks.extend([(ROOT/'FixedMemo.lean').read_text(),
+                       'namespace RankSDK', periodic_core(), 'end RankSDK'])
     checks = []
     if any((p.rule/'Check.lean').is_file() for p in rules):
         chunks.append((ROOT/'Bridge.lean').read_text().removeprefix('import Std'))
