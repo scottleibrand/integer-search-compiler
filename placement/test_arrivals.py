@@ -51,6 +51,15 @@ class Arrivals(unittest.TestCase):
         free = dict(MOVE["vms"], x=dict(MOVE["vms"]["x"], demand=dict(ram=0)))
         check(limit(0, vms=free), DONE | dict(steps=[go("x", "b"), go("y", "a")]))
 
+    def test_vm_that_needs_one_of_the_resources(self):
+        """x needs no cpu, but its ram counts all the same."""
+        room = dict(cpu=9, ram=9)
+        s = dict(hosts=dict(a=room, b=room), arrival_limits=dict(b=dict(cpu=5, ram=2)), vms=dict(
+            x=dict(service="x", demand=dict(cpu=0, ram=1), current="a"), y=dict(service="y", demand=dict(cpu=1, ram=2), current="a")))
+        done = dict(assign=dict(x="b", y="b"), retired=[])
+        self.assertIsNone(order(s, done))
+        self.assertIsNotNone(order(s | dict(arrival_limits=dict(b=dict(cpu=5, ram=3))), done))
+
     @unittest.skipUnless(importlib.util.find_spec("ortools"), "requires solve extra")
     def test_solver(self):
         from isc_placement.solve import propose

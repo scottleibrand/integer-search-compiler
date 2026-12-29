@@ -5,9 +5,12 @@ A timed snapshot is a snapshot in which a VM's demand for a resource may be a
 list with one amount per time step. host_load may give the measured load of a
 host in the same way. What its VMs do not explain stays on the host.
 """
+from collections import Counter
 from fractions import Fraction
 from time import monotonic
-from . import Model, State, check, digest, number, require
+from . import Model, State, changed, check, digest, number, require
+from .failures import recoveries, survive
+from .tape import Tape
 
 CHUNK = 24      # Time steps per check or Lean file.
 
@@ -129,11 +132,47 @@ def chunks(snapshot, size=CHUNK):
     return [range(i, min(n, i+size)) for i in range(0, n, size)]
 
 
-def broken(snapshot, plan):
-    """Up to one time step per chunk at which the plan breaks a rule, with the reason."""
+def broken(snapshot, plan, tape=None, until=float("inf")):
+    """Time steps at which the plan breaks a rule, with the reason: the worst step of each limit that is exceeded."""
+    tape = tape or Tape(snapshot)
     plan = whole(snapshot, plan)
+    if not tape.supported:
+        return one_by_one(snapshot, plan, until)
+    try:
+        timeless(snapshot, plan, tape)
+    except ValueError as e:
+        return {0: str(e)}
+    bad = exceeded(tape, plan)[0]
+    if not bad and "recovery" in plan:      # Whether the hosts given there are allowed.
+        try:
+            check(at_steps(snapshot, {0}), plan)
+        except ValueError as e:
+            return {0: str(e)}
+    return bad
 
+
+def timeless(snapshot, plan, tape):
+    """check() for the rules that do not depend on time, with room for any load that does."""
+    plain = {k: x for k, x in at_steps(snapshot, {0}).items() if k != "host_failure"}
+    names = set(tape.names.values())
+    zero = {v: vm | dict(demand={r: 0 if r in names else x for r, x in vm["demand"].items()}) for v, vm in plain["vms"].items()}
+    check(plain | dict(vms=zero), {k: x for k, x in plan.items() if k != "recovery"})
+
+
+def exceeded(tape, plan):
+    """({time step: reason}, final loads, peaks, tightest) for a plan that keeps the other rules."""
+    bad, load, top = tape.follow(plan)
+    tight = {}
+    if tape.m.failure and not bad:
+        bad, tight = tape.failures(plan, load, plan.get("recovery", {}))
+    return bad, load, top, tight
+
+
+def one_by_one(snapshot, plan, until=float("inf")):
+    """Up to one time step per chunk at which check() refuses the plan, with the reason. Slow, but it knows every rule."""
     def why(steps):
+        if monotonic() >= until:
+            raise TimeoutError("time ran out while a plan was checked")
         try:
             check(at_steps(snapshot, steps), plan)
         except ValueError as e:
@@ -150,44 +189,81 @@ def broken(snapshot, plan):
     return found
 
 
-def settle(snapshot, plan):
+def settle(snapshot, plan, tape=None, until=float("inf")):
     """The plan with one host per VM that starts again after a failure, for all time steps together."""
     if "host_failure" not in snapshot or "recovery" in plan:
         return plan
-    if broken({k: x for k, x in snapshot.items() if k != "host_failure"}, plan):
-        return plan
-    used = {0}
+    tape, used = tape or Tape(snapshot), {0}
     while True:
+        if monotonic() >= until:
+            raise TimeoutError("time ran out while a plan was checked")
         try:
-            receipt = check(at_steps(snapshot, used), whole(snapshot, plan))
+            m, entire = Model(at_steps(snapshot, used)), whole(snapshot, plan)
+            done = plan | dict(recovery=recoveries(m, entire["assign"], entire["retired"]))
         except ValueError as e:
             raise ValueError(f"time step{'s'*(len(used) > 1)} {', '.join(map(str, sorted(used)))}: {e}") from None
-        done = plan | dict(recovery={f: x["restart"] for f, x in receipt["host_failures"].items()})
-        bad = broken(snapshot, done)
+        bad = exceeded(tape, whole(snapshot, done))[0] if tape.supported else one_by_one(snapshot, whole(snapshot, done), until)
         if not bad:
             return done
-        require(not bad.keys() <= used, "; ".join(f"time step {t}: {why}" for t, why in bad.items()))
+        require(not bad.keys() <= used, explain(bad))
         used |= bad.keys()
 
 
-def check_series(snapshot, plan, _checked=False):
+def explain(bad):
+    return "; ".join(f"time step {t}: {why}" for t, why in sorted(bad.items()))
+
+
+def check_series(snapshot, plan):
     """check() at every time step. The receipt gives each host's highest loads instead of all of them."""
-    given, plan = plan, settle(snapshot, plan)
-    bad = {} if _checked else broken(snapshot, plan)
-    if bad:
-        raise ValueError("; ".join(f"time step {t}: {why}" for t, why in bad.items()))
-    full = at_steps(snapshot)
-    receipt = check(full, whole(snapshot, plan))
+    return _receipt(snapshot, plan, Tape(snapshot))
+
+
+def _receipt(snapshot, given, tape, until=float("inf"), brief=False):
+    """brief leaves out the check of host failures by check(), which can take long, and any report on them."""
+    plan = given
+    if "host_failure" in snapshot and "recovery" not in plan:
+        first = broken({k: x for k, x in snapshot.items() if k != "host_failure"}, plan)
+        require(not first, explain(first))
+        plan = settle(snapshot, plan, tape, until)
+    entire = whole(snapshot, plan)
+    if not tape.supported:
+        bad = one_by_one(snapshot, entire, until)
+        require(not bad, explain(bad))
+        receipt, top, tight = check(at_steps(snapshot), entire), peaks(snapshot, plan), {}
+    else:
+        timeless(snapshot, entire, tape)
+        bad, load, top, tight = exceeded(tape, entire)
+        require(not bad, explain(bad))
+        # check() judges the plan too, at the time steps that decide the peak.
+        m = tape.m
+        hosts = set(m.hosts)
+        steps = {0, tape.busiest(load, hosts, tape.names.values())}
+        if m.changed_only:
+            still = [k for k in load if load[k] != tape.start[k] and m.keep[tape.names[k[1]]]]
+            hosts = set(changed(m, entire["assign"])) | {h for h, _ in still}
+            steps |= {next(t for t in range(tape.n) if load[k][t] != tape.start[k][t]) for k in still}
+        steps |= {tape.busiest(load, hosts, m.peak_resources)}
+        steps |= {max(late, key=lambda t: tape.start[k][t]) for k, late in tape.over.items()}
+        judged = at_steps(snapshot, steps-{None})
+        if brief:
+            judged, entire = [{k: x for k, x in y.items() if k not in ("host_failure", "recovery")} for y in (judged, entire)]
+        receipt = check(judged, entire)
+        for f, (share, row) in tight.items() if not brief else ():
+            now = receipt["host_failures"][f].get("tightest")
+            if now is None or share >= _share(now):
+                receipt["host_failures"][f]["tightest"] = row
     receipt.pop("loads")
     receipt.pop("loads_by_split", None)
-    receipt.update(snapshot_sha256=digest(snapshot), plan_sha256=digest(given))
-    series = timed(snapshot)
-    n = next(iter(series.values()))
-    back = {label(r, t, n): (r, t) for r in series for t in range(n)}
+    n = tape.n
+    back = {label(r, t, n): (r, t) for r in tape.series for t in range(n)}
     for row in receipt.get("host_failures", {}).values():
         if "tightest" in row and row["tightest"]["resource"] in back:
             row["tightest"]["resource"], row["tightest"]["time_step"] = back[row["tightest"]["resource"]]
-    return receipt | dict(time_steps=next(iter(timed(snapshot).values())), peaks=peaks(snapshot, plan))
+    return receipt | dict(snapshot_sha256=digest(snapshot), plan_sha256=digest(given), time_steps=n, peaks=top)
+
+
+def _share(row):
+    return Fraction(row["load"])/Fraction(row["limit"]) if Fraction(row["limit"]) else Fraction(0)
 
 
 def peaks(snapshot, plan):
@@ -236,15 +312,15 @@ def peaks(snapshot, plan):
     return dict(sorted(out.items()))
 
 
-def overcounted(snapshot):
+def overcounted(snapshot, tape=None):
     """By how much the VMs of a host add up to more than its measured load, at worst."""
-    n, out = next(iter(timed(snapshot).values())), {}
+    tape, out = tape or Tape(snapshot), {}
     for h, row in snapshot.get("host_load", {}).items():
-        here = [vm["demand"] for vm in snapshot["vms"].values() if vm.get("current") == h]
         for r, xs in row.items():
-            more = max(sum(number(d[r][t]) for d in here)-number(xs[t]) for t in range(n))
-            if more > 0:
-                out.setdefault(h, {})[r] = exact(more)
+            if (h, r) in tape.start:    # Where the VMs add up to more, that is the load.
+                more = max(Fraction(x, tape.unit[r])-number(y) for x, y in zip(tape.start[h, r], xs))
+                if more > 0:
+                    out.setdefault(h, {})[r] = exact(more)
     return out
 
 
@@ -256,95 +332,127 @@ def propose_series(snapshot, seconds=60, **options):
     none fits them all, and a best plan for them that passes everywhere is best.
     The result has the time_steps_used, and overcounted if VMs add up to more than host_load.
     """
-    from .solve import Search, propose
+    from .solve import Search, plainly, propose
     require(options.get("_cuts") is None and options.get("_start") is None, "unsupported option")
     until, series = monotonic()+seconds, timed(snapshot)
     require(series, "no time series")
     n = next(iter(series.values()))
+    entered, spent = monotonic(), Counter()
+
+    def clock(stage, f, *args, **more):
+        began = monotonic()
+        try:
+            return f(*args, **more)
+        finally:
+            spent[stage] += monotonic()-began
+    tape = clock("reading", Tape, snapshot)
+    m = tape.m
     # Start with the busiest time of every host.
-    began = monotonic()
-    m = Model(at_steps(snapshot))
-    used = {max(range(n), key=lambda t: m.start[h][label(r, t, n)]) for h in m.hosts for r in series}
+    used = {max(range(n), key=tape.start[h, r].__getitem__) for h in m.hosts for r in series}
     extra = dict(time_steps=n)
-    more = overcounted(snapshot)
+    more = overcounted(snapshot, tape)
     if more:
         extra["overcounted"] = more
-    # Without a better plan, leaving everything as it is may do.
-    good = None
-    if not m.retire and not m.pools and all(h is not None or v in m.optional for v, h in m.current.items()):
-        stay = bare(snapshot, dict(assign={v: h for v, h in m.current.items() if h is not None}, retired=[]))
-        try:
-            stay = settle(snapshot, stay)
-            good = None if broken(snapshot, stay) else stay
-        except ValueError:
-            pass
-    # The time that it takes to check a plan at every time step, held back from the search.
-    spare = monotonic()-began
-    best, weight = None, Search(m, 1).weight
+
+    best, good, weight, checked, late, done = None, None, Search(m, 1).weight, 0, False, False
+    try:
+        # Without a better plan, leaving everything as it is may do.
+        if not m.retire and not m.pools and all(h is not None or v in m.optional for v, h in m.current.items()):
+            stay = bare(snapshot, dict(assign={v: h for v, h in m.current.items() if h is not None}, retired=[]))
+            try:
+                stay = clock("checking", settle, snapshot, stay, tape, until)
+                clock("checking", _receipt, snapshot, stay, tape, until, True)
+                good = stay
+            except ValueError:
+                pass
+    except TimeoutError:
+        late = True
+    # Time to check a plan at every time step, and for one last check with every host failure.
+    spare, last = spent["checking"], 0
+    if m.failure and m.failure.hosts and good:
+        began, entire = monotonic(), whole(snapshot, good)
+        f = m.failure.hosts[0]
+        survive(m, entire["assign"], [], f, entire["recovery"].get(f))
+        last = 2.5*len(m.failure.hosts)*(monotonic()-began)
+    elif m.failure:
+        last = 1.5*len(m.failure.hosts)*len(m.vms)*2e-4
 
     def score(found):
         x = found["receipt"]
         return sum(weight[v] for v in x.get("unplaced", ())), x.get("cost", x["moves"]), Fraction(x["peak"])
 
-    def keep(found, plan, checked):
-        """Judge a plan at every time step. Return its receipt, or None if best is better."""
-        nonlocal best
-        receipt = check_series(snapshot, plan, checked)
-        now = found | extra | dict(plan=plan, receipt=receipt, time_steps_used=sorted(used))
-        if "snapshot_sha256" in found:
-            now["snapshot_sha256"] = digest(snapshot)
-        if best is None or score(now) < score(best) or score(now) == score(best) and now.get("proven_optimal"):
-            best = now
-            return receipt
-        return None
+    def finish(result):
+        if "receipt" in result and m.failure:
+            result["receipt"] = clock("receipt", _receipt, snapshot, result["plan"], tape)
+        times = Counter({k: x for k, x in spent.items() if k != "total"})
+        times["total"] = monotonic()-entered
+        result = result | extra | dict(time_steps_used=sorted(used), seconds={k: round(x, 3) for k, x in times.items()})
+        if not result["status"].startswith("infeasible") and not result.get("proven_optimal"):
+            if not done:
+                result["stopped"] = "time limit"
+            result["plans_checked"] = checked
+        return plainly(snapshot, result)
+
+    def search(share):
+        found = propose(at_steps(snapshot, used), max(0, share), _start=whole(snapshot, good) if good else None, _brief=True, **options)
+        for k, x in found.pop("seconds", {}).items():
+            if k != "total":
+                spent[k] += x
+        return found
     found = None
-    while True:
-        left = until-monotonic()-2*spare
-        if left <= 0 and found is not None or best and left < seconds/20:
+    while not late:
+        left = until-monotonic()-3*spare-last
+        if left <= 0 and (found is not None or good) or best and left < seconds/20:
             break
         # Later rounds may need more time steps, or improve on this plan.
-        share = left if left < seconds/8 else left*2/3
-        found = propose(at_steps(snapshot, used), max(0, share), _start=whole(snapshot, good) if good else None, **options)
+        found = search(left if left < seconds/8 else left*2/3)
         if found["status"] != "feasible":
             if found["status"].startswith("infeasible"):
-                return found | extra | dict(time_steps_used=sorted(used))
+                return finish(found)
             if left < seconds/8:
                 break
             continue
-        plan = bare(snapshot, found["plan"])
-        began = monotonic()
-        bad = broken(snapshot, plan)
-        spare = max(spare, monotonic()-began)
-        if bad:
-            require(not bad.keys() <= used, "a plan failed at a time step that it was made for")
-            used |= bad.keys()
-            continue
+        plan, began = bare(snapshot, found["plan"]), monotonic()
+        try:
+            entire = whole(snapshot, plan)
+            bad = clock("checking", exceeded, tape, entire)[0] if tape.supported else clock(
+                "checking", one_by_one, snapshot, entire, until)
+            if bad:
+                require(not bad.keys() <= used, "a plan failed at a time step that it was made for")
+                used |= bad.keys()
+                continue
+            receipt = clock("checking", _receipt, snapshot, plan, tape, until, True)
+        except TimeoutError:
+            break
+        finally:
+            spare = max(spare, monotonic()-began)
+        checked += bool(receipt["moves"] or any(m.current.get(v) is None for v in plan["assign"]))
         peak, proven = found["receipt"]["peak"], found.get("proven_optimal")
-        receipt = keep(found, plan, True)
-        if receipt is None:
+        now = found | dict(plan=plan, receipt=receipt, snapshot_sha256=digest(snapshot))
+        if best and (score(now), not proven) >= (score(best), not best.get("proven_optimal")):
             if not proven:
                 continue
+            done = True
             break       # Equal but for the peak, and that is higher at a step that was left out.
-        good = plan
+        best, good = now, plan
         if receipt["peak"] != peak:
             unproved(best)      # The peak was bounded at fewer time steps than it is measured at.
         elif proven:
-            return best
+            return finish(best)
         if not proven:
             continue
         # The peak at another time step is higher, so include it.
-        loads = check(at_steps(snapshot), whole(snapshot, plan))["loads"]
-        among = receipt["peaks"] if m.changed_only else loads
-        used.add(max(set(range(n))-used, key=lambda t: max(
-            (Fraction(loads[h][k])/m.capacity[h][k] for h in among for r in series
-             if (k := label(r, t, n)) in m.peak_resources and m.capacity[h][k]), default=Fraction(0))))
+        load = tape.follow(entire)[1]
+        hosts = receipt["peaks"].keys() if m.changed_only else m.hosts
+        t = tape.busiest(load, hosts, m.peak_resources)
+        if t is None or t in used:
+            continue
+        used.add(t)
     if best is None and good:
-        found = propose(at_steps(snapshot, used), 0, _start=whole(snapshot, good), **options)
-        if found["status"] == "feasible":
-            keep(found, good | {k: x for k, x in found["plan"].items() if k == "steps"}, True)
-            unproved(best)
-    return best or dict(status="unknown", reason="time ran out before a plan passed every time step",
-                        time_steps_used=sorted(used)) | extra
+        plan = good | (dict(steps=[]) if options.get("executable") or options.get("extra_moves") else {})
+        best = dict(status="feasible", snapshot_sha256=digest(snapshot), proven_optimal=False, plan=plan,
+                    receipt=clock("receipt", _receipt, snapshot, plan, tape, float("inf"), True))
+    return finish(best or dict(status="unknown", reason="time ran out before any plan was checked at every time step"))
 
 
 def unproved(result):

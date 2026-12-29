@@ -731,10 +731,10 @@ def _brimming(m, a):
             here.setdefault(h, []).append(v)
     for h, vs in here.items():
         for r, most in m.brim[h].items():
-            vs = [v for v in vs if m.demand[v][r]]
-            if any(m.current[v] != h for v in vs) and m.start[h][r]*m.keep[r]+sum(
-                    m.demand[v][r]*(1-m.keep[r] if m.current[v] == h else 1) for v in vs) > most:
-                return {v: h for v in vs}
+            use = [v for v in vs if m.demand[v][r]]
+            if any(m.current[v] != h for v in use) and m.start[h][r]*m.keep[r]+sum(
+                    m.demand[v][r]*(1-m.keep[r] if m.current[v] == h else 1) for v in use) > most:
+                return {v: h for v in use}
     return None
 
 

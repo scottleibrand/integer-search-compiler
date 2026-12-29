@@ -365,9 +365,11 @@ class Search(unittest.TestCase):
         s = dict(hosts=hosts(a=2), vms=dict(x=vm(1, "a"), y=vm(2, optional=True)))
         with patch.object(Search, "build", side_effect=TimeoutError):
             r = propose(s, executable=True)
-            self.assertEqual(r["plan"], dict(assign=dict(x="a"), steps=[], retired=[]))
-            self.assertFalse(r["proven_optimal"])
-            self.assertEqual(r["receipt"], check(s, r["plan"]))
+            self.assertEqual((r["status"], r["stopped"]), ("unknown", "time limit"))     # Not an answer.
+            self.assertNotIn("plan", r)
+            self.assertIn("ran out", r["reason"])
+            self.assertEqual(r["unchanged"]["plan"], dict(assign=dict(x="a"), steps=[], retired=[]))
+            self.assertEqual(r["unchanged"]["receipt"], check(s, r["unchanged"]["plan"]))
             self.assertNotIn("plan", propose(s, accept=lambda p, r: False))
             self.assertNotIn("plan", propose(s, _cuts=[dict(y=None)]))
             self.assertNotIn("plan", propose(s | dict(hosts=hosts(a=0))))

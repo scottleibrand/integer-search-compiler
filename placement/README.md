@@ -229,8 +229,8 @@ many as an order allows, while the fullest layouts often have no order. It then 
 one more optional VM at a time to the best plan. Each layout is ordered as soon as it is found, and an
 order search gets only part of the remaining time. If a layout has no
 order, the planner keeps the moves that still make room for new VMs. If time runs
-out it returns the best plan with an order. `seconds` in the result says how long
-layouts and ordering took. If a layout placed more optional VMs than the plan
+out it returns the best plan with an order, with `"stopped": "time limit"` and a `reason`.
+`seconds` in the result says how long each stage took, and the `total`. If a layout placed more optional VMs than the plan
 does, but no order was found for it, `fits_without_order` gives that layout.
 Then look at swaps or a stop on a third host before adding capacity. [Components.lean](Components.lean) proves the equivalence for
 independent transitions. The Python partition and host model remain trusted.
@@ -314,8 +314,15 @@ The CLI notices the lists by itself. In Python, use `propose_series`, `check_ser
 `isc_placement.series`. The search uses only the time steps that matter
 (`time_steps_used`), then checks its plan at all of them. In the receipt, `peaks` replaces `loads`. For each changed
 host it has the highest load at the `start`, `during` the moves and at the `end`, each with its time step, counted from 0.
-The search holds back time for that check, and falls back on the best plan that passed, which may be to move nothing.
-On a synthetic fleet of 10 hosts and 150 VMs, 2,016 steps (a week in 5-minute samples) took 12 seconds.
+The time limit covers the whole call, from reading the lists to the receipt. `seconds` gives the time of every stage:
+`reading` the lists, `preparing` the model, `layouts`, `ordering`, `failures` (with `host_failure`), `checking` at every
+time step, the `receipt` and the `total`. If time runs out you get the best plan that passed at every time step, or
+"unknown" if none that changes anything did. `plans_checked` counts those that did.
+On synthetic fleets with 1,441 time steps, any host allowed to fail and a limit of 60 seconds, calls took 59 seconds with
+12 hosts and 150 VMs, and 52 with 40 hosts and 600 VMs. They placed 2 and 3 of 6 memory increases,
+not proven to be the most. Checks of the whole history took under 2 seconds, and the receipt up to 6.
+Expect to pass the limit by a second or so on a busy computer. `soft_limits`, `hard_limits` and `pools` need
+a slower check of every time step.
 
 `--lean` writes one file per 24 time steps (`plan.lean`, `plan-2.lean` and so on), listed as `lean_files`. All of
 them together cover the plan. How `host_load` turns into load that stays is computed by
@@ -526,7 +533,7 @@ hosts with two resources and 40 capped services:
 | feasible | A witness passed the independent Python check. Solver status and bounds are advisory. OPTIMAL covers every goal, up to rounding if `peak_exact` is false. |
 | infeasible | No plan exists, shown without trusting CP-SAT. `shortage` names a pool of VMs that even the largest possible capacities or service slots cannot hold. Otherwise `certificate` holds a [case split](#when-no-plan-exists), [independent evidence](#independent-bounds-and-certificates), a [weighted host count](#weighted-host-count-certificates) or, with `executable`, `no_direct_order`: plans exist, but none has a direct order. |
 | infeasible_unverified | CP-SAT proved that no plan exists, but none of the independent checks could confirm it. `reason` is "no executable order" if plans exist and the solver found no direct order for any. |
-| unknown | Time ran out before an answer. Try longer. |
+| unknown | Time ran out before an answer, as `reason` says. Try longer. If optional VMs are left out and the search found nothing better than changing nothing, that is not reported as a plan. It is in `unchanged` instead, with its receipt. |
 
 The shortage scan checks the full online pool and each distinct eligibility
 list. It misses some combinations and does not claim a smallest relaxation.

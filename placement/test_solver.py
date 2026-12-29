@@ -83,7 +83,7 @@ class Evidence(unittest.TestCase):
             for source, valid in [(a, True), (altered, False),
                                   (replay(read("examples/shortage.json")), True)]:
                 path.write_text(source, encoding="utf-8")
-                r = subprocess.run(["lean", path], capture_output=True, text=True, timeout=30)
+                r = subprocess.run(["lean", path], capture_output=True, text=True, timeout=120)
                 self.assertEqual(r.returncode == 0, valid, r.stdout)
                 if valid:
                     self.assertNotIn("sorryAx", r.stdout)

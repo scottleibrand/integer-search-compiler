@@ -3,6 +3,7 @@
 The failure of a host leaves an ordinary snapshot: the host is offline, others carry the
 load they take over, and VMs that have to start again are new. So check() judges it.
 """
+from copy import copy
 from fractions import Fraction
 from . import Model, State, check, fields, name, names, number, require
 
@@ -87,21 +88,11 @@ def after(m, assign, retired, f, loads=None):
     return out | dict(hosts=hosts, vms=new, offline=sorted({f, *retired, *m.offline}), objective=dict(peak_resources=m.peak_resources))
 
 
-def strained(m, f):
-    """Hosts that would be over a limit if f failed before any move, not counting VMs that start again."""
-    try:
-        left = Model(after(m, {v: h for v, h in m.current.items() if h in m.start}, [], f))
-    except ValueError:
-        return {f}
-    return {h for h, row in left.start.items() if any(x > left.capacity[h][r] for r, x in row.items())}
-
-
-def refill(m, tries=TRIES):
-    """Hosts for the new VMs of a snapshot whose other VMs stay, as (assignment or None, whether every choice was tried)."""
-    state = State(m, [])
-    new = [v for v in m.vms if m.current[v] is None and v not in m.optional]
+def refill(state, new, tries=TRIES):
+    """Hosts for these VMs next to those already placed, as (assignment or None, whether every choice was tried)."""
+    m = state.m
     cap = {h: {r: x or 1 for r, x in m.capacity[h].items()} for h in m.hosts}
-    new.sort(key=lambda v: (-max((max(x/cap[h][r] for r, x in m.demand[v].items()) for h in m.allowed[v]), default=0), v))
+    new = sorted(new, key=lambda v: (-max((max(x/cap[h][r] for r, x in m.demand[v].items()) for h in m.allowed[v]), default=0), v))
 
     def go(i):
         nonlocal tries
@@ -121,7 +112,97 @@ def refill(m, tries=TRIES):
             state.undo(v, None)
         return False
     found = go(0)
-    return ({v: state.at[v] for v in m.vms if v in state.at} if found else None), found is not None
+    return ({v: state.at[v] for v in new} if found else None), found is not None
+
+
+def no_room(f, due, sure):
+    return NoRoom(f"if {f} fails: "+("there is" if sure else "found")+" no room to start "+", ".join(sorted(due)), sure)
+
+
+class Aftermath:
+    """The same judgement as survive() for every host that may fail, without a new snapshot for each. Only the search uses it."""
+
+    def __init__(self, m, assign, retired):
+        self.m, self.assign, self.retired = m, assign, set(retired)
+        self.load = {h: {r: m.start[h][r]*m.keep[r] for r in m.resources} for h in m.hosts if h not in self.retired}
+        self.on, self.of = {h: [] for h in self.load}, {s: [] for s in m.failure.takeover}
+        for v, h in assign.items():
+            self.on[h].append(v)
+            if m.service[v] in self.of:
+                self.of[m.service[v]].append(v)
+            for r, x in m.demand[v].items():
+                self.load[h][r] += x*(1-m.keep[r]) if m.current[v] == h else x
+        self.tight = self.above(self.load)
+
+    def above(self, load):
+        return {h for h, row in load.items() if any(x > self.m.failure.limits[h][r] for r, x in row.items())}
+
+    def loads(self, f):
+        """Loads of the hosts that take over from f."""
+        out = {}
+        for s, vs in self.of.items():
+            gone = [v for v in vs if self.assign[v] == f]
+            if gone:
+                require(len(gone) < len(vs), f"if {f} fails: no other VM of {s} can take over")
+                for r in self.m.failure.takeover[s]:
+                    share = sum(self.m.demand[v][r] for v in gone)/Fraction(len(vs)-len(gone))
+                    for v in vs:
+                        h = self.assign[v]
+                        if h != f:
+                            out.setdefault(h, dict(self.load[h]))[r] += share
+        return out
+
+    def strained(self, f):
+        try:
+            return self.above(self.loads(f)) | self.tight-{f}
+        except ValueError:
+            return {f}
+
+    def fail(self, f, home=None):
+        """Where the VMs of f start again. Raises ValueError if there is no such place."""
+        m = self.m
+        hot = self.tight-{f}
+        loads = self.loads(f)
+        hot |= self.above(loads)
+        for h in sorted(hot):
+            row = loads.get(h, self.load[h])
+            over = next(r for r in m.resources if row[r] > m.failure.limits[h][r])
+            raise ValueError(f"if {f} fails: {h}: {over} capacity")
+        if m.no_worse:      # Nothing is excused after a failure.
+            here = {h: [m.service[v] for v in vs] for h, vs in self.on.items() if h != f}
+            require(all(xs.count(s) <= n for xs in here.values() for s, n in m.caps.items()), f"if {f} fails: service cap")
+            require(not any(self.assign.get(a) == self.assign.get(b) not in (None, f) for a, b in m.apart), f"if {f} fails: apart")
+            at = {v: h for v, h in self.assign.items() if h != f}
+            require(all(len(vs) <= n for s, rows in m.zones.items() for _, where, n in rows
+                        for vs in m.crowd(s, where, at).values()), f"if {f} fails: domain cap")
+        due = [v for v in self.on[f] if m.failure.starts(m.service[v])]
+        if not due:
+            return {}
+        after = copy(m)
+        after.hosts = [h for h in self.load if h != f]
+        after.capacity, after.over, after.over_service, after.over_zone = m.failure.limits, set(), set(), {}
+        after.soft, after.brim = {}, {}
+        after.allowed = {v: [h for h in m.snapshot["vms"][v].get("eligible", m.capacity) if h != f and h in self.load] for v in due}
+        state = State.__new__(State)
+        state.m, state.retired = after, set()
+        state.at = {v: h for v, h in self.assign.items() if h != f}
+        state.on = {h: set(vs) for h, vs in self.on.items() if h != f}
+        state.load = {h: dict(loads.get(h, row)) for h, row in self.load.items() if h != f}
+        if home is not None:
+            for v in due:
+                require(state.problem(v, home[v]) is None, f"if {f} fails: {v} does not fit")
+                state.put(v, home[v])
+            return {v: home[v] for v in due}
+        found, sure = refill(state, due)
+        if found is None:
+            raise no_room(f, due, sure)
+        return found
+
+
+def recoveries(m, assign, retired):
+    """Where VMs start again after each failure. Raises ValueError if a host may not fail."""
+    end = Aftermath(m, assign, retired)
+    return {f: end.fail(f) for f in m.failure.hosts if f not in retired}
 
 
 def survive(m, assign, retired, f, home=None, loads=None):
@@ -135,9 +216,10 @@ def survive(m, assign, retired, f, home=None, loads=None):
             for r, x in row.items():
                 require(x <= model.capacity[h][r], f"{h}: {r} capacity")
         if home is None:
-            whole, sure = refill(model)
-            if whole is None:
-                raise NoRoom(f"if {f} fails: "+("there is" if sure else "found")+" no room to start "+", ".join(sorted(due)), sure)
+            found, sure = refill(State(model, []), due)
+            if found is None:
+                raise no_room(f, due, sure)
+            whole = stay | found
         else:
             fields(home, due)
             whole = stay | home
@@ -156,14 +238,17 @@ def survival(m, assign, retired, homes=None, loads=None):
     require(type(homes) is dict and set(homes) <= set(hosts), "recovery names a host that cannot fail")
     for f in hosts:
         left, plan, receipt = survive(m, assign, retired, f, homes.get(f), loads)
-        rows = [(Fraction(x)/c if c else Fraction(0), h, r) for h, row in receipt["loads"].items() for r, x in row.items()
-                for c in [left["hosts"][h][r]]]
+        rows = []       # A host's limit less what departed VMs left there is its capacity in this snapshot.
+        for h, row in receipt["loads"].items():
+            for r, x in row.items():
+                limit = m.failure.limits[h][r]
+                load = Fraction(x)+limit-left["hosts"][h][r]
+                rows.append((load/limit if limit else Fraction(0), h, r, load, limit))
         out[f] = dict(restart={v: plan["assign"][v] for v in sorted(assign) if assign[v] == f and v in plan["assign"]})
         down = sorted(v for v in assign if assign[v] == f and m.service[v] in m.failure.down)
         if down:
             out[f]["down"] = down
         if rows:
-            share, h, r = max(rows, key=lambda x: (x[0], x[1], x[2]))
-            kept = m.failure.limits[h][r]-left["hosts"][h][r]
-            out[f]["tightest"] = dict(host=h, resource=r, load=str(Fraction(receipt["loads"][h][r])+kept), limit=str(m.failure.limits[h][r]))
+            _, h, r, load, limit = max(rows)
+            out[f]["tightest"] = dict(host=h, resource=r, load=str(load), limit=str(limit))
     return out

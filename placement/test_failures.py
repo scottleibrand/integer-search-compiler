@@ -7,6 +7,8 @@ import unittest
 from collections import Counter
 from fractions import Fraction
 from random import Random
+from time import monotonic
+from unittest.mock import patch
 
 from isc_placement import Model, check
 from isc_placement.proof import CORE, library, optimality, replay
@@ -224,15 +226,50 @@ class Failures(unittest.TestCase):
 
     @unittest.skipUnless(HAS_SOLVER, "requires solve extra")
     def test_no_time(self):
-        """If time runs out, a plan that moves nothing is still an answer, and it passes at every time step."""
+        """If time runs out, a plan that changes nothing is not an answer, and the limit covers the whole call."""
+        from isc_placement.solve import Search
         g = Random(8)
         s = dict(hosts={f"h{i}": dict(nic=900, ram=100) for i in range(6)}, vms={}, host_failure=dict(others="down"))
         for i in range(48):
             s["vms"][f"v{i}"] = vm([g.randint(0, 100) for _ in range(300)], g.randint(4, 12), f"s{i}", f"h{i % 6}")
         s["vms"]["new"] = vm(0, 40, "new", optional=True)
         r = propose_series(s, 0, executable=True)
-        self.assertEqual((r["status"], r["receipt"]["moves"], r["proven_optimal"]), ("feasible", 0, False))
-        check_series(s, r["plan"])
+        self.assertEqual((r["status"], r["plans_checked"]), ("unknown", 0))
+        self.assertIn("before any plan was checked", r["reason"])
+        self.assertTrue(r.keys().isdisjoint({"plan", "receipt", "unchanged"}))
+        self.assertLess(r["seconds"]["total"], 6)
+        with patch.object(Search, "build", side_effect=TimeoutError), patch.object(Search, "squeeze", return_value=[]):
+            r = propose_series(s, 3, executable=True)
+        self.assertEqual((r["status"], r["unchanged"]["receipt"]["moves"], r["plans_checked"]), ("unknown", 0, 0))
+        self.assertNotIn("plan", r)
+        self.assertIn("ran out", r["reason"])
+        check_series(s, r["unchanged"]["plan"])
+        self.assertLess(r["seconds"]["total"], 6)
+
+    @unittest.skipUnless(HAS_SOLVER, "requires solve extra")
+    def test_long_history(self):
+        """A year of hourly samples in steps of six hours, with every host failure, within the limit. It once took minutes."""
+        g = Random(3)
+        s = dict(hosts={f"h{i}": dict(cpu=1200, ram=104) for i in range(12)}, vms={}, host_failure=dict(
+            takeover={f"gw{p}": ["cpu"] for p in range(3)}, others="down"), service_caps={f"gw{p}": 1 for p in range(3)})
+        for i in range(120):
+            s["vms"][f"v{i}"] = vm(0, g.choice([8, 10]), f"s{i}", f"h{i % 12}")
+        for i in range(12):
+            s["vms"][f"gw{i}"] = vm(0, 4, f"gw{i % 3}", f"h{i}")
+        for v in s["vms"].values():
+            top = g.randint(10, 100)
+            v["demand"] = dict(cpu=[g.randint(0, top) for _ in range(1441)], ram=v["demand"]["ram"])
+        s["vms"]["new"] = dict(demand=dict(cpu=0, ram=16), service="new", optional=True)
+        began = monotonic()
+        r = propose_series(s, 20, executable=True)
+        self.assertLess(monotonic()-began, 25)      # Some slack for a busy computer.
+        self.assertEqual((r["status"], r["receipt"].get("unplaced", [])), ("feasible", []))
+        self.assertGreater(r["receipt"]["moves"], 0)
+        self.assertEqual(r["receipt"]["host_failures"].keys(), s["hosts"].keys())
+        parts = dict(r["seconds"])
+        total = parts.pop("total")
+        self.assertGreater(parts.keys(), {"reading", "layouts", "ordering", "failures", "checking", "receipt"})
+        self.assertLess(abs(total-sum(parts.values())), 2)
 
     @unittest.skipUnless(HAS_SOLVER, "requires solve extra")
     def test_gateways_stay(self):
