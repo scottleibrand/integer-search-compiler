@@ -1,13 +1,68 @@
 """CP-SAT is an untrusted proposer. Each returned witness passes check()."""
+from copy import deepcopy
+from dataclasses import dataclass
 from fractions import Fraction
 from itertools import combinations, product
 from math import comb, gcd, isfinite, lcm
 from time import monotonic
-from . import Model, blocked, changed, check, digest, _order, require
+from . import Model, State, blocked, changed, check, digest, _order, require
 
 BIG = 2**61
 ROUNDED = 1_000_000
 REMOVALS = 500        # Most choices of removed VMs for a proportional split.
+
+
+@dataclass
+class _Veto:
+    """A callback rejected this assignment with this particular set of retirements."""
+    row: dict
+    retired: tuple
+
+
+def _excluded(plan, cuts):
+    for cut in cuts:
+        if isinstance(cut, _Veto):
+            if set(plan["retired"]) != set(cut.retired):
+                continue
+            cut = cut.row
+        if all(plan["assign"].get(v) == h for v, h in cut.items()):
+            return True
+    return False
+
+
+def _alternate_orders(m, plan, until, budget=20_000):
+    """A black-box check can depend on the entire history, even across disjoint hosts.
+
+    Try other direct orders after a veto. Neither commuting independent moves
+    nor caching a set of pending moves is sound for an arbitrary callback.
+    """
+    a = plan["assign"]
+    first = [step["vm"] for step in plan["steps"]]
+    if len(first) < 2:
+        return
+    state = State(m, plan["retired"])
+    path, pending = [], set(first)
+    stack = [iter(first)]
+    while stack:
+        v = next(stack[-1], None)
+        if v is None:
+            stack.pop()
+            if path:
+                v = path.pop()
+                state.undo(v, m.current[v])
+                pending.add(v)
+            continue
+        if budget <= 0 or monotonic() >= until:
+            raise TimeoutError
+        budget -= 1
+        if state.problem(v, a[v]) is not None:
+            continue
+        pending.remove(v)
+        path.append(v)
+        state.put(v, a[v])
+        if not pending and path != first:
+            yield [dict(vm=u, to=a[u]) for u in path]
+        stack.append(iter(sorted(pending)))
 
 
 def shortage(snapshot):
@@ -253,8 +308,12 @@ class Search:
                         None if (h, s) in m.over_service else ("service_cap", s))
 
         def exclude(row):
-            """Not every VM of row on its given host."""
+            """Not every VM of row on its given host under the specified retirements."""
             lits = []
+            if isinstance(row, _Veto):
+                # The model fixes the number retired, so one difference suffices.
+                lits = [off[h].negated() for h in row.retired]
+                row = row.row
             for v, h in row.items():
                 if v in fixed:
                     if fixed[v] != h:
@@ -680,7 +739,8 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
 
     accept(plan, receipt) can veto a plan by returning False, or by returning
     the part of its assignment that is wrong as {VM: host}, which rules out more.
-    Soft limits are judged move by move, so they imply executable.
+    Soft limits and callbacks imply executable except for final-only pool checks.
+    False tries alternate orders within a bounded search before changing plans.
     """
     require(type(seconds) in (int, float) and isfinite(seconds) and seconds >= 0, "bad seconds")
     require(type(workers) is int and workers > 0, "bad workers")
@@ -688,7 +748,7 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
     require(accept is None or callable(accept), "accept must be callable")
     deadline = monotonic() + seconds
     m = Model(snapshot)
-    executable = executable or bool(m.soft)
+    executable = executable or bool(m.soft) or (accept is not None and not m.pools)
     require(not (executable and m.pools), "neither executable nor soft_limits supports pools")
     result = dict(status="unknown", snapshot_sha256=digest(snapshot))
     cert = shortage(snapshot)
@@ -700,6 +760,15 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
     result.update(peak_scale=search.scale, peak_exact=search.exact)
     cuts, count = list(_cuts), dict(order=0, accept=0, timeouts=0)
     best = hint = None      # The best usable plan so far, and where the next search starts.
+
+    def evaluate(plan):
+        verdict = accept(deepcopy(plan), check(snapshot, plan))
+        if type(verdict) is dict:
+            require(verdict and all(v in m.current and plan["assign"].get(v) == h for v, h in verdict.items()),
+                    "accept must return part of the plan's assignment")
+            return dict(verdict)
+        require(type(verdict) is bool, "accept must return True, False or part of the plan's assignment")
+        return verdict
 
     def usable(plan):
         """Add steps if needed. Otherwise rule out what is wrong with the plan."""
@@ -719,16 +788,25 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
                 cuts.append(cut)
                 return False
             plan["steps"] = steps
-        if accept:
-            verdict = accept(plan, check(snapshot, plan))
-            if type(verdict) is dict:
-                require(verdict and all(plan["assign"].get(v) == h for v, h in verdict.items()),
-                        "accept must return part of the plan's assignment")
-                cuts.append(verdict)
-            elif not verdict:
-                cuts.append({v: plan["assign"].get(v) for v in m.vms})
-            if verdict is not True and (type(verdict) is dict or not verdict):
+        if accept is not None:
+            verdict = evaluate(plan)
+            if verdict is False and executable:
+                now = monotonic()
+                orders = _alternate_orders(m, plan, now+(deadline-now)/8)
+                while verdict is False:
+                    try:
+                        steps = next(orders, None)
+                    except TimeoutError:
+                        count["timeouts"] += 1
+                        break
+                    if steps is None:
+                        break
+                    plan["steps"] = steps
+                    verdict = evaluate(plan)
+            if verdict is not True:
                 count["accept"] += 1
+                cuts.append(verdict if type(verdict) is dict else _Veto(
+                    {v: plan["assign"].get(v) for v in m.vms}, tuple(plan["retired"])))
                 return False
         return True
 
@@ -755,12 +833,16 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
         bounds = new or bounds      # Ruling out plans can only raise a bound.
         if plan is None or usable(plan):
             break
+        conflict = cuts[-1]
         for other in trail:
-            if other != plan and (not best or search.rank(other) < search.rank(best)) and usable(other):
+            if (not _excluded(other, cuts) and (not best or search.rank(other) < search.rank(best))
+                    and usable(other)):
                 best = other
         hint = {k: v for k, v in plan.items() if k != "steps"}
         first = not held
-        held |= {v for v, h in cuts[-1].items() if m.current[v] not in (None, h)}
+        if isinstance(conflict, _Veto):
+            conflict = conflict.row
+        held |= {v for v, h in conflict.items() if m.current[v] not in (None, h)}
         if first:       # Existing VMs stay if they can. New VMs only add load, so an order is likely.
             easier()
             if not m.soft:

@@ -181,9 +181,18 @@ with the planner owner before drawing conclusions from a replay.
 | `executable=True` (`--executable`) | return `plan["steps"]`, and skip plans without a direct order |
 | `accept=f` | call `f(plan, receipt)` on each finished plan, and go on searching if it returns False |
 
-`f` can also return the part of the assignment that is wrong, such as
-`{"x": "a", "y": "a"}`. That rules out every plan containing it, where False
-rules out one assignment. `rejected_by_accept` counts the vetoes.
+With `accept=f`, the callback gets a copy of the checked plan, including
+`steps` automatically except for final-only pool plans. Return `True` to accept.
+On `False` the solver tries other direct orders within a budget, then considers
+other assignments and retirement choices. If that order search runs out of
+time or work, the result loses any optimality or impossibility claim.
+`rejected_by_accept` counts rejected plans after order retries.
+
+For an order-independent conflict, return a nonempty part of the assignment
+such as `{"x": "a", "y": "a"}`. This rules out every plan containing it,
+regardless of steps and retirements. Use this only for a rule that holds across
+the entire search. Callbacks should be deterministic, fast and free of side
+effects. A callback may run multiple times and its runtime cannot be interrupted.
 
 `proven_optimal` is true only if the solver finished and nothing was rounded.
 `objectives` lists `unplaced` (if any VM is optional), `cost` and `peak` in order, each

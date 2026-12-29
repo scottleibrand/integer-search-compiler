@@ -171,6 +171,49 @@ class Search(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "part of the plan"):
             propose(s, accept=lambda plan, receipt: dict(x="nowhere"))
 
+    def test_accept_can_depend_on_retirement(self):
+        from isc_placement.solve import propose
+        s = dict(hosts=hosts(a=1, b=1), retire=1, vms={})
+        tried = []
+
+        def different_host(plan, receipt):
+            tried.append(plan["retired"])
+            return tried[-1] != tried[0]
+
+        r = propose(s, accept=different_host)
+        self.assertEqual(len(tried), 2)
+        self.assertEqual(r["plan"]["retired"], tried[1])
+        self.assertEqual(r["receipt"], check(s, r["plan"]))
+
+    def test_accept_can_depend_on_order(self):
+        from isc_placement.solve import propose
+        s = dict(hosts=hosts(a=1, b=1), vms=dict(x=vm(1, eligible=["a"]), y=vm(1, eligible=["b"])))
+        seen = []
+
+        def y_first(plan, receipt):
+            self.assertEqual(receipt, check(s, plan))
+            seen.append(plan["steps"][0]["vm"])
+            plan["assign"].clear()     # The callback only owns its copy.
+            return seen[-1] == "y"
+
+        r = propose(s, accept=y_first)
+        self.assertEqual(seen, ["x", "y"])
+        self.assertEqual(r["plan"]["steps"], [go("y", "b"), go("x", "a")])
+        self.assertEqual(r["receipt"], check(s, r["plan"]))
+        for bad in ({"absent": None}, {}, "no", None):
+            with self.assertRaisesRegex(ValueError, "accept must return"):
+                propose(s, accept=lambda p, r: bad)
+
+    def test_unfinished_veto_cannot_prove_impossibility(self):
+        from isc_placement.solve import propose
+        from unittest.mock import MagicMock, patch
+        s = dict(hosts=hosts(a=2), vms=dict(x=vm(1), y=vm(1)))
+        orders = MagicMock()
+        orders.__next__.side_effect = TimeoutError
+        with patch("isc_placement.solve._alternate_orders", return_value=orders):
+            r = propose(s, accept=lambda p, r: False)
+        self.assertEqual((r["status"], r["order_timeouts"]), ("unknown", 1))
+
     def test_avoid(self):
         from isc_placement.solve import propose
         s = dict(hosts=hosts(a=10, b=10), max_moves_by_service=dict(control=1), vms=dict(
