@@ -112,3 +112,60 @@ def suggest(snapshot, ids=None, *, budget=100_000, seconds=5):
     if scale > 10**9:
         return {v: max(0, round(x.solution_value()*10**7)) for v, x in zip(ids, variables)}
     return {v: max(0, int(x*scale)) for v, x in zip(ids, values)}
+
+
+def paired(snapshot, first, second, *, budget=2_000_000):
+    """Tighten a host bound by measuring how much first-price slack is available."""
+    require(type(first) is dict and type(second) is dict and first.keys() == second.keys()
+            and all(type(i) is int and i >= 0 for i in (*first.values(), *second.values())),
+            "expected two nonnegative price maps on the same VMs")
+    ids, pool, slots, cap, rows = problem(snapshot, {v: first[v]+second[v] for v in first})
+    a = [first[v] for v in ids]
+    b = [second[v] for v in ids]
+    frontier = {}
+    for p in patterns(rows, cap, budget=budget):
+        x = sum(a[i] for i in p)
+        y = sum(b[i] for i in p)
+        frontier[x] = max(frontier.get(x, 0), y)
+    limit = max(frontier)
+    require(limit > 0, "need positive attainable first price")
+    target = (sum(a)+limit-1)//limit
+    slack = target*limit-sum(a)
+    other = max(y for x, y in frontier.items() if x+slack >= limit)
+    lower = target + int(sum(b) > target*other)
+    return dict(schema=1, snapshot_sha256=digest(snapshot), first=first.copy(), second=second.copy(),
+                pool=pool, slots=slots, total=sum(a), second_total=sum(b), per_host=limit,
+                slack=slack, second_limit=other, minimum_hosts_lower=lower,
+                status="infeasible" if lower > slots else "unknown")
+
+
+def paired_proof(values, certificate):
+    """Return the Lean item tags and proof rule for a strict paired improvement."""
+    a = certificate["per_host"]
+    b = certificate["second_limit"]
+    gap = certificate["slack"]+1
+    require((certificate["minimum_hosts_lower"]-1)*a >= certificate["total"],
+            "no paired improvement, replay first prices with weighted")
+    base = 1+max(y for _, y in values)
+    tags = [x*base+y for x, y in values]
+    rule = (f"dualMinimum (base := {base}) (a := {a}) (b := {b}) (gap := {gap}) "
+            "(by decide +kernel) (by decide +kernel)")
+    return tags, rule
+
+
+def paired_replay(snapshot, certificate, *, budget=2_000_000):
+    first, second = certificate["first"], certificate["second"]
+    require(digest(paired(snapshot, first, second, budget=budget)) == digest(certificate),
+            "certificate mismatch")
+    ids, _, _, cap, rows = problem(snapshot, {v: first[v]+second[v] for v in first})
+    tags, rule = paired_proof([(first[v], second[v]) for v in ids], certificate)
+    return Path(__file__).with_name("Packing.lean").read_text() + f"""
+open Packing
+-- snapshot {digest(snapshot)}
+set_option maxHeartbeats 20000000
+set_option maxRecDepth 10000
+def items : List Item := {list(zip(tags, rows))}
+theorem hostBound {{bs}} (h : Fits items {cap} bs) : {certificate["minimum_hosts_lower"]} ≤ bs.length :=
+  {rule} (by decide +kernel) h
+#print axioms hostBound
+"""

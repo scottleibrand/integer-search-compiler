@@ -194,3 +194,65 @@ theorem witness {xs c labels k} (h : valid xs c labels k = true) :
 
 #print axioms witness
 end Packing
+
+namespace Packing
+-- Two price systems. If a bin exceeds the second limit, its first
+-- price must leave at least 'gap' unused. Item tags encode two prices.
+def good (a b gap x y : Nat) : Prop :=
+  x ≤ a ∧ (y ≤ b ∨ x + gap ≤ a)
+
+def dualCheck (base a b gap : Nat) : List Item → List Nat → Nat → Nat → Bool
+  | [], _, x, y => decide (x ≤ a ∧ (y ≤ b ∨ x + gap ≤ a))
+  | i::is, c, x, y =>
+    dualCheck base a b gap is c x y &&
+    match takeItem i.2 c with
+    | none => true
+    | some r => dualCheck base a b gap is r (x+i.1/base) (y+i.1%base)
+
+def total (f : Nat → Nat) (xs : List Item) := (xs.map fun i => f i.1).sum
+
+theorem dualBin {base a b gap xs c ys} (h : Bin xs c ys) (x y : Nat)
+    (e : dualCheck base a b gap xs c x y = true) :
+    good a b gap (x + total (· / base) ys) (y + total (· % base) ys) := by
+  induction h generalizing x y with
+  | empty => simpa [dualCheck, total, good] using e
+  | skip _ ih => exact ih x y (Bool.and_eq_true_iff.mp e).1
+  | @take xs c ys i r he _ ih =>
+    rw [dualCheck, he] at e
+    have := ih (x+i.1/base) (y+i.1%base) (Bool.and_eq_true_iff.mp e).2
+    simpa [total, Nat.add_assoc] using this
+
+theorem dualLower {base a b gap xs c bins}
+    (e : dualCheck base a b gap xs c 0 0 = true) (ok : Fits xs c bins) :
+    good (bins.length*a) (bins.length*b) gap
+      (total (· / base) xs) (total (· % base) xs) := by
+  obtain ⟨p, ok⟩ := ok
+  have eq (f : Nat → Nat) : total f bins.flatten = total f xs :=
+    sumPerm (p.map fun i => f i.1)
+  rw [← eq, ← eq (· % base)]
+  clear eq p
+  induction bins with
+  | nil => simp [good, total]
+  | cons y ys ih =>
+    have hy := dualBin (ok y (by simp)) 0 0 e
+    have ht := ih (fun z hz => ok z (by simp [hz]))
+    simp only [good, List.flatten_cons, total, List.map_append, List.sum_append,
+      List.length_cons, Nat.succ_mul] at *
+    omega
+
+theorem dualMinimum {base a b gap xs c k}
+    (e : dualCheck base a b gap xs c 0 0 = true)
+    (ha : (k-1)*a < total (· / base) xs + gap)
+    (hb : (k-1)*b < total (· % base) xs)
+    {bins} (ok : Fits xs c bins) : k ≤ bins.length := by
+  have h := dualLower e ok
+  unfold good at h
+  apply Nat.le_of_not_gt
+  intro bad
+  have t : bins.length ≤ k-1 := by omega
+  have := Nat.mul_le_mul_right a t
+  have := Nat.mul_le_mul_right b t
+  omega
+
+#print axioms dualMinimum
+end Packing

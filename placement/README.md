@@ -349,3 +349,11 @@ extensions for proposals and 2,000,000 for checking. Exhaustion raises
 The Lean replay proves the host lower bound for the normalized relaxation.
 Python supplies the mapping from the snapshot and the comparison with the
 available slots. Lean has separate resource limits.
+
+For a one-host gap, `packing.paired(snapshot, first, second)` checks two
+integer price maps with the same keys. At the first bound of k hosts, total
+unused first price is fixed. No host may leave more than this total unused.
+Recompute the second-price maximum over just those single-host patterns.
+If their combined second-price capacity falls short, k is impossible.
+`packing.paired_replay(snapshot, evidence)` emits a kernel proof for a strict
+improvement. Both price maps can come from untrusted searches.

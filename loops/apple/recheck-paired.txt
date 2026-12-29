@@ -1,0 +1,26 @@
+generated setup ms 190.529
+Apple M1 Pro workers 10 cut 48 hash 0 512 setup ms 1.164 metal init ms 202.607
+counts 306627 73590480 31791644 11724521019 6404244408299935474 165179413 1122299581 5574998 512619 0
+time 0 H 11915.6
+time 0 P 12630
+time 0 U 12341
+time 1 P 10806.1
+time 1 U 9067.57
+time 1 H 13208.5
+time 2 U 11078.2
+time 2 H 12426.9
+time 2 P 9166.64
+time 3 U 12575.1
+time 3 P 9724.64
+time 3 H 9373.13
+time 4 H 8438.48
+time 4 U 8782.63
+time 4 P 8651.87
+time 5 P 8735.22
+time 5 H 9629.44
+time 5 U 9510.87
+mask audit H passed
+mask audit P passed
+mask audit U passed
+production reference matches
+all counters, outputs and audited masks match

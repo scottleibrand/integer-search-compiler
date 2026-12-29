@@ -7,7 +7,7 @@ import unittest
 from itertools import product
 from pathlib import Path
 
-from isc_placement.packing import weighted, replay, verify, suggest
+from isc_placement.packing import weighted, replay, verify, suggest, paired, paired_replay
 from test_policies import vm, hosts
 
 
@@ -32,6 +32,18 @@ class Packing(unittest.TestCase):
         self.s["vms"]["x"]["optional"] = True
         with self.assertRaises(ValueError):
             weighted(self.s, self.w)
+
+    def test_paired(self):
+        first = dict(x=2, y=1, z=0)
+        second = dict(x=1, y=1, z=2)
+        for w in (first, second):
+            self.assertEqual(weighted(self.s, w)["status"], "unknown")
+        c = paired(self.s, first, second)
+        self.assertEqual((c["status"], c["slack"], c["second_limit"]), ("infeasible", 1, 1))
+        with self.assertRaises(ValueError):
+            paired_replay(self.s, c | dict(slack=0))
+        with self.assertRaises(TimeoutError):
+            paired(self.s, first, second, budget=1)
 
     def test_restriction(self):
         self.s["hosts"]["c"]["ram"] = 9
@@ -68,4 +80,7 @@ class Packing(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d)/"Test.lean"
             path.write_text(replay(self.s, weighted(self.s, self.w)))
+            subprocess.run(["lean", path], check=True, timeout=30)
+            c = paired(self.s, dict(x=2, y=1, z=0), dict(x=1, y=1, z=2))
+            path.write_text(paired_replay(self.s, c))
             subprocess.run(["lean", path], check=True, timeout=30)
