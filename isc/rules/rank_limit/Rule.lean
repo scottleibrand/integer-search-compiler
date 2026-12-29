@@ -190,6 +190,11 @@ private def guides (divisor : Nat) :=
   FixedMemo.make 9 fun m =>
     bisect (above m scale divisor 1) 0 (scale*m/2)
 
+-- Bind each specialization once. Applying (guides d).get directly
+-- can rebuild the thunk list on every call in compiled Lean.
+private def guide40 := guides 40
+private def guide200 := guides 200
+
 private def fixedGuess (u m n : Nat) : Nat :=
   (u*(2*n+m+1) + scale - m*(m+1)/2*scale) / (2*scale)
 
@@ -203,8 +208,8 @@ def forecast (r : Request) (periodic : Bool) : Nat :=
   else
     let total := binom (m+n) m
     if total ≤ budget then stop
-    else if periodic && budget == total/40 then min stop (fixedGuess ((guides 40).get m) m n)
-    else if periodic && budget == total/200 then min stop (fixedGuess ((guides 200).get m) m n)
+    else if periodic && budget == total/40 then min stop (fixedGuess (guide40.get m) m n)
+    else if periodic && budget == total/200 then min stop (fixedGuess (guide200.get m) m n)
     else
       let cap := if periodic then min stop (m*n) else min (stop/2) (m*n/2+1)
       let test := above m (2*n+m+1) total budget

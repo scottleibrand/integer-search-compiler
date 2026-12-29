@@ -11,12 +11,17 @@ def tiny (m : Nat) (jobs : List (Nat × Nat)) : Bool :=
 private def rows := FixedMemo.make 10 fun m => Shift.pre m (Shift.period m)
 private def guides (d : Nat) := FixedMemo.make 10 fun m => Shift.guide m d
 
+-- Bind each specialization once. Applying (guides d).get directly
+-- can rebuild the thunk list on every call in compiled Lean.
+private def guide40 := guides 40
+private def guide200 := guides 200
+
 private def reuse (m : Nat) (jobs : List (Nat × Nat)) : List Nat :=
   if m ≤ 9 then
     let p := Shift.period m
     let value := Shift.speedy (rows.get m) m p
-    let a := (guides 40).get m
-    let c := (guides 200).get m
+    let a := guide40.get m
+    let c := guide200.get m
     jobs.map fun (n,b) => Shift.one m (Shift.guess m a c n b) value n b
   else solve m jobs
 
@@ -25,7 +30,7 @@ private theorem reuse_eq (m : Nat) (jobs : List (Nat × Nat)) :
   unfold reuse
   split
   · rename_i small
-    rw [rows.correct, (guides 40).correct, (guides 200).correct, solve, ite_eq_left small]
+    rw [rows.correct, guide40.correct, guide200.correct, solve, ite_eq_left small]
   · rfl
 
 def cutoffs (m : Nat) (jobs : List (Nat × Nat)) : List Nat :=
