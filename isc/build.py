@@ -122,6 +122,9 @@ def generate(rules):
                        (ROOT/'RankPrefix.lean').read_text(), (ROOT/'RankCorrection.lean').read_text(),
                        (ROOT/'RankShare.lean').read_text(),
                        'end RankSDK'])
+    if any(p.rule == RULES/'rank_limit' for p in rules):
+        from .rank_exact import periodic_core
+        chunks.extend(['namespace RankSDK', periodic_core(), 'end RankSDK'])
     checks = []
     if any((p.rule/'Check.lean').is_file() for p in rules):
         chunks.append((ROOT/'Bridge.lean').read_text().removeprefix('import Std'))
@@ -185,7 +188,12 @@ def runBatch (calls : List (Option Call)) : List (Option Int) × List (Nat × Na
         chunks += [f'  let {name} := Sharing.plan Opt{members[0]}.prepare calls fun c =>',
                    '    if c.proposal.isSome then none else match c.id with']
         for i in members:
-            chunks.append(f'    | {i} => if Opt{i}.guard c.args then some (Opt{i}.demand c.args) else none')
+            # Periodic queries use immutable interpolation tables and may have
+            # billions of scores. Never plan a dense prefix on their behalf.
+            admit = f'Opt{i}.guard c.args'
+            if rules[i].rule == RULES/'rank_limit':
+                admit += f' && !Opt{i}.usePeriod c.args'
+            chunks.append(f'    | {i} => if {admit} then some (Opt{i}.demand c.args) else none')
             normal[i] = f'(Opt{i}.shared {name})'
             lemmas.append(f'Opt{i}.shared_eq')
         chunks.append('    | _ => none')
