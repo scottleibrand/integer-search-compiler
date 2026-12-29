@@ -86,8 +86,9 @@ class Search:
         """A placed VM that may stay where it is and has a cost to move."""
         return self.m.cost[v] and self.m.current[v] in self.fits[v]
 
-    def build(self, options, cuts, relax=False):
+    def build(self, options, cuts, relax=False, until=float("inf")):
         """A model over the given destinations. VMs with one option become constants.
+        Raises TimeoutError once until has passed, since building can outlast the search.
 
         relax adds a slack variable to each capacity, service cap and the move limit.
         """
@@ -98,6 +99,8 @@ class Search:
         where = {h: [] for h in m.hosts}
         x, fixed = {}, {}
         for v in m.vms:
+            if monotonic() >= until:
+                raise TimeoutError
             if not options[v]:
                 impossible()
             elif len(options[v]) == 1:
@@ -156,6 +159,8 @@ class Search:
             if h in lost and h not in options[v]:
                 lost[h] = True
         for h in m.hosts:
+            if monotonic() >= until:
+                raise TimeoutError
             for i in range(len(m.resources)):
                 r = m.resources[i]
                 stuck = r in m.sticky     # Residents are in the starting load whether they stay or go.
@@ -332,7 +337,10 @@ class Search:
 
         def passes(options, until, hint, known=0):
             """Most placed, then least cost, then least peak. known is a proved lower bound on cost."""
-            model, x, fixed, off, missed, cost, peak = self.build(options, cuts)
+            try:
+                model, x, fixed, off, missed, cost, peak = self.build(options, cuts, until=until)
+            except TimeoutError:
+                return "UNKNOWN", None, {}
             goals = [("unplaced", missed)]*bool(self.weight) + [("cost", cost), ("peak", peak)]
             model.add(cost >= known)
             best, bounds, proved = None, {}, True
@@ -501,11 +509,48 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
         result.update(status="feasible", plan=plan, receipt=check(snapshot, plan), solver_bounds=bounds)
         if result["receipt"].get("unplaced"):
             result["blocked"] = blocked(snapshot, plan)
-    elif status == "INFEASIBLE":
-        result["status"] = "infeasible_unverified"
-        if rejected:
-            result["reason"] = "no executable order"
+    elif rejected or _cuts:  # Plans exist, so no certificate can.
+        if status == "INFEASIBLE":
+            result["status"] = "infeasible_unverified"
+            if rejected:
+                result["reason"] = "no executable order"
+    else:
+        found = contradiction(snapshot)
+        if found:
+            result.update(status="infeasible", certificate=found)
+        elif status == "INFEASIBLE":
+            result["status"] = "infeasible_unverified"
     return result
+
+
+def contradiction(snapshot):
+    """A certificate that no plan exists, checked without CP-SAT, or None."""
+    from .certify import certify
+    from .packing import suggest, weighted
+    found = certify(snapshot)
+    if found["status"] == "infeasible":
+        return found
+    # Then ask how few hosts each restricted pool of VMs could use, smallest first.
+    m = Model(snapshot)
+    fixed = [v for v in m.vms if v not in m.optional and v not in m.removable]
+    pools = {}
+    for v in fixed:
+        pools.setdefault(frozenset(m.allowed[v]), []).append(v)
+    groups = [[v for p, vs in pools.items() if p <= pool for v in vs] for pool in pools]
+    until = monotonic()+1
+    for ids in sorted([*groups, fixed], key=len):
+        if len(ids) < 2:
+            continue         # certify() covers a single VM.
+        if len(ids) > 512 or monotonic() >= until:
+            break
+        try:
+            # The LP only proposes prices. weighted() checks them exactly.
+            found = weighted(snapshot, suggest(snapshot, ids, budget=20_000, seconds=1), budget=100_000)
+        except (ValueError, RuntimeError, TimeoutError):
+            continue         # No usable prices, or too many combinations.
+        if found["status"] == "infeasible":
+            return found
+    return None
 
 
 def propose_many(snapshot, limit=20, seconds=5, **options):

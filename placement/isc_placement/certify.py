@@ -1,5 +1,6 @@
 """Necessary conditions on all final placements, independent of the solver."""
 from fractions import Fraction
+from math import lcm
 from . import Model, check, digest, require
 
 
@@ -32,7 +33,15 @@ def certify(snapshot, plan=None):
         require(receipt is None, "certificate contradicts a checked plan")
         return dict(out, status="infeasible", contradiction=dict(kind=kind, **why))
 
-    loads = {h: {r: m.start[h][r] if r in m.sticky else 0 for r in m.resources}
+    # Whole units per resource, so that every VM can be tried on every host quickly.
+    unit = {r: lcm(*(row[r].denominator for rows in (m.start, m.demand, m.limit) for row in rows.values()))
+            for r in m.resources}
+
+    def whole(rows):
+        return {k: {r: int(x*unit[r]) for r, x in row.items()} for k, row in rows.items()}
+
+    start, demand, limit = whole(m.start), whole(m.demand), whole(m.limit)
+    loads = {h: {r: start[h][r] if r in m.sticky else 0 for r in m.resources}
              for h in m.hosts}
     counts, fixed, pinned = {}, {}, set()
     adjacent = {v: [] for v in m.vms}
@@ -41,7 +50,7 @@ def certify(snapshot, plan=None):
         adjacent[b].append((a, b, a))
 
     def added(v, h, r):
-        return 0 if r in m.sticky and m.current[v] == h else m.demand[v][r]
+        return 0 if r in m.sticky and m.current[v] == h else demand[v][r]
 
     def fits(v, h):
         service = m.service[v]
@@ -49,7 +58,12 @@ def certify(snapshot, plan=None):
             return False
         if any(fixed.get(u) == h and m.conflict(a, b, h) for a, b, u in adjacent[v]):
             return False
-        return all(loads[h][r] + added(v, h, r) <= m.limit[h][r] for r in m.resources)
+        load, most, need = loads[h], limit[h], demand[v]
+        stays = m.current[v] == h
+        for r in m.resources:
+            if load[r] + (0 if stays and r in m.sticky else need[r]) > most[r]:
+                return False
+        return True
 
     # Dropping all optional and potentially removed jobs weakens the bounds.
     domains = {v: m.allowed[v] for v in m.vms if v not in m.optional and v not in m.removable}
@@ -77,7 +91,7 @@ def certify(snapshot, plan=None):
     for row in m.forbidden:
         if all(fixed.get(v) == h for v, h in row.items()):
             return impossible("forbidden_assignment", assignment=row)
-    must_close = {h for h in m.hosts if any(loads[h][r] > m.limit[h][r] for r in m.sticky)}
+    must_close = {h for h in m.hosts if any(loads[h][r] > limit[h][r] for r in m.sticky)}
     if len(must_close) > m.retire:
         return impossible("retained_load", hosts=sorted(must_close), retire=m.retire)
     moves = out["moves"] = _departure(m, domains, pinned, dict.fromkeys(domains, 1))
@@ -104,7 +118,7 @@ def certify(snapshot, plan=None):
                 peak = max(peak, need/total)
             for h in pinned:
                 if m.capacity[h][r]:
-                    peak = max(peak, loads[h][r]/m.capacity[h][r])
+                    peak = max(peak, Fraction(loads[h][r], unit[r])/m.capacity[h][r])
     out["peak_lower"] = str(peak)
     if receipt is not None:
         actual = receipt.get("cost", receipt["moves"])

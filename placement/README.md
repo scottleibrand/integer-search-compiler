@@ -204,8 +204,8 @@ hosts with two resources and 40 capped services:
 | Status | Meaning |
 | --- | --- |
 | feasible | A witness passed the independent Python check. Solver status and bounds are advisory. OPTIMAL covers every goal, up to rounding if `peak_exact` is false. |
-| infeasible | A direct shortage was found. For VMs restricted to a pool, even keeping the largest possible capacities or maximum service slots is insufficient. |
-| infeasible_unverified | CP-SAT proved that no plan exists, but no direct shortage explains it and nothing independent checked the claim. `reason` is "no executable order" if plans exist and none has a direct order. |
+| infeasible | No plan exists, shown without trusting CP-SAT. `shortage` names a pool of VMs that even the largest possible capacities or service slots cannot hold. Otherwise `certificate` holds [independent evidence](#independent-bounds-and-certificates) or a [weighted host count](#weighted-host-count-certificates). |
+| infeasible_unverified | CP-SAT proved that no plan exists, but none of the independent checks could confirm it. `reason` is "no executable order" if plans exist and none has a direct order. |
 | unknown | Time ran out before an answer. Try longer. |
 
 The shortage scan checks the full online pool and each distinct eligibility
@@ -231,8 +231,9 @@ Its peak of 15/16 exceeds the proven floor of 25/32, leaving peak optimality
 open. A false `minimum_cost`, `minimum_moves` or `optimal` means inconclusive.
 `optimal` requires all optional jobs placed and both cost and exact peak
 matching unconditional lower bounds. These apply to the final assignment.
-With no plan, expect a concrete contradiction or `unknown`. The command
-does not change search results. Verification recomputes the evidence.
+With no plan, expect a concrete contradiction or `unknown`. `propose` runs
+the same check when its search finds no plan or runs out of time, which can
+add a few seconds beyond its limit on thousands of VMs. Verification recomputes the evidence.
 
 Four passes eliminate destinations that cannot fit even with only already
 forced residents. Each singleton fixes a destination and prevents its host

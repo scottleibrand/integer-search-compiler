@@ -171,8 +171,9 @@ def run(rng, cases, many=20):
             if c["optimal"]:
                 note("optimal")
                 assert score(s, r) == min(g[0] for g in good)
-        elif c["status"] == "infeasible" and r["status"] == "infeasible_unverified":
+        elif "certificate" in r:
             note("additional_certificate")
+            assert r["certificate"]["status"] == "infeasible", (s, r)
         elif r["status"] == "infeasible":
             assert c["status"] == "infeasible", (s, c)
         if best and any(best[0]):

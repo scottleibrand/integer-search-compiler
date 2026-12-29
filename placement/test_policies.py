@@ -7,8 +7,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from isc_placement import Model, check, check_sequence, order
+from isc_placement.packing import verify
 from isc_placement.proof import replay
 from isc_placement.solve import Search, explain, propose, propose_many, shortage
 
@@ -146,9 +148,16 @@ class Solve(unittest.TestCase):
         r = propose(s | dict(forbidden_assignments=[dict(n="c")]))
         self.assertEqual(r["plan"]["assign"]["n"], "b")
 
-    def test_unverified(self):
+    def test_certificate(self):
+        """No pair of VMs fits together. CP-SAT's word is not needed, even after a timeout."""
         s = dict(hosts=hosts(a=10, b=10), vms={k: vm(6) for k in "xyz"})
-        self.assertEqual(propose(s)["status"], "infeasible_unverified")
+        r = propose(s)
+        self.assertEqual((r["status"], r["certificate"]["minimum_hosts_lower"]), ("infeasible", 3))
+        self.assertTrue(verify(s, r["certificate"]))
+        with patch.object(Search, "run", return_value=("UNKNOWN", None, {})):
+            r = propose(s)
+            self.assertEqual((r["status"], r["solver_status"]), ("infeasible", "UNKNOWN"))
+            self.assertEqual(propose(s | dict(vms=dict(x=vm(6))))["status"], "unknown")
         self.assertEqual(propose(s, 0)["status"], "unknown")
 
     def test_move_cost(self):
@@ -205,7 +214,8 @@ class Solve(unittest.TestCase):
             go=vm(4, "a", ["b"]), stay=vm(5, "a", ["a"]), new=vm(4, eligible=["a"])))
         self.assertEqual(propose(s)["receipt"]["loads"]["a"]["ram"], "9")
         s["departure_credit"] = {"ram": 0}
-        self.assertEqual(propose(s)["status"], "infeasible_unverified")
+        r = propose(s)
+        self.assertEqual((r["status"], r["certificate"]["contradiction"]["kind"]), ("infeasible", "no_destination"))
         with self.assertRaisesRegex(ValueError, "a: ram capacity"):
             check(s, dict(assign=dict(go="b", stay="a", new="a"), retired=[]))
         self.assertEqual(explain(s)["raise_limits"],
