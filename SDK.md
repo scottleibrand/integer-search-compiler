@@ -172,8 +172,9 @@ with Suite(only=['rank_limit'], strict=True) as suite:
 ~~~
 
 The candidate is separate from the source arguments. The rank checker
-derives its own cumulative values through the candidate. It proves the
-first strict crossing using monotonicity and the preceding count.
+derives its own cumulative values from a bounded prefix or periodic table.
+It proves the first strict crossing using monotonicity and the preceding
+count.
 Zero and no-hit are valid answers. A missing checker or a rejected proposal
 returns None. The batch method takes tuples of positional arguments and
 returns a list with None for each refusal. It sends one packet and waits
@@ -320,12 +321,16 @@ concurrently. No resource-exhaustion equivalence is claimed.
 | [threshold](isc/rules/threshold/source.py) | first affine value at least the target, preserving the no-hit sentinel | positive slope |
 | [pairs](isc/rules/pairs/source.py) | two sorted lists and one sweep, counting all qualifying pairs | all integer lists, duplicates included |
 | [ranks](isc/rules/ranks/source.py) | exact rank-sum lower tail using row arrays | nonnegative dimensions and cutoff, bounded work |
-| [rank_limit](isc/rules/rank_limit/source.py) | first cumulative count strictly above a budget using a single table | nonnegative dimensions and stop, bounded work |
+| [rank_limit](isc/rules/rank_limit/source.py) | first cumulative count strictly above a budget by checked prediction or bisection | nonnegative dimensions and stop, bounded work |
 
 The rank rules count subsets of a labelled range. The Mann–Whitney
-interpretation assumes no ties. The work guards bound the table calculation
-at two million cells. Request and result transport uses decimal integers,
-so interpreter digit limits can also force fallback.
+interpretation assumes no ties. The dense rank guards use a two-million-cell
+budget. The [cutoff worker](examples/guarded/CUTOFFS.md) can also answer
+large requests with a short dimension of 2 through 8 using exact periodic
+counts. Its precomputed constants depend only on dimension and confidence
+level. They have separate limits from the per-batch sharing plan. Request
+and result transport uses decimal integers, so interpreter digit limits
+can also force fallback.
 
 ## Other techniques
 
