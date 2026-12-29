@@ -337,7 +337,7 @@ def propose_series(snapshot, seconds=60, **options):
     until, series = monotonic()+seconds, timed(snapshot)
     require(series, "no time series")
     n = next(iter(series.values()))
-    entered, spent = monotonic(), Counter()
+    entered, spent, slow = monotonic(), Counter(), Counter()
 
     def clock(stage, f, *args, **more):
         began = monotonic()
@@ -387,6 +387,7 @@ def propose_series(snapshot, seconds=60, **options):
         times = Counter({k: x for k, x in spent.items() if k != "total"})
         times["total"] = monotonic()-entered
         result = result | extra | dict(time_steps_used=sorted(used), seconds={k: round(x, 3) for k, x in times.items()})
+        result.update((k, x) for k, x in slow.items() if x)
         if not result["status"].startswith("infeasible") and not result.get("proven_optimal"):
             if not done:
                 result["stopped"] = "time limit"
@@ -398,6 +399,7 @@ def propose_series(snapshot, seconds=60, **options):
         for k, x in found.pop("seconds", {}).items():
             if k != "total":
                 spent[k] += x
+        slow["solver_overruns"] += found.pop("solver_overruns", 0)
         return found
     found = None
     while not late:

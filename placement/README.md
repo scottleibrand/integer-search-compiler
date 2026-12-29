@@ -321,7 +321,9 @@ time step, the `receipt` and the `total`. If time runs out you get the best plan
 On synthetic fleets with 1,441 time steps, any host allowed to fail and a limit of 60 seconds, calls took 59 seconds with
 12 hosts and 150 VMs, and 52 with 40 hosts and 600 VMs. They placed 2 and 3 of 6 memory increases,
 not proven to be the most. Checks of the whole history took under 2 seconds, and the receipt up to 6.
-Expect to pass the limit by a second or so on a busy computer. `soft_limits`, `hard_limits` and `pools` need
+Expect to pass the limit by a second or so on a busy computer. CP-SAT itself sometimes ends late. Then
+the call goes on without it, with the best layout that it had reported, and `solver_overruns` counts how often
+that happened. Such a search ends in the background, so a script may take longer to exit than the call took. `soft_limits`, `hard_limits` and `pools` need
 a slower check of every time step.
 
 `--lean` writes one file per 24 time steps (`plan.lean`, `plan-2.lean` and so on), listed as `lean_files`. All of

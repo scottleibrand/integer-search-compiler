@@ -247,6 +247,16 @@ class Failures(unittest.TestCase):
         self.assertLess(r["seconds"]["total"], 6)
 
     @unittest.skipUnless(HAS_SOLVER, "requires solve extra")
+    def test_retired_hosts_do_not_fail(self):
+        """b has a lower limit after a failure of c. If c retires, that cannot happen, and moving v0 is enough."""
+        from isc_placement.solve import propose
+        s = dict(hosts=dict(a=dict(nic=6, ram=5), b=dict(nic=11, ram=9), c=dict(nic=8, ram=10)), retire=1, departure_credit=dict(nic="0.5"),
+                 vms=dict(v0=vm(3, 2, "g", "b"), v1=vm(5, 0, "x", "b")), host_failure=dict(
+                     takeover=dict(g=["nic", "ram"]), others="down", limits=dict(a=dict(nic=7), b=dict(nic=6)), hosts=["b", "c"]))
+        r = propose(s, 5)
+        self.assertEqual((r["plan"]["retired"], r["receipt"]["moves"], r["proven_optimal"]), (["c"], 1, True))
+
+    @unittest.skipUnless(HAS_SOLVER, "requires solve extra")
     def test_long_history(self):
         """A year of hourly samples in steps of six hours, with every host failure, within the limit. It once took minutes."""
         g = Random(3)

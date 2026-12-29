@@ -10,6 +10,7 @@ from time import monotonic
 from . import Model, State, blocked, changed, check, digest, _order, require, run_steps
 from .failures import Aftermath, NoRoom, after
 from .detours import _detour
+from .limited import limited
 
 BIG = 2**61
 ROUNDED = 1_000_000
@@ -200,7 +201,7 @@ def ceil_div(a, b):
 class Search:
     """Exact integer limits, plus utilization in units of 1/scale."""
     def __init__(self, m, peak_scale=None):
-        self.m = m
+        self.m, self.overruns = m, 0
         # Pool redistribution can change denominators. Preserve both pre- and
         # post-redistribution units, including grandfathered load limits.
         kept = {v: {r: x*m.keep[r] for r, x in m.demand[v].items()} for v in m.vms}
@@ -615,13 +616,34 @@ class Search:
             r = model.new_bool_var("")
             model.add(r >= p+q-1)
             return r
+        lasting = {}
+
+        def need(rule, f):
+            """A rule for after the failure of f. A retired host does not fail, so then it does not count."""
+            if rule is True:        # Without variables, Python has decided it.
+                return
+            rule = model.add(rule)
+            if f in off:
+                rule.only_enforce_if(off[f].negated())
+
+        def need_here(rule, h):
+            """A rule for h that counts if any other host may fail."""
+            if rule is True:
+                return
+            others, rule = self.failing-{h}, model.add(rule)
+            if others <= off.keys():
+                if h not in lasting:
+                    lasting[h] = model.new_bool_var("")
+                    for f in others:
+                        model.add_implication(off[f].negated(), lasting[h])
+                rule.only_enforce_if(lasting[h])
         plain = [h for h in m.hosts if any(room < limit for room, limit in zip(most[h], self.limit[h]))] if len(m.hosts) > 1 else []
         for h in plain:         # Lower limits hold whichever other host fails.
             if self.failing != {h}:
                 for i, room in enumerate(most[h]):
                     known, var, high = carried(h, i)
                     if high > room:
-                        model.add(known+var <= room)
+                        need_here(known+var <= room, h)
         services = {s: [v for v in m.vms if m.service[v] == s] for s in react.takeover}
         for f in sorted(self.failing):
             hosts = [h for h in m.hosts if h != f]
@@ -707,32 +729,32 @@ class Search:
                     if times*(high+sum(c for c, _ in start))+extra <= times*room:
                         continue        # Never too much.
                     terms = [(times*c, e) for c, e in start]+taken
-                    model.add(times*known+times*var+total([e for _, e in terms], [c for c, _ in terms]) <= times*room)
+                    need(times*known+times*var+total([e for _, e in terms], [c for c, _ in terms]) <= times*room, f)
                 here = again[h]
                 for s, n in m.caps.items():
                     if any(m.service[v] == s for v in here):
-                        model.add(sum(e for row in (where[h], here) for v, e in row.items() if m.service[v] == s) <= n)
+                        need(sum(e for row in (where[h], here) for v, e in row.items() if m.service[v] == s) <= n, f)
                 for a, b in m.apart:
                     if a in here or b in here:
-                        model.add(sum(row[v] for row in (where[h], here) for v in (a, b) if v in row) <= 1)
+                        need(sum(row[v] for row in (where[h], here) for v in (a, b) if v in row) <= 1, f)
             for s, rows in m.zones.items():
                 for _, where_, n in rows:
                     for z in sorted(set(where_.values())):
                         inside = [h for h in hosts if where_.get(h) == z]
                         if any(m.service[v] == s for h in inside for v in again[h]):
-                            model.add(sum(e for h in inside for row in (where[h], again[h]) for v, e in row.items() if m.service[v] == s) <= n)
+                            need(sum(e for h in inside for row in (where[h], again[h]) for v, e in row.items() if m.service[v] == s) <= n, f)
         if m.no_worse:          # What was wrong before is no excuse after a failure.
             for h in m.hosts:
                 if self.failing != {h}:
                     for s, n in m.caps.items():
-                        model.add(sum([e for v, e in where[h].items() if m.service[v] == s]+[0]) <= n)
+                        need_here(sum(e for v, e in where[h].items() if m.service[v] == s) <= n, h)
                     for a, b in m.apart:
-                        model.add(sum([where[h][v] for v in (a, b) if v in where[h]]+[0]) <= 1)
+                        need_here(sum(where[h][v] for v in (a, b) if v in where[h]) <= 1, h)
             for f in self.failing if m.zones else ():
                 for s, rows in m.zones.items():
                     for _, where_, n in rows:
                         for z in set(where_.values()):
-                            model.add(sum([e for h in m.hosts if h != f and where_.get(h) == z for v, e in where[h].items() if m.service[v] == s]+[0]) <= n)
+                            need(sum(e for h in m.hosts if h != f and where_.get(h) == z for v, e in where[h].items() if m.service[v] == s) <= n, f)
 
     def schedule(self, model, x, fixed, going, moved, rounds):
         """Hold every host's load down in each round, counting its arrivals so far and all who have yet to leave."""
@@ -932,19 +954,16 @@ class Search:
 
         Return (CP-SAT status name, plan or None, bounds).
         """
-        from ortools.sat.python import cp_model
         m = self.m
 
         def solve(model):
-            left = until-monotonic()
-            if left <= 0:
+            if until <= monotonic():
                 return None, "UNKNOWN"
             err = model.validate()
             require(not err, err)
-            solver = cp_model.CpSolver()
-            solver.parameters.num_workers = workers
-            solver.parameters.max_time_in_seconds = left
-            return solver, solver.status_name(solver.solve(model))
+            solver = limited(model, until-monotonic(), workers)
+            self.overruns += solver.late
+            return solver, solver.status
 
         def plan(solver, x, fixed, off):
             assign = dict(fixed)
@@ -963,7 +982,7 @@ class Search:
             # scaling. best_objective_bound is a float and may round *up*.
             if status == "OPTIMAL":
                 return solver.value(objective)
-            return max(0, solver.response_proto.inner_objective_lower_bound)
+            return max(0, solver.lower)
 
         try:
             model, x, fixed, off, missed, cost, peak = self.build(options, cuts, until=until, **shape)
@@ -991,6 +1010,8 @@ class Search:
                 if goal == "cost":
                     bounds[goal] = max(bounds[goal], known)
             proved = proved and status == "OPTIMAL"
+            if solver.late:     # The solver still reads the model.
+                break
             model.add(value <= solver.value(value))
         return ("OPTIMAL" if proved else "FEASIBLE"), best, bounds
 
@@ -999,7 +1020,6 @@ class Search:
 
         With everyone, the plan has to place every optional VM.
         """
-        from ortools.sat.python import cp_model
         m = self.m
         hurt = self.repairs()[0] | self.sore | set(self.roomy()[:8+2*m.retire])
         frees = [lambda v: not self.voluntary(v), lambda v: not self.voluntary(v) or m.current[v] in hurt, None]
@@ -1019,14 +1039,12 @@ class Search:
                 model, x, fixed, off, *_ = self.build(options, cuts, until=monotonic()+limit)
             except TimeoutError:
                 continue
-            solver = cp_model.CpSolver()
-            solver.parameters.num_workers = workers
-            solver.parameters.max_time_in_seconds = limit
-            solver.parameters.stop_after_first_solution = True
             for (v, h), var in x.items():
                 if m.current[v] in options[v]:
                     model.add_hint(var, h == m.current[v])
-            status = solver.status_name(solver.solve(model))
+            solver = limited(model, min(limit, until-monotonic()), workers, first=True)
+            self.overruns += solver.late
+            status = solver.status
             if status in ("OPTIMAL", "FEASIBLE"):
                 assign = fixed | {v: h for (v, h), var in x.items() if solver.value(var)}
                 plan = dict(assign={v: h for v, h in assign.items() if h is not None},
@@ -1138,7 +1156,7 @@ class Search:
                         if row[r] != end.load[h][r]:
                             room[h][i] = min(room[h][i], int((m.failure.limits[h][r]-row[r]+end.load[h][r])*self.unit[r]))
             for h in hosts:     # The lower limits hold whichever other host fails.
-                if set(m.failure.hosts)-{h}:
+                if set(m.failure.hosts)-{h, *plan["retired"]}:
                     room[h] = [min(x, int(m.failure.limits[h][r]*self.unit[r])) for x, r in zip(room[h], m.resources)]
         brim = {h: [min(x, int(m.brim.get(h, {}).get(r, m.capacity[h][r])*self.unit[r])) for x, r in zip(room[h], m.resources)] for h in hosts}
         near = {}
@@ -1178,6 +1196,8 @@ class Search:
             if mix:
                 leave.sort(key=lambda w: (not enough[w], m.cost[w], mix.random()))
             for w in leave:
+                if monotonic() >= until:
+                    return
                 if left == 1 and not enough[w]:
                     continue
                 goals = sorted((g for g in self.fits[w] if g != h and g in load),
@@ -1661,6 +1681,8 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
         # Extra capacity would not help here. A swap or a stop on a third host might.
         result["fits_without_order"] = dict(assign=lost["assign"], retired=lost["retired"],
                                             unplaced=sorted(v for v in m.optional if v not in lost["assign"]))
+    if search.overruns:
+        result["solver_overruns"] = search.overruns
     if count["order"]:
         result["rejected_without_order"] = count["order"]
     if count["failure"]:
@@ -1706,8 +1728,10 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
 def plainly(snapshot, result):
     """Do not present a plan that changes nothing as an answer if time ran out before the search was done."""
     receipt = result.get("receipt", {})
-    if result["status"] != "feasible" or not result.get("stopped") or not receipt.get("unplaced"):
+    if result["status"] != "feasible" or not result.get("stopped"):
         return result
+    if not receipt.get("unplaced"):
+        return result | dict(reason="every VM has a place, but time ran out before this was shown to be the best plan")
     if receipt["moves"] or receipt.get("steps") or any(snapshot["vms"][v].get("current") is None for v in result["plan"]["assign"]):
         return result | dict(reason="time ran out, so a better plan may exist")
     gone = ("plan", "receipt", "objectives", "proven_optimal", "solver_bounds", "blocked")
@@ -1964,17 +1988,15 @@ def explain(snapshot, seconds=5, *, workers=1, plan=None):
             if err and phase:
                 break
             require(not err, err)
-            solver = cp_model.CpSolver()
-            solver.parameters.num_workers = workers
             left = until-monotonic()
             if left <= 0:
                 break
             # Leave time for the tie break, which needs a proved count.
-            solver.parameters.max_time_in_seconds = left
-            status = solver.status_name(solver.solve(model))
+            solver = limited(model, left, workers)
+            status = solver.status
             if phase == 0:
                 first = status
-                bound = max(0, solver.response_proto.inner_objective_lower_bound)
+                bound = max(0, solver.lower)
             if status not in ("OPTIMAL", "FEASIBLE"):
                 break
             assign = dict(fixed)
@@ -1986,7 +2008,7 @@ def explain(snapshot, seconds=5, *, workers=1, plan=None):
                          refined=status == "OPTIMAL" if phase else not raised)
             if phase == 0:
                 count = len(raised)
-                if not count:
+                if not count or solver.late:
                     break
                 model.add(goal <= count)
                 if status != "OPTIMAL":
