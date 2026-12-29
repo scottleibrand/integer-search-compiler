@@ -80,6 +80,7 @@ proofs, none of which need Mathlib.
 | [Optimal](placement/isc_placement/Optimal.lean) | No plan leaves less weight unplaced, or ties and costs less, or ties again with a lower peak. If needed, only among plans with a direct order of moves. Or no plan has such an order | One script per objective and case |
 | [Fewest](placement/isc_placement/Fewest.lean) | Raising fewer limits than stated, however far, never allows a plan | One refutation per set of lifted limits and case |
 | [Detour](placement/isc_placement/Detour.lean) | No order of single moves carries out this layout without an extra move | A few VMs that block each other |
+| [Failure](placement/isc_placement/Failure.lean) | If any one of the listed hosts fails after the plan, every VM that has to start again has a place, and all rules and limits hold with the load that others take over | Where VMs start again after each failure |
 | [Nights](placement/isc_placement/Nights.lean) | Each night fits its window and arrival limits. Every stop breaks no rule further than the start did and has less left to do than the last stop. No order fits into fewer nights, if time alone rules that out | The steps of each night, the stops and one load per stop |
 | [Bounds](placement/isc_placement/Bounds.lean) | A threshold bounds the weight of any set of retired hosts from below | Resident and forced weights supplied by Python |
 | [Packing](placement/isc_placement/Packing.lean) | Item prices bound the number of identical hosts from below | Prices and normalized demands |

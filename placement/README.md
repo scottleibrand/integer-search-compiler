@@ -77,6 +77,8 @@ It says nothing about other possible plans. Use `read(path)` to reject duplicate
 * `"end_limits": {"b": {"cpu": 82}}` sets the most that a host may carry once the plan is done.
 * `"arrival_limits": {"b": {"ram": 126}}` sets the most that a host may carry right after a VM moves to it. See
   [room for moves](#room-for-moves).
+* `"host_failure": {"takeover": {"gw": ["nic"]}}` requires that any one host may fail once the plan is done. See
+  [surviving a host failure](#surviving-a-host-failure).
   Moves may go over it, up to the capacity. See [below](#end-limits).
 * The receipt contains exact rational strings and SHA-256 identifiers for sorted
   compact Python JSON. Recompute it for comparison. It is unsigned. Keep inputs
@@ -174,6 +176,39 @@ then it takes no moved VM until enough others have left. Searches return steps w
 state alone does not test it, and `arrival_limits_checked` in the receipt says whether it was tested. Lean replay needs steps for it.
 Arrival limits do not work with `pools`.
 
+### Surviving a host failure
+
+With `host_failure`, every plan has to leave a fleet in which any one host can fail:
+
+```json
+"host_failure": {
+  "takeover": {"gw": ["nic", "cpu"]},
+  "down": ["batch"],
+  "limits": {"b": {"nic": 25}}
+}
+```
+
+* If a host with a `gw` VM fails, the other `gw` VMs take on equal parts of its `nic` and `cpu` load where they
+  run. The VM does not start elsewhere. If none is left to take over, the plan is refused.
+* VMs of services in `down` stay down. So do all that are not listed, with `"others": "down"`. `restart` then lists
+  the exceptions.
+* Every other VM has to start on another host, and there must be room for all of them together. Eligibility, service caps,
+  `apart` and domain caps apply to them. The plan's `recovery` says where each one starts. A plan without it is checked by a
+  search, which can miss a way in a hard case and then says that it found none.
+* `limits` replaces the capacity of a host during a failure, higher or lower. Without it capacity applies.
+* `hosts` lists the hosts that may fail. Without it that is every online host that the plan does not retire.
+
+Hosts have to meet all limits then, even if `no_worse` excuses them otherwise. `forbidden_assignments`, end limits, arrival limits and
+limits on moves do not apply after a failure. For each host that may fail the receipt names where VMs `restart`, which stay
+`down`, and the `tightest` resource, the one with the highest load relative to its limit.
+
+This judges the fleet at the end of the plan. It does not check a failure during the moves or between nights, nor two
+failures at once. It does not work with `pools` or `explain`. Lean replay covers it, except for temporary stops with
+partial `departure_credit`. Proofs that no plan exists or that none is better leave it out and say so.
+
+With time series, takeover is judged at each time step, with what the lost VM used then. A VM starts on
+the same host at every step. Load in `host_load` that no VM explains goes down with its host.
+
 ### Finding an order
 
 For a fixed assignment, moves sharing a host form connected components.
@@ -190,7 +225,8 @@ or service conflict. With soft limits an arrival can help by making a source
 hotter, so other failures rule out one assignment at a time. After the first
 failure it also looks for plans that split into a few rounds of moves, each of
 which fits in any order. With optional VMs these plans get most of the time, because they place as
-many as an order allows, while the fullest layouts often have no order. Each layout is ordered as soon as it is found, and an
+many as an order allows, while the fullest layouts often have no order. It then adds
+one more optional VM at a time to the best plan. Each layout is ordered as soon as it is found, and an
 order search gets only part of the remaining time. If a layout has no
 order, the planner keeps the moves that still make room for new VMs. If time runs
 out it returns the best plan with an order. `seconds` in the result says how long
@@ -278,6 +314,7 @@ The CLI notices the lists by itself. In Python, use `propose_series`, `check_ser
 `isc_placement.series`. The search uses only the time steps that matter
 (`time_steps_used`), then checks its plan at all of them. In the receipt, `peaks` replaces `loads`. For each changed
 host it has the highest load at the `start`, `during` the moves and at the `end`, each with its time step, counted from 0.
+The search holds back time for that check, and falls back on the best plan that passed, which may be to move nothing.
 On a synthetic fleet of 10 hosts and 150 VMs, 2,016 steps (a week in 5-minute samples) took 12 seconds.
 
 `--lean` writes one file per 24 time steps (`plan.lean`, `plan-2.lean` and so on), listed as `lean_files`. All of

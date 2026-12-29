@@ -25,7 +25,7 @@ def read(path):
 
 
 def digest(obj):
-    raw = json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    raw = json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False, default=str)
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -39,6 +39,8 @@ def names(xs, allowed):
 
 
 def number(x):
+    if type(x) is Fraction:     # Not from JSON, but from the snapshots that failures.py makes.
+        return x
     require((type(x) is int and x >= 0) or
             (name(x) and re.fullmatch(r"[0-9]+(?:[.][0-9]+)?", x)),
             "use nonnegative integers or exact decimal strings")
@@ -56,7 +58,8 @@ class Model:
                                            "existing_violations", "forbidden_assignments", "max_moves",
                                            "objective", "pools", "departure_credit",
                                            "max_moves_by_service", "soft_limits", "hard_limits",
-                                           "domains", "domain_caps", "end_limits", "arrival_limits"])
+                                           "domains", "domain_caps", "end_limits", "arrival_limits",
+                                           "host_failure"])
         self.snapshot = snapshot
         hosts, vms = snapshot["hosts"], snapshot["vms"]
         require(type(hosts) is dict and hosts and all(map(name, hosts)), "invalid hosts")
@@ -154,6 +157,10 @@ class Model:
         self.sticky = {r for r, k in self.keep.items() if k}
         require(not (self.sticky and self.pools), "pools need departure credit")
         self.excuse()
+        self.failure = None
+        if "host_failure" in snapshot:
+            from .failures import Reaction
+            self.failure = Reaction(self, snapshot["host_failure"])
 
     def table(self, key):
         """Amounts by online host and resource."""
@@ -336,7 +343,7 @@ def changed(m, assign, loads=None, demand=None):
 
 def check(snapshot, plan):
     m = Model(snapshot)
-    fields(plan, ["assign", "retired"], ["steps"] + ["removed"]*bool(m.pools))
+    fields(plan, ["assign", "retired"], ["steps"] + ["removed"]*bool(m.pools) + ["recovery"]*bool(m.failure))
     a, retired = plan["assign"], plan["retired"]
     removed = plan.get("removed", [])
     require(names(removed, m.removable) and all(
@@ -414,6 +421,9 @@ def check(snapshot, plan):
         result["soft_limits_checked"] = "steps" in plan
     if m.brim:
         result["arrival_limits_checked"] = "steps" in plan
+    if m.failure:
+        from .failures import survival
+        result["host_failures"] = survival(m, a, retired, plan.get("recovery"), loads)
     if m.pools:
         result["removed"] = sorted(removed)
     if len(tables) > 1:

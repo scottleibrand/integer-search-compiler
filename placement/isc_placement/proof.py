@@ -6,6 +6,7 @@ from pathlib import Path
 from time import monotonic
 from . import Model, check, digest, require
 from .optimal import NO_ORDER, Bounder, bound, goals
+from .failures import survive
 from .refute import script
 from .solve import shortage
 
@@ -18,7 +19,7 @@ def flag(b):
     return str(b).lower()
 
 
-def numbers(snapshot, m=None, way=None, demand=None):
+def numbers(snapshot, m=None, way=None, demand=None, sid=None):
     """The snapshot as the numeric Case that Lean reads, in whole units.
 
     `way` is how pools share their load where the snapshot asks for several, and
@@ -31,7 +32,7 @@ def numbers(snapshot, m=None, way=None, demand=None):
     vid = {v: i for i, v in enumerate(m.vms)}
     services, watched = sorted(m.caps), {k: i+1 for i, k in enumerate(sorted(m.move_caps))}
     pools = {k: i+1 for i, k in enumerate(sorted(m.pools))}
-    sid = {k: i for i, k in enumerate(sorted({*m.service.values(), *m.caps, *m.move_caps, *m.pools, *m.zones}))}
+    sid = sid or {k: i for i, k in enumerate(sorted({*m.service.values(), *m.caps, *m.move_caps, *m.pools, *m.zones}))}
     share = {k: way if way in ways else ways[0] for k, ways in m.splits.items()}
     demand = demand or {v: (m.before if share.get(m.service[v]) == "proportional" else m.demand)[v] for v in m.vms}
     soft = [{r: x} for table in (m.soft, m.hard) for row in table.values() for r, x in row.items()]
@@ -302,7 +303,8 @@ set_option maxHeartbeats 4000000
 
 def unordered_note(m):
     return "".join(f"-- {kind} limits judge single moves and are not part of this claim\n"
-                   for kind, used in (("soft", m.soft), ("arrival", m.brim)) if used)
+                   for kind, used in (("soft", m.soft), ("arrival", m.brim)) if used) + (
+        "-- host failures are not part of this claim\n" if m.failure else "")
 
 
 def refutation(snapshot, *, budget=200_000, seconds=5):
@@ -565,7 +567,39 @@ def replay(snapshot, plan=None, *, final=False):
   Snapshot.passes {array(c["units"])} {new_loads(c)} {name} (by decide +kernel) (by kernel_rfl) (by decide +kernel)
 #print axioms {theorem}
 """
+    if m.failure:
+        out = library(*CORE, "Failure") + out[len(library(*CORE)):] + survivals(m, plan, receipt, numbered)
     return out
+
+
+def survivals(m, plan, receipt, c):
+    """Lean source showing that any one of the listed hosts may fail once the plan is done."""
+    hid, sid, react = c["hid"], c["sid"], m.failure
+    require(not (m.sticky and "steps" in plan and receipt["sequence_moves"] > receipt["moves"]),
+            "Lean replay of host_failure does not support temporary stops with departure_credit")
+    known = lambda services: sorted(s for s in services if s in sid)
+    raised = array(f"({hid[h]},{i},⟨{x.numerator},{x.denominator}⟩)" for h in sorted(m.capacity) for i, r in enumerate(m.resources)
+                   for x in [react.limits[h][r]] if x != m.capacity[h][r])
+    takeover = array(f"({sid[s]},{array(sorted(map(m.resources.index, react.takeover[s])))})" for s in known(react.takeover))
+    out = f"def reaction : Reaction := ⟨{takeover},{array(sid[s] for s in known(react.down))},{raised}⟩\n"
+    retired, terms = array(map(hid.get, plan["retired"])), "List.forall_mem_nil _"
+    names = receipt["host_failures"]
+    for f, row in names.items():
+        i = hid[f]
+        left, done, score = survive(m, plan["assign"], plan["retired"], f, row["restart"])
+        model, home = Model(left), {c["vid"][v]: hid[h] for v, h in done["assign"].items()}
+        n = numbers(left, model, sid=sid)
+        out += sample(n, home, name=f"without{i}")
+        out += f"""theorem survives{i} : fleet.Survives reaction final {retired} {i} :=
+  Snapshot.survives {array(home.get(k, 0) for k in range(len(m.vms)))} {array(n["units"])} without{i} (m := {score["moves"]}) (n := {Fraction(score["peak"]).numerator}) (d := {Fraction(score["peak"]).denominator}) (k := {score["moves"]})
+    (by decide +kernel) (by decide +kernel) (by kernel_rfl) (by decide +kernel)
+"""
+    for f in reversed(names):
+        terms = f"List.forall_mem_cons.2 ⟨survives{hid[f]}, {terms}⟩"
+    return out + f"""theorem anyHostMayFail : ∀ f ∈ {array(map(hid.get, names))}, fleet.Survives reaction final {retired} f :=
+  {terms}
+#print axioms anyHostMayFail
+"""
 
 
 def detour_replay(snapshot, plan):
