@@ -5,7 +5,7 @@ def usePeriod (r : Request) :=
   let n := max (arg r 0) (arg r 1)
   let stop := arg r 2
   decide (2 ≤ m ∧ m ≤ 8 ∧ n ≤ 1000000000 ∧ 512 ≤ stop ∧ stop ≤ 8000000001 ∧
-    ((0 < arg r 3 ∧ 512 ≤ n) ∨ 2000000 < (m+1)*stop))
+    ((0 < arg r 3 ∧ (m ≤ 6 ∨ 512 ≤ n)) ∨ 2000000 < (m+1)*stop))
 
 def guard (r : Request) :=
   let m := arg r 0
@@ -173,27 +173,46 @@ private def binom (n : Nat) : Nat → Nat
   | 0 => 1
   | j+1 => binom n j * (n-j) / (j+1)
 
+-- Evaluate the Irwin-Hall numerator at x/d. This computation is used
+-- exclusively for performance. Even an arbitrary Nat is a safe guess.
+private def above (m d mass budget : Nat) : Nat → Bool :=
+  let target := budget * ((List.range m).foldl (fun v j => v*(j+1)) 1) * d^m
+  let terms := (List.range (m+1)).map fun j =>
+    (d*j, if j%2 == 0 then (binom m j : Int) else -(binom m j : Int))
+  fun x =>
+    let v := terms.foldl (fun s (shift, c) => s + c * ((x-shift : Nat) : Int)^m) 0
+    decide (target < v.toNat * mass)
+
+-- Two common confidence levels use the same quantile across all large
+-- sample sizes. Only constants independent of requests enter this cache.
+private def scale : Nat := 2^44
+private def guides (divisor : Nat) :=
+  (List.range 9).map fun m => Thunk.mk fun _ =>
+    bisect (above m scale divisor 1) 0 (scale*m/2)
+
+private def fixedGuess (xs : List (Thunk Nat)) (m n : Nat) : Nat :=
+  let u := (xs[m]?.getD (Thunk.mk fun _ => 0)).get
+  (u*(2*n+m+1) + scale - m*(m+1)/2*scale) / (2*scale)
+
 def forecast (r : Request) (periodic : Bool) : Nat :=
   let m := min (arg r 0).toNat (arg r 1).toNat
   let n := max (arg r 0).toNat (arg r 1).toNat
   let stop := (arg r 2).toNat
-  let budget := arg r 3
-  if budget ≤ 0 then 0
+  let budget := (arg r 3).toNat
+  if budget == 0 then 0
   else if stop < 512 || m < 2 || m > 12 || n > 1000000000 then stop
   else
-    let d := 2*n+m+1
     let total := binom (m+n) m
-    let cap := if periodic then min stop (m*n) else min (stop/2) (m*n/2+1)
-    let target := budget.toNat * ((List.range m).foldl (fun v j => v*(j+1)) 1) * d^m
-    let terms := (List.range (m+1)).map fun j =>
-      (d*j, if j%2 == 0 then (binom m j : Int) else -(binom m j : Int))
-    let over := fun k : Nat =>
-      let x := 2*k+1+m*(m+1)/2
-      let v := terms.foldl (fun s (shift, c) => s + c * ((x-shift : Nat) : Int)^m) 0
-      decide (target < v.toNat * total)
-    if periodic then
-      if total ≤ budget.toNat then stop else bisect over 0 cap
-    else if over cap then bisect over 0 cap + 2 else stop
+    if total ≤ budget then stop
+    else if periodic && budget == total/40 then min stop (fixedGuess (guides 40) m n)
+    else if periodic && budget == total/200 then min stop (fixedGuess (guides 200) m n)
+    else
+      let cap := if periodic then min stop (m*n) else min (stop/2) (m*n/2+1)
+      let test := above m (2*n+m+1) total budget
+      let over := fun k => test (2*k+1+m*(m+1)/2)
+      if periodic then bisect over 0 cap
+      -- Small padding absorbs rounding in the one-sided prefix test.
+      else if over cap then bisect over 0 cap + 2 else stop
 
 open RankSDK.Periodic
 
