@@ -614,8 +614,9 @@ def blocked(snapshot, plan):
     state.at, state.on = {}, {h: set() for h in m.hosts}
     for v, h in plan["assign"].items():
         state.put(v, h)
-    state.load = {h: {r: Fraction(x) for r, x in row.items()}
-                  for h, row in check(snapshot, plan)["loads"].items()}
+    receipt = check(snapshot, plan)
+    tables = {way: {h: {r: Fraction(x) for r, x in row.items()} for h, row in rows.items()}
+              for way, rows in receipt.get("loads_by_split", {"": receipt["loads"]}).items()}
 
     def reason(v, h):
         if h in m.offline:
@@ -624,9 +625,11 @@ def blocked(snapshot, plan):
             return "retired"
         if h not in m.allowed[v]:
             return "existing violation (no_worse)"
-        problem = state.problem(v, h)
-        if problem:
-            return problem
+        for way, loads in tables.items():
+            state.load = loads
+            problem = state.problem(v, h)
+            if problem:
+                return problem + (f" with {way} shares" if way and problem.endswith(" capacity") else "")
         for row in m.forbidden:
             if row.get(v) == h and all(u == v or state.at.get(u) == dst for u, dst in row.items()):
                 return "forbidden assignment"

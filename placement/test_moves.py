@@ -2,7 +2,7 @@
 import importlib.util
 import unittest
 
-from isc_placement import _deadlock, Model, check, check_sequence, order
+from isc_placement import _deadlock, blocked, Model, check, check_sequence, order
 from test_policies import hosts, vm
 
 
@@ -94,9 +94,20 @@ class Limits(unittest.TestCase):
         r = check(s, plan)
         self.assertEqual({w: (x["a"]["ram"], x["b"]["ram"]) for w, x in r["loads_by_split"].items()},
                          dict(equal=("6", "6"), proportional=("8", "4")))
+        s["vms"]["extra"] = vm(1, eligible=["a"], optional=True)
+        self.assertEqual(blocked(s, plan)["extra"]["a"], "ram capacity with proportional shares")
         s["hosts"] = hosts(a=8, b=5, c=7)
         with self.assertRaisesRegex(ValueError, "b: ram capacity with equal shares"):
             check(s, plan)
+
+    def test_removal_limit_precedes_product(self):
+        from isc_placement.solve import Search
+        from unittest.mock import patch
+        s = dict(hosts=hosts(a=100), pools=dict(s=dict(remove=15, redistribute="proportional")),
+                 vms={str(i): vm(1, "a") for i in range(30)})
+        with patch("isc_placement.solve.product", side_effect=AssertionError("eager enumeration")):
+            with self.assertRaisesRegex(ValueError, "over 500"):
+                Search(Model(s))
 
     def test_smallest_conflict(self):
         s = dict(hosts=hosts(a=10, b=10, c=50), vms=dict(
@@ -109,6 +120,18 @@ class Limits(unittest.TestCase):
 
 @unittest.skipUnless(importlib.util.find_spec("ortools"), "requires solve extra")
 class Search(unittest.TestCase):
+    def test_proportional_shortage(self):
+        from isc_placement.solve import propose, shortage
+        from isc_placement.certify import certify
+        s = dict(hosts=hosts(a=2, b=80), pools=dict(s=dict(remove=1, redistribute="proportional")),
+                 vms=dict(x=vm(1, "a", ["a"]), y=vm(9, "a", ["a"]), z=vm(50, "b", ["b"])))
+        # Dropping x would overload a, but dropping y leaves a load of 20/17.
+        witness = dict(assign=dict(x="a", z="b"), retired=[], removed=["y"])
+        self.assertEqual(check(s, witness)["loads"]["a"]["ram"], "20/17")
+        self.assertIsNone(shortage(s))
+        self.assertNotEqual(certify(s)["status"], "infeasible")
+        self.assertEqual(propose(s)["plan"], witness)
+
     def test_ties_place_the_most(self):
         from isc_placement.solve import propose
         s = dict(hosts=hosts(a=6), vms=dict(big=vm(6, optional=True), x=vm(3, optional=True), y=vm(3, optional=True)))

@@ -1,7 +1,7 @@
 """CP-SAT is an untrusted proposer. Each returned witness passes check()."""
 from fractions import Fraction
-from itertools import combinations, islice, product
-from math import gcd, isfinite, lcm
+from itertools import combinations, product
+from math import comb, gcd, isfinite, lcm
 from time import monotonic
 from . import Model, blocked, changed, check, digest, _order, require
 
@@ -15,26 +15,38 @@ def shortage(snapshot):
     m = Model(snapshot)
     for pool in sorted({tuple(m.hosts)} | {tuple(a) for a in m.allowed.values()}):
         forced = [v for v in m.vms if v not in m.optional and set(m.allowed[v]).issubset(pool)]
-        # Members of a shrinking pool are alike, so leave out as many as may be removed.
-        for k, placed in m.pools.values():
-            gone = [v for v in forced if v in placed][:k]
-            forced = [v for v in forced if v not in gone]
+        def survivors(resource=None):
+            # For a lower bound, grant every pool its most helpful removals
+            # inside this set. Proportional-only survivors can only grow.
+            # Different resources may need different optimistic choices.
+            gone = set()
+            for k, placed in m.pools.values():
+                candidates = set(placed).intersection(forced)
+                if resource is not None:
+                    candidates = sorted(candidates, key=lambda v: (-m.demand[v][resource], v))
+                else:
+                    candidates = sorted(candidates)
+                gone.update(candidates[:k])
+            return [v for v in forced if v not in gone]
+
+        counted = survivors()
         slots = min(len(pool), len(m.hosts) - m.retire)
         for service in sorted(m.caps):
-            vs = [v for v in forced if m.service[v] == service]
+            vs = [v for v in counted if m.service[v] == service]
             available = sum(sorted((m.slots(h, service) for h in pool), reverse=True)[:slots])
             if len(vs) > available:
                 return dict(kind="service", service=service, hosts=list(pool), vms=vs,
                             need=len(vs), available=available)
         for r in m.resources:
             available = sum(sorted((m.limit[h][r] for h in pool), reverse=True)[:slots])
-            need = sum(m.demand[v][r] for v in forced)
+            vs = survivors(r) if m.proportional else counted
+            need = sum(m.demand[v][r] for v in vs)
             if need > available:
-                return dict(kind="capacity", resource=r, hosts=list(pool), vms=forced,
+                return dict(kind="capacity", resource=r, hosts=list(pool), vms=vs,
                             need=str(need), available=str(available))
-        if forced and not slots:
-            return dict(kind="no_destination", hosts=list(pool), vms=forced,
-                        need=len(forced), available=0)
+        if counted and not slots:
+            return dict(kind="no_destination", hosts=list(pool), vms=counted,
+                        need=len(counted), available=0)
     return None
 
 
@@ -82,11 +94,16 @@ class Search:
         pools = self.m.proportional
         if not pools:
             return []
-        every = product(*(combinations(self.m.pools[s][1], self.m.pools[s][0]) for s in pools))
-        found = list(islice(every, REMOVALS+1))
-        require(len(found) <= REMOVALS, f"over {REMOVALS} ways to remove members of proportional pools")
+        # product() exhausts its input iterators before yielding even one tuple.
+        count = 1
+        choices = []
+        for s in pools:
+            k, placed = self.m.pools[s]
+            count *= comb(len(placed), k)
+            require(count <= REMOVALS, f"over {REMOVALS} ways to remove members of proportional pools")
+            choices.append(combinations(placed, k))
         rows = []
-        for groups in found:
+        for groups in product(*choices):
             gone = {v for vs in groups for v in vs}
             shares = [self.m.shares(s, gone) for s in pools]
             if None not in shares:
