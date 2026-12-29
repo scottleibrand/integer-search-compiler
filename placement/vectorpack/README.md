@@ -1,5 +1,7 @@
 # Larger public packing certificates
 
+[Combined report including 20-item cases](REPORT.md) · [Reference optima and bounds](reference.csv)
+
 [Per-instance bounds](bounds.csv) · [Arc-flow control](arcflow.csv) · [Replay evidence](results.json)
 
 The two pinned benchmark tables have 704 rows with more than 20 items and
