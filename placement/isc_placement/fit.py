@@ -84,9 +84,17 @@ def fit(snapshot, vm, seconds=20, *, direct=False, **options):
 
 
 def fit_many(snapshot, requests, seconds=20, **options):
-    """fit() for each request {name: VM}, on its own. seconds applies to each. Return the results and how many had each verdict."""
+    """fit() for each request {name: VM}, on its own, or how_many() if it has a count. seconds applies to each. Return the results and how many had each verdict."""
     require(type(requests) is dict and requests, "no requests")
-    rows = {k: fit(snapshot, vm, seconds, **options) for k, vm in requests.items()}
+    rows = {}
+    for k, vm in requests.items():
+        if type(vm) is dict and "count" in vm:
+            from .several import how_many
+            require(not options.get("direct"), "a count does not go with direct")
+            rows[k] = how_many(snapshot, {x: y for x, y in vm.items() if x != "count"}, vm["count"], seconds,
+                               **{x: y for x, y in options.items() if x != "direct"})
+        else:
+            rows[k] = fit(snapshot, vm, seconds, **options)
     counts = {}
     for row in rows.values():
         counts[row["verdict"]] = counts.get(row["verdict"], 0)+1
@@ -95,6 +103,9 @@ def fit_many(snapshot, requests, seconds=20, **options):
 
 def sources(snapshot, vm, result):
     """Lean files that show the verdict: that the plan works, or that there is none. Empty if Lean cannot show it."""
+    if "count" in vm:
+        from .several import sources as counted
+        return counted(snapshot, {k: x for k, x in vm.items() if k != "count"}, result)
     from .proof import detour_replay, replay, unordered
     from .series import at_steps, replays, timed
     part, _ = asked(snapshot, vm)

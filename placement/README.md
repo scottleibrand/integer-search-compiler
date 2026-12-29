@@ -378,6 +378,27 @@ Every other VM needs a current host, and the current placement may not break a r
 All limits count, with time series at every step. A `balance` does not affect which moves are made, and `retire` and `pools` are not supported.
 With `--lean` each verdict gets Lean files where Lean can show it: always for a plan, and for the others if a short proof is found.
 
+### How many fit, and how many new hosts?
+
+Give a request of `--fit` a `count` to ask how many copies fit, in one run: `{"service": "k8s", "demand": {...}, "count": 5}`. In Python it is
+`how_many(snapshot, vm, 5)` in `isc_placement.several`. `now` fit as things stand, and `rows` has the moves and a plan for each number above that, up to
+`most`. No more than `at_most` can fit. If the two are equal then `proven` is true, and `reason` says what is short. The `verdict` can also be `some_fit`.
+
+`--new-hosts FILE`, or `new_hosts(snapshot, requests, host)`, finds the fewest new hosts with which every request fits. The file is
+
+```json
+{"host": {"capacity": {"cpu": 128, "ram": 512}},
+ "requests": {"k8s": {"service": "k8s", "demand": {"cpu": 16, "ram": 128}, "count": 8}}}
+```
+
+It returns the number of `hosts`, with a plan. No fewer than `at_least` can do. VMs that are there already may move, also to the new hosts, which can save a host. Set `max_moves`
+to 0 in the snapshot to see the number without that. A VM with an `eligible` list does not use the new hosts, except a request that lists `"new"`.
+If the snapshot has `end_limits`, `arrival_limits` or `domains`, `host` has to say what they are for a new host. An explicit `hosts` list in
+`host_failure` gets the new ones too. The answer is only as good as the list of VMs to come.
+
+Both ignore a `balance`, and neither supports `retire` or `pools`. With `--lean` the plan gets a proof, and so does the claim that one more VM, or one host less, is
+impossible, if a short one is found.
+
 ### How many hosts can be switched off?
 
 `--spare`, or `spare(snapshot)` in `isc_placement.spare`, looks for the most hosts that can be emptied. It returns how many (`hosts`), which (`retired`), and the
