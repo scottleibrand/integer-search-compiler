@@ -550,7 +550,14 @@ def contradiction(snapshot):
             continue         # No usable prices, or too many combinations.
         if found["status"] == "infeasible":
             return found
-    return None
+    # Last, split cases over destinations. replay() turns the same search into a Lean proof.
+    from .proof import numbers
+    from .refute import script
+    items = script(numbers(snapshot, m), budget=50_000, seconds=1)
+    if items is None:
+        return None
+    return dict(schema=1, snapshot_sha256=digest(snapshot), status="infeasible",
+                contradiction=dict(kind="case_split", steps=len(items)))
 
 
 def propose_many(snapshot, limit=20, seconds=5, **options):

@@ -222,7 +222,7 @@ def run(rng, cases, many=20):
 class Oracle(unittest.TestCase):
     def test_options(self):
         seen = run(Random(21), 150)
-        for kind in ("feasible", "infeasible", "infeasible_unverified", "unplaced", "pool", "relaxed"):
+        for kind in ("feasible", "infeasible", "additional_certificate", "unplaced", "pool", "relaxed"):
             self.assertIn(kind, seen)
 
 

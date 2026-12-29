@@ -66,6 +66,26 @@ and actual Python/C++ execution are trusted or tested. A successful replay
 of sampled inputs adds differential evidence only. Other routes inherit
 their existing mathematical guarantees. [Usage and limits](examples/runtime/README.md).
 
+## Placement plans
+
+The [placement checker](placement/README.md#optional-lean-replay) has its own
+proofs, all on Lean's standard library.
+
+| Model | What Lean establishes | Evidence specific to a snapshot |
+|---|---|---|
+| [Placement](placement/isc_placement/Placement.lean) | The executable checker accepts exactly the plans that satisfy every final-state rule with the stated moves, cost and peak | One plan, with its explicit steps if given |
+| [Refute](placement/isc_placement/Refute.lean) | An accepted script rules out every destination and every choice of retired hosts | One script for the whole snapshot |
+| [Bounds](placement/isc_placement/Bounds.lean) | A threshold bounds the weight of any set of retired hosts from below | Resident and forced weights supplied by Python |
+| [Packing](placement/isc_placement/Packing.lean) | Item prices bound the number of identical hosts from below | Prices and normalized demands |
+| [Components](placement/Components.lean) | Independent groups of moves can be ordered separately | None. The Python partition is trusted |
+
+The first two share one numeric translation of the snapshot, which remains
+trusted together with JSON parsing. Not covered by Lean: that a returned plan
+has the least cost or peak, that no direct move order exists, the minimum
+relaxation from `--explain`, and the destination elimination in
+[certify](placement/isc_placement/certify.py). Those rely on CP-SAT or Python
+and are compared with exhaustive enumeration in the tests.
+
 ## Shared weighted counts
 
 [Weighted.lean](finite/Weighted.lean) proves that each nonnegative vector

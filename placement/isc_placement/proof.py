@@ -3,6 +3,7 @@ from fractions import Fraction
 from math import lcm
 from pathlib import Path
 from . import Model, check, digest, require
+from .refute import script
 from .solve import shortage
 
 
@@ -10,13 +11,104 @@ def array(xs):
     return "[" + ",".join(map(str, xs)) + "]"
 
 
+def flag(b):
+    return str(b).lower()
+
+
+def numbers(snapshot, m=None):
+    """The snapshot as the numeric Case that Lean reads, before any plan is chosen."""
+    m = m or Model(snapshot)
+    hid = {h: i+1 for i, h in enumerate(sorted(m.capacity))}
+    vid = {v: i for i, v in enumerate(m.vms)}
+    services = sorted(m.caps)
+    pools = {k: i+1 for i, k in enumerate(sorted(m.pools))}
+    rows = [*m.capacity.values(), *m.before.values(), *m.demand.values()]
+    unit = {r: lcm(*(row[r].denominator for row in rows)) for r in m.resources}
+
+    def quantities(v, table):
+        return ([int(table[v][r]*unit[r]) for r in m.resources] +
+                [int(m.service[v] == k) for k in services])
+
+    jobs = [dict(src=hid.get(m.current[v], 0),
+                 allowed=[hid[h] for h in sorted(snapshot["vms"][v].get("eligible", m.capacity))],
+                 before=quantities(v, m.before), after=quantities(v, m.demand), cost=m.cost[v],
+                 optional=v in m.optional, pool=pools.get(m.service[v], 0)) for v in m.vms]
+    limits = []
+    for h in m.hosts:
+        for i, r in enumerate(m.resources):
+            limits.append(dict(host=hid[h], dim=i, cap=int(m.capacity[h][r]*unit[r]), physical=True,
+                               selected=r in m.peak_resources, sticky=r in m.sticky))
+        for i, k in enumerate(services, len(m.resources)):
+            limits.append(dict(host=hid[h], dim=i, cap=m.caps[k], physical=False, selected=False, sticky=False))
+    return dict(hid=hid, vid=vid, online=[hid[h] for h in m.hosts], remove=m.retire, jobs=jobs, limits=limits,
+                apart=[(vid[a], vid[b]) for a, b in m.apart], no_worse=m.no_worse, max_moves=m.max_moves,
+                forbidden=[sorted((vid[v], hid[h]) for v, h in row.items()) for row in m.forbidden],
+                pools=[(i, m.pools[k][0]) for k, i in pools.items()], changed_only=m.changed_only)
+
+
+def sample(c, assign=(), retired=(), trace="none"):
+    """Lean source of a case. assign maps VM numbers to host numbers and defaults to unplaced."""
+    assign = dict(assign)
+    # Long host lists repeat across VMs. Name each once so that Lean reads it once.
+    lists = {}
+
+    def allowed(hs):
+        if len(hs) < 20:
+            return array(hs)
+        return lists.setdefault(tuple(hs), f"hosts{len(lists)}")
+    jobs = array(f'⟨{x["src"]},{assign.get(i, 0)},{allowed(x["allowed"])},{array(x["before"])},'
+                 f'{array(x["after"])},{x["cost"]},{flag(x["optional"])},{x["pool"]}⟩'
+                 for i, x in enumerate(c["jobs"]))
+    limits = array(f'⟨{l["host"]},{l["dim"]},{l["cap"]},{flag(l["physical"])},{flag(l["selected"])},'
+                   f'{flag(l["sticky"])}⟩' for l in c["limits"])
+
+    def pairs(xs):
+        return array(f"({a},{b})" for a, b in xs)
+    budget = "none" if c["max_moves"] is None else f'some {c["max_moves"]}'
+    shared = "".join(f"def {k} : List Nat := {array(hs)}\n" for hs, k in lists.items())
+    return shared + f"""def sample : Case :=
+  ⟨{array(c["online"])},{array(retired)},{c["remove"]},
+   {jobs}, {pairs(c["apart"])}, {limits},
+   {flag(c["no_worse"])}, {budget}, {array(map(pairs, c["forbidden"]))}, {array(f"⟨{i},{n}⟩" for i, n in c["pools"])}, {flag(c["changed_only"])}, {trace}⟩
+"""
+
+
+def refutation(snapshot, *, budget=200_000, seconds=5):
+    """Lean source proving that no final assignment exists, or None if the search found no proof."""
+    c = numbers(snapshot)
+    items = script(c, budget=budget, seconds=seconds)
+    if items is None:
+        return None
+    here = Path(__file__)
+    return (here.with_name("Placement.lean").read_text(encoding="utf-8") +
+            here.with_name("Refute.lean").read_text(encoding="utf-8") + f"""
+open Placement
+set_option maxRecDepth 100000
+set_option maxHeartbeats 4000000
+-- snapshot {digest(snapshot)}
+{sample(c)}def script : List Item :=
+  {array(items)}
+theorem impossible : NoPlan sample := no_plan (script := script) (by decide +kernel)
+#print axioms impossible
+""")
+
+
 def replay(snapshot, plan=None):
     m = Model(snapshot)
+    if plan is None:
+        full = refutation(snapshot)
+        if full:
+            return full
     pre = Path(__file__).with_name("Placement.lean").read_text(encoding="utf-8")
-    pre += "\nopen Placement\n-- snapshot " + digest(snapshot) + "\n"
+    pre += "\nopen Placement\nset_option maxRecDepth 100000\nset_option maxHeartbeats 4000000\n-- snapshot " + digest(snapshot) + "\n"
     if plan is None:
         c = shortage(snapshot)
-        require(c, "no supported shortage witness")
+        if not c:
+            from .packing import replay as packing_replay
+            from .solve import contradiction
+            found = contradiction(snapshot)
+            require(found and "weights" in found, "no proof found that every plan fails")
+            return packing_replay(snapshot, found)
         count = min(len(c["hosts"]), len(m.hosts)-m.retire)
         if c["kind"] == "capacity":
             caps = sorted((m.limit[h][c["resource"]] for h in c["hosts"]),
@@ -36,37 +128,8 @@ def replay(snapshot, plan=None):
 """
     receipt = check(snapshot, plan)
     pre += "-- plan " + digest(plan) + "\n"
-    hid = {h:i+1 for i,h in enumerate(sorted(m.capacity))}
-    vid = {v:i for i,v in enumerate(m.vms)}
-    services = sorted(m.caps)
-    pools = {k:i+1 for i,k in enumerate(sorted(m.pools))}
-    rows = [*m.capacity.values(), *m.before.values(), *m.demand.values()]
-    unit = {r:lcm(*(row[r].denominator for row in rows)) for r in m.resources}
-
-    def flag(b):
-        return str(b).lower()
-
-    def quantities(v, table):
-        values = [int(table[v][r]*unit[r]) for r in m.resources]
-        values.extend(int(m.service[v] == k) for k in services)
-        return array(values)
-
-    jobs, limits = [], []
-    for v in m.vms:
-        src, dst = hid.get(m.current[v], 0), hid.get(plan["assign"].get(v), 0)
-        allowed = sorted(snapshot["vms"][v].get("eligible", m.capacity))
-        jobs.append(f"⟨{src},{dst},{array(map(hid.get,allowed))},{quantities(v,m.before)},"
-                    f"{quantities(v,m.demand)},{m.cost[v]},{flag(v in m.optional)},{pools.get(m.service[v],0)}⟩")
-    for h in m.hosts:
-        for i,r in enumerate(m.resources):
-            limits.append(f"⟨{hid[h]},{i},{int(m.capacity[h][r]*unit[r])},true,"
-                          f"{flag(r in m.peak_resources)},{flag(r in m.sticky)}⟩")
-        for i,k in enumerate(services, len(m.resources)):
-            limits.append(f"⟨{hid[h]},{i},{m.caps[k]},false,false,false⟩")
-    apart = array(f"({vid[a]},{vid[b]})" for a,b in m.apart)
-    blocked = array(array(f"({vid[v]},{hid[h]})" for v,h in sorted(row.items())) for row in m.forbidden)
-    groups = array(f"⟨{i},{m.pools[k][0]}⟩" for k,i in pools.items())
-    budget = "none" if m.max_moves is None else f"some {m.max_moves}"
+    c = numbers(snapshot, m)
+    hid, vid = c["hid"], c["vid"]
     trace = "none"
     if "steps" in plan:
         ops = []
@@ -79,11 +142,8 @@ def replay(snapshot, plan=None):
         trace = f'some ⟨{array(ops)},{receipt["sequence_moves"]},{receipt["sequence_cost"]}⟩'
     peak = Fraction(receipt["peak"])
     score = f'{receipt["moves"]} {peak.numerator} {peak.denominator} {receipt.get("cost", receipt["moves"])}'
-    return pre + f"""def sample : Case :=
-  ⟨{array(map(hid.get,m.hosts))},{array(map(hid.get,plan["retired"]))},{m.retire},
-   {array(jobs)}, {apart}, {array(limits)},
-   {flag(m.no_worse)}, {budget}, {blocked}, {groups}, {flag(m.changed_only)}, {trace}⟩
-theorem verified : ∃ s, finish sample = some s ∧ Fits sample s ∧ Score sample s {score} :=
+    case = sample(c, {vid[v]: hid[h] for v, h in plan["assign"].items()}, map(hid.get, plan["retired"]), trace)
+    return pre + case + f"""theorem verified : ∃ s, finish sample = some s ∧ Fits sample s ∧ Score sample s {score} :=
   (accept_iff sample {score}).mp (by decide +kernel)
 #print axioms verified
 """

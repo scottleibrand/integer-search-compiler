@@ -8,7 +8,11 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parent
 STD = ['kernels/Family','kernels/Bounds','finite/Coverage','finite/Incremental','finite/Grid','finite/Batch','finite/Scatter','finite/Optimum',
        'finite/Elimination','finite/Dependencies','finite/Grouping','finite/Packed','finite/Ranges','finite/Cnf',
-       'loops/Reciprocal','loops/Variable','finite/Pairs','finite/RankTail','finite/Word','finite/Weighted','isc/Statistics','isc/Sweep','isc/Multisets','isc/Bridge','pilot/Carry']
+       'loops/Reciprocal','loops/Variable','finite/Pairs','finite/RankTail','finite/Word','finite/Weighted','isc/Statistics','isc/Sweep','isc/Multisets','isc/Bridge','pilot/Carry',
+       'isc/Emit','isc/Runtime','placement/Components','placement/isc_placement/Bounds','placement/isc_placement/Packing',
+       'placement/isc_placement/Placement']
+# Files that continue another one. Certificates paste them together the same way.
+JOINED = [('placement/isc_placement/Placement','placement/isc_placement/Refute')]
 
 
 def runner(lean, env):
@@ -63,6 +67,11 @@ def check(lean, mathlib=None, tests=False, repo=None):
         for name in STD+(['Parametric','Products','Likelihood','Projection','loops/Scan','finite/Period'] if mathlib else []):
             print('Checking',name,flush=True)
             run(name+'.lean',tmp/(name+'.olean'))
+        for names in JOINED:
+            print('Checking',' + '.join(names),flush=True)
+            path = tmp/'Joined.lean'
+            path.write_text(''.join((ROOT/(n+'.lean')).read_text() for n in names))
+            run(path)
         if not mathlib:
             print('Mathlib checks skipped. Supply --mathlib to include them.')
         if tests or repo:

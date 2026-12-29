@@ -204,7 +204,7 @@ hosts with two resources and 40 capped services:
 | Status | Meaning |
 | --- | --- |
 | feasible | A witness passed the independent Python check. Solver status and bounds are advisory. OPTIMAL covers every goal, up to rounding if `peak_exact` is false. |
-| infeasible | No plan exists, shown without trusting CP-SAT. `shortage` names a pool of VMs that even the largest possible capacities or service slots cannot hold. Otherwise `certificate` holds [independent evidence](#independent-bounds-and-certificates) or a [weighted host count](#weighted-host-count-certificates). |
+| infeasible | No plan exists, shown without trusting CP-SAT. `shortage` names a pool of VMs that even the largest possible capacities or service slots cannot hold. Otherwise `certificate` holds a [case split](#when-no-plan-exists), [independent evidence](#independent-bounds-and-certificates) or a [weighted host count](#weighted-host-count-certificates). |
 | infeasible_unverified | CP-SAT proved that no plan exists, but none of the independent checks could confirm it. `reason` is "no executable order" if plans exist and none has a direct order. |
 | unknown | Time ran out before an answer. Try longer. |
 
@@ -252,8 +252,9 @@ the forced sets and weights and checks the other inequalities, including
 destination elimination. An early contradiction can precede the retirement
 calculation, in which case omit `--lean`.
 
-On 1,500 synthetic snapshots, 684 already had shortage witnesses. The
-checker independently explained 164 of 198 further solver-only failures.
+On 1,500 synthetic snapshots, 684 already had shortage witnesses. This
+checker explained 164 of 198 further solver-only failures. The [case split
+below](#when-no-plan-exists) proves all 198.
 Of 618 feasible plans it established minimum cost for 570 and the full
 objective for 131. Reproduce with OR-Tools 9.15 and assertions enabled.
 The test enumerates every feasible final assignment and checks all bounds.
@@ -290,11 +291,32 @@ assignment. Without steps it checks only the final placement. It verifies the
 selected peak, not the additional `overall_peak` diagnostic. See
 [altered-plan tests](test_replay.py) for examples rejected by the kernel.
 
-Shortage replay proves that the supplied total cannot fit the supplied
-vector of upper bounds. Python is trusted to extract the pool, translate
-resource units, construct complete rows and service dimensions, assign IDs
-and attach hashes. Lean does not verify JSON parsing, CP-SAT, global
-optimality, or that the input captures the operator's intended constraints.
+### When no plan exists
+
+Without a plan, `--lean` proves `NoPlan` for the entire snapshot. For every
+choice of destinations, omitted VMs, removed pool members and retired hosts,
+the same `Fits` rules used for plan replay fail. [Refute.lean](isc_placement/Refute.lean)
+checks a script of case splits. Each branch ends in one conflict: a host
+limit, an apart pair, a forbidden combination, a pool size, too few hosts,
+too many retained loads, the move limit, or total demand for a set of hosts.
+The [search](isc_placement/refute.py) that writes the script is untrusted and
+drops VMs that play no part in the conflict. [Tests](test_refute.py) require
+Lean to reject each script after a limit is relaxed or a step is removed.
+
+This proves that no final assignment exists. It says nothing about whether
+a direct move order exists for some assignment, so "no executable order"
+remains unverified. If the search runs out of steps, replay falls back to a
+narrower statement about one pool. A shortage replay proves that the supplied
+total cannot fit the supplied vector of upper bounds, and a weighted replay
+proves a host count for the relaxed problem. The theorem name shows which
+you have: `impossible`, `impossibleDistribution` or `hostBound`.
+
+Python is trusted to translate the snapshot, including resource units, the
+equal shares of a shrinking pool, complete rows, service dimensions, IDs and
+hashes. Lean does not verify JSON parsing, CP-SAT, global optimality, or that
+the input captures the operator's intended constraints. On one four-core
+Linux guest with Lean 4.35.0, synthetic refutations of 600 and 1,200 VMs took
+10 to 71 seconds to check.
 Large replays may hit kernel resource limits. Treat a failed replay as
 unverified. Generated Lean files contain private numeric inventory data.
 

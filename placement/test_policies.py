@@ -165,7 +165,7 @@ class Solve(unittest.TestCase):
             big=vm(5, "a", move_cost=1000), small=vm(5, "a", move_cost=10), new=vm(5, eligible=["a"])))
         r = propose(s)
         self.assertEqual((r["plan"]["assign"]["small"], r["receipt"]["cost"]), ("b", 10))
-        self.assertEqual(propose(s | dict(max_moves=0))["status"], "infeasible_unverified")
+        self.assertEqual(propose(s | dict(max_moves=0))["status"], "infeasible")
 
     def test_balance(self):
         s = dict(hosts=hosts(a=10, b=10, c=10), vms=dict(x=vm(10, "a", ["a"]), y=vm(6, "b", ["b"]), new=vm(3)))
