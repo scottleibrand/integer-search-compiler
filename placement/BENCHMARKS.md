@@ -1,5 +1,7 @@
 # Checking minimum host counts on public vector packing instances
 
+See also [the larger sweep](vectorpack/README.md) for cases up to 500 items.
+
 **Nine gaps closed in the published tables.** For nine of the ten 20-item,
 10-resource New class 6 instances, the best published heuristic used one more
 bin than the listed lower bound. We verified that each of those extra bins is
