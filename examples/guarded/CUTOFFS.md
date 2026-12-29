@@ -152,3 +152,23 @@ They still take 28.05 and 12.85 ms warm, versus 0.61 and 0.30 ms rebuilding
 native prefixes. Keep those native routes where performance dominates.
 These timings cover cutoff selection only. They exclude data ranking,
 sorting pairwise differences and computing complete intervals.
+
+## Changing sizes and less common budgets
+
+Run `python3 -m examples.guarded.cutoff_mix` for a
+[stronger Python control](cutoff_mix.py). It caches a continuous quantile
+by short dimension and divisor, checks both neighboring counts using the
+Python sum plan, and falls back to integer bisection on a miss. The Python
+control has no Lean proof. Each route receives the same precomputed
+integer budgets. Python plan construction, worker transport and response
+decoding are timed. Only the explicit final-answer cache sees duplicate
+requests.
+
+All 3,100 jobs agreed in the [recorded run](cutoff-mix.txt), including
+warm-up. The batched worker beat Python bisection in nine of ten mixes.
+Python prediction beat the batch worker in seven, including all five
+mixes of uncommon divisors. At m = 8 near n = one billion, with divisor
+200, the batch worker took 110 µs per query and Python prediction took
+115 µs. With mixed divisors those figures were 526 and 283 µs.
+Small differences can change with scheduling. Benchmark on the intended
+mix and keep final-answer caching for identical requests.
