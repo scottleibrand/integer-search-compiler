@@ -186,6 +186,41 @@ and tests. Claude Code extended the model and solver in
 [PR #3](https://github.com/scottleibrand/integer-search-compiler/pull/3).
 OpenAI Codex reviewed the changes and added further checks.
 
+### Temporary stops
+
+Two VMs may each need the room that the other one takes. With `propose(..., extra_moves=2)`
+(CLI `--executable --extra-moves 2`), a VM may stop at another host on the way if the layout has
+no direct order. The stops may add up to that many moves. A stop on the way to another
+host adds one. A VM that would otherwise stay adds two, as it leaves and comes back.
+
+Every step still has to meet every limit, and a VM only stops where it is eligible. So it could
+stay there if the plan ended early. `forbidden_assignments` covers the end of the
+plan alone, and a stop can be on a host that it lists. Extra moves count toward `max_moves` and
+`max_moves_by_service`. The planner uses a layout with stops only if it places more VMs or
+costs less in total, extra moves included, than the best plan without. It adds to the result:
+
+* `temporary`: each stop with its `vm` and `host`, and the numbers of the steps where it `arrives` and `leaves`
+* `extra_moves`: how many moves the stops add
+* `fewest_extra_moves`: whether the search ruled out fewer for this layout, with one stop per VM
+
+`detour(snapshot, plan, extra, seconds)` in `isc_placement.detours` finds the steps for a layout of your
+own. If the plan makes one extra move, `--lean` also proves that no order of single
+moves carries out the same layout without one. The claim for more extra moves rests on the
+search. [Tests](test_detours.py) compare it with every possible walk on small fleets.
+
+### Exchanges that cool busy hosts
+
+Moves between hosts are planned together, so exchanges among three or more hosts need no option.
+Suppose a VM needs more memory on a busy host. Enter its new demand and list only its
+current host as eligible. If hosts run above your usual CPU limit, `no_worse` lets nothing onto
+them that uses CPU. To allow exchanges that leave a host no busier, keep the default
+`"existing_violations": "forbid"` and set that host's CPU capacity to its present load, or
+lower to require relief. Then a small VM can arrive once a larger one has left. The other
+hosts keep the usual limit. With `"objective": {"peak_resources": ["cpu"], "peak_over":
+"changed_hosts"}`, ties in move cost go to the plan with the lowest load over capacity among the
+hosts it touches. Give every VM `"move_cost": 0` and set `max_moves` to put that first.
+Loads add up as if all peaks came at once.
+
 ## Nightly batches
 
 `nightly(snapshot, plan, spec)` in `isc_placement.nights` splits a plan into nights that
@@ -217,10 +252,10 @@ and the state beats the previous stop on the first of these that differs:
 have to go together, because stopping between them would leave you no better off, are
 listed in `together`, as in `[[2, 3]]`.
 
-The search tries every direct order of the moves. It wants as few nights as possible
+The search tries every order of the steps that keeps each VM's own steps in order. It wants as few nights as possible
 that need another one after them, and then as few nights as possible. `fewest` says
 whether it finished. If not, you get the best split found in `seconds` (default 10). A plan
-with swaps or several moves of one VM keeps the order of its `steps`. A sudden loss
+with swaps keeps the order of its `steps`. A night can end with a VM at a [temporary stop](#temporary-stops). A sudden loss
 of capacity between nights is not foreseen, so take a new snapshot and plan again before
 each night. Moves run one at a time, so two VMs of a redundant pair never move together,
 except in a swap. Plan each site on its own if sites run in parallel. Bandwidth is not modeled.

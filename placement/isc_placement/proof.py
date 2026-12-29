@@ -5,7 +5,7 @@ from math import comb, lcm, prod
 from pathlib import Path
 from time import monotonic
 from . import Model, check, digest, require
-from .optimal import NO_ORDER, bound, goals
+from .optimal import NO_ORDER, Bounder, bound, goals
 from .refute import script
 from .solve import shortage
 
@@ -548,6 +548,31 @@ def replay(snapshot, plan=None, *, final=False):
 #print axioms {theorem}
 """
     return out
+
+
+def detour_replay(snapshot, plan):
+    """Return (Lean source, whether the moves are proved fewest) for a plan with temporary stops.
+
+    The source replays the plan. If it makes one move more than the direct moves, it
+    also proves that no order of single moves gets by without an extra one.
+    """
+    source, receipt, m = replay(snapshot, plan), check(snapshot, plan), Model(snapshot)
+    n = receipt["moves"]
+    if "steps" not in plan or any("swap" in step for step in plan["steps"]) or receipt["sequence_moves"] != n+1:
+        return source, "steps" in plan and receipt["sequence_moves"] == n
+    c = numbers(snapshot, m)
+    r = Bounder(c, NO_ORDER, 0, float("inf"))
+    r.at = {c["vid"][v]: c["hid"][h] for v, h in plan["assign"].items()}
+    found = r.deadlock() or r.leaf()
+    if found is None:
+        return source, False
+    text, facts = found
+    end = array(c["hid"][h] for h in plan["retired"])
+    return (library(*SEARCH, "Optimal", "Detour") + source[len(library(*CORE)):] + sample(c, name="idle") +
+            f"""theorem longer : fleet.Longer final {end} {n} :=
+  Snapshot.longer {array(c["units"])} idle {pairs(sorted(facts))} {text.split(" ", 1)[1]} (by decide +kernel) (by kernel_rfl) (by decide +kernel)
+#print axioms longer
+"""), True
 
 
 def nights_replay(snapshot, result, spec):

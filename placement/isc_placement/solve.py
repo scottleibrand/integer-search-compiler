@@ -7,6 +7,7 @@ from math import comb, gcd, isfinite, lcm
 from random import Random
 from time import monotonic
 from . import Model, State, blocked, changed, check, digest, _order, require, run_steps
+from .detours import _detour
 
 BIG = 2**61
 ROUNDED = 1_000_000
@@ -954,21 +955,26 @@ class Search:
         return hurt, bound
 
 
-def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False, accept=None, _cuts=()):
+def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False, accept=None, extra_moves=0, _cuts=()):
     """Least move cost first, then least peak. Every returned plan passes check().
 
     accept(plan, receipt) can veto a plan by returning False, or by returning
     the part of its assignment that is wrong as {VM: host}, which rules out more.
     Soft limits and callbacks imply executable except for final-only pool checks.
     False tries alternate orders within a bounded search before changing plans.
+    extra_moves allows temporary stops at other hosts that add up to that many
+    moves, for layouts that fit but have no direct order. It implies executable.
+    Such a layout is used only if it places more or costs less in total.
     """
     require(type(seconds) in (int, float) and isfinite(seconds) and seconds >= 0, "bad seconds")
     require(type(workers) is int and workers > 0, "bad workers")
     require(peak_scale is None or (type(peak_scale) is int and peak_scale > 0), "bad peak_scale")
     require(accept is None or callable(accept), "accept must be callable")
-    deadline = monotonic() + seconds
+    require(type(extra_moves) is int and extra_moves >= 0, "bad extra_moves")
+    finish = monotonic() + seconds
+    deadline = finish - seconds/4*bool(extra_moves)
     m = Model(snapshot)
-    executable = executable or bool(m.soft) or (accept is not None and not m.pools)
+    executable = executable or extra_moves > 0 or bool(m.soft) or (accept is not None and not m.pools)
     require(not (executable and m.pools), "neither executable nor soft_limits supports pools")
     result = dict(status="unknown", snapshot_sha256=digest(snapshot))
     cert = shortage(snapshot)
@@ -985,6 +991,7 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
     begun, ordering = monotonic(), 0
     grace = min(0.25, seconds/20)       # A layout found at the last moment still gets a short order search.
     lost = None             # The best plan that fits but for which no order was found.
+    stuck = []              # All of them.
 
     def evaluate(plan):
         verdict = accept(deepcopy(plan), check(snapshot, plan))
@@ -1043,6 +1050,7 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
             if steps is None:
                 count["order"] += 1
                 cuts.append(cut)
+                stuck.append({k: x for k, x in plan.items() if k != "steps"})
                 if lost is None or search.rank(plan) < search.rank(lost):
                     lost = {k: x for k, x in plan.items() if k != "steps"}
                 salvage(plan)
@@ -1157,6 +1165,28 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
         status = "FEASIBLE" if plan else "UNKNOWN"
     if best and (plan is None or search.rank(best) < search.rank(plan)):
         plan, status = best, "FEASIBLE"     # Time ran out before the full search caught up.
+    stops = None
+    if extra_moves and stuck:
+        def total(plan):
+            return search.rank(plan)[0], check(snapshot, plan).get("sequence_cost", search.rank(plan)[1])
+        barred, stuck = [*_cuts, *(cut for cut in cuts if isinstance(cut, _Veto))], sorted(stuck, key=search.rank)
+        while monotonic() < finish:
+            # First the layouts at hand, then all others by cost. One conflict stands for many of
+            # them above, but a stop may help some of those.
+            known = bool(stuck)
+            other = stuck.pop(0) if known else search.run(barred, finish, workers, None)[1]
+            late = other and plan and search.rank(other)[:2] >= total(plan)
+            if other is None or late and not known:
+                break       # Later ones place no more and cost no less.
+            if late or _excluded(other, barred):
+                continue
+            now = monotonic()
+            found, conflict = _detour(snapshot, other, extra_moves, now+max(finish-now, grace)/2)
+            barred.append(conflict or {v: other["assign"].get(v) for v in m.vms})
+            if found:
+                other = other | dict(steps=found["steps"])
+                if (not plan or total(other) < total(plan)) and (accept is None or evaluate(other) is True):
+                    plan, stops, bounds, status = other, found, {}, "FEASIBLE"
     result["solver_status"] = status
     if executable:
         result["seconds"] = dict(layouts=round(monotonic()-begun-ordering, 3), ordering=round(ordering, 3))
@@ -1174,6 +1204,9 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
         result.update(status="feasible", plan=plan, receipt=receipt, solver_bounds=bounds,
                       proven_optimal=status == "OPTIMAL" and search.exact,
                       objectives=search.gaps(plan, receipt, status, bounds))
+        if stops:
+            result.update((k, stops[k]) for k in ("temporary", "extra_moves"))
+            result["fewest_extra_moves"] = stops["fewest"]
         if receipt.get("unplaced"):
             result["blocked"] = blocked(snapshot, plan)
     elif rejected or _cuts:  # Plans exist, so no certificate can.

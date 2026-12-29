@@ -142,7 +142,7 @@ def check_nights(snapshot, plan, spec, nights):
 
 
 class Batches:
-    """Search over the sets of steps done so far. Loads depend only on that set.
+    """Search over the sets of steps done so far. Loads depend only on that set, as each VM's steps keep their order.
 
     A label is a way to reach a set: nights begun, minutes used tonight, joins
     (nights that must not be the last) and the progress at the last stop.
@@ -154,6 +154,11 @@ class Batches:
         touched |= {self.m.current[v] for step in steps for v in movers(step)}
         self.progress = Progress(m, touched & set(m.hosts))
         self.length = [sum(limits.minutes[v] for v in movers(step)) for step in steps]
+        self.first, latest = [], {}     # Earlier steps of the same VM, as a bit set.
+        for i, step in enumerate(steps):
+            self.first.append(sum(1 << j for v in movers(step) for j in latest.get(v, ())))
+            for v in movers(step):
+                latest.setdefault(v, []).append(i)
         self.done, self.back, self.at = [], {}, 0       # Steps applied to state, how to reverse them, as a bit set.
         self.fit, self.scores = {}, {}
         self.sums = [0, *accumulate(limits.windows or ())]
@@ -197,7 +202,7 @@ class Batches:
             return [at.bit_length()]
         if at not in self.fit:
             self.go(at)
-            self.fit[at] = [i for i, step in enumerate(self.steps) if not at >> i & 1 and
+            self.fit[at] = [i for i, step in enumerate(self.steps) if not at >> i & 1 and self.first[i] & ~at == 0 and
                             self.state.problem(step["vm"], step["to"]) is None]
         return self.fit[at]
 
@@ -304,8 +309,8 @@ def nightly(snapshot, plan, spec, seconds=10):
     spec has minutes (per move), window (minutes per night, or a list with one
     entry per night), and optionally minutes_by_vm and arrivals_per_host. The
     search orders the moves so that as few nights as possible must be followed
-    by another, then uses as few nights as possible. If the plan has steps with
-    swaps or several moves of one VM, their order is kept.
+    by another, then uses as few nights as possible. If the plan has steps, the moves
+    of one VM keep their order. If they include a swap, all do.
     """
     m = Model(snapshot)
     require(not m.pools, "steps do not support pools")
@@ -315,8 +320,7 @@ def nightly(snapshot, plan, spec, seconds=10):
     if steps is None:
         steps = _order(snapshot, plan, until=until)[0]
         require(steps is not None, "the plan has no direct order, so it needs steps")
-    vs = [v for step in steps for v in movers(step)]
-    free = not any("swap" in step for step in steps) and len(vs) == len(set(vs))
+    free = not any("swap" in step for step in steps)
     result = dict(snapshot_sha256=digest(snapshot), status="infeasible_unverified", fewest=False)
     if not steps:
         return result | dict(status="feasible", fewest=True, nights=[], together=[], plan=receipt, retired=plan["retired"])

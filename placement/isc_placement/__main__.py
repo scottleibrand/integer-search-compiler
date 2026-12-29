@@ -11,6 +11,8 @@ def main():
     p.add_argument("--workers", type=int, default=1)
     p.add_argument("--peak-scale", type=int, help="round utilization up to 1/N (default: exact if it fits)")
     p.add_argument("--executable", action="store_true", help="require an order in which each move fits")
+    p.add_argument("--extra-moves", type=int, default=0, metavar="N",
+                   help="with --executable, allow temporary stops that add up to N moves if there is no direct order")
     p.add_argument("--explain", action="store_true", help="find the fewest limits to raise")
     p.add_argument("--nights", metavar="SPEC", help="split the plan into nights, given a JSON file with minutes and window")
     p.add_argument("--lean", help="write a new Lean replay file")
@@ -41,7 +43,8 @@ def main():
                                  plan=read(args.plan) if args.plan else None)
             else:
                 result = propose(snapshot, args.seconds, workers=args.workers,
-                                 peak_scale=args.peak_scale, executable=args.executable or bool(args.nights))
+                                 peak_scale=args.peak_scale, executable=args.executable or bool(args.nights),
+                                 extra_moves=args.extra_moves)
             plan = result.get("plan")
         if args.nights and plan is not None:
             from .nights import nightly
@@ -63,6 +66,9 @@ def main():
                 source, result["nights"]["proved_fewest"] = nights_replay(snapshot, result["nights"], spec)
             elif (args.executable or args.nights) and plan is None:
                 source = unordered(snapshot)
+            if source is None and result.get("temporary"):
+                from .proof import detour_replay
+                source, result["proved_fewest_moves"] = detour_replay(snapshot, plan)
             if source is None:
                 source = replay(snapshot, plan)
             with open(args.lean, "x", encoding="utf-8") as f:

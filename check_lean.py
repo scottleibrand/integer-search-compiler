@@ -13,7 +13,7 @@ STD = ['kernels/Family','kernels/Bounds','finite/Coverage','finite/Incremental',
        'placement/isc_placement/Placement']
 # Files that continue another one. Certificates paste them together the same way.
 SEARCH = ['placement/isc_placement/'+n for n in ('Placement','Snapshot','Refute','Cover')]
-JOINED = [(*SEARCH,'placement/isc_placement/'+n) for n in ('Optimal','Fewest')] + [(*SEARCH[:2],'placement/isc_placement/Nights')]
+JOINED = [(*SEARCH,'placement/isc_placement/'+n) for n in ('Optimal','Fewest')] + [(*SEARCH,'placement/isc_placement/Optimal','placement/isc_placement/Detour')] + [(*SEARCH[:2],'placement/isc_placement/Nights')]
 
 
 def runner(lean, env):
