@@ -82,7 +82,7 @@ class Refutations(unittest.TestCase):
         for i, (kind, (snapshot, change)) in enumerate(CASES.items()):
             case, other = numbers(snapshot), numbers(snapshot | change)
             items = script(case)
-            good = f"def script : List Item := {array(items)}\n"
+            good = f"def script : List (Item Reason) := {array(items)}\n"
             parts.append(f"""namespace T{i}
 {sample(case)}{good}theorem impossible : NoPlan sample := no_plan (script := script) (by decide +kernel)
 example : refuted sample script.dropLast = false := by decide +kernel
@@ -109,7 +109,7 @@ end Real
         self.assertEqual(run.returncode, 0, run.stdout+run.stderr)
         self.assertNotIn("sorryAx", run.stdout)
         # And a false certificate cannot be forced through the theorem.
-        bad = first.replace("def script : List Item :=\n  [", "def script : List Item :=\n  [.stop (.hosts []),")
+        bad = first.replace("def script : List (Item Reason) :=\n  [", "def script : List (Item Reason) :=\n  [.stop (.hosts []),")
         self.assertNotEqual(bad, first)
         run = lean(bad)
         self.assertNotEqual(run.returncode, 0)

@@ -43,6 +43,14 @@ class Refuter:
                 self.banned.setdefault((v, h), []).append((k, row))
         self.at, self.on = {}, {}
 
+    @staticmethod
+    def stop(reason):
+        return f".stop ({reason})"
+
+    def top(self, k, v):
+        """The most limit k permits once v is on its host, the reason to cite, and facts needed for it."""
+        return self.most[k], f".limit {k}", set()
+
     def clash(self, v, h):
         """A reason v cannot be on h given the current facts, with the other facts it needs."""
         for k, row in self.banned.get((v, h), ()):
@@ -60,18 +68,18 @@ class Refuter:
                     need = 0
                 elif need and self.excused[k] and x["src"] != h:
                     return f".limit {k}", set()
-                room = self.most[k]-base-need
+                most, why, facts = self.top(k, v)
+                room = most-base-need
                 if room < 0:
-                    return f".limit {k}", set()
+                    return why, facts
                 sizes = sorted(((self.jobs[u]["after"][d], u) for u in here
                                 if not l["sticky"] or self.jobs[u]["src"] != h), reverse=True)
                 if sum(s for s, _ in sizes) > room:
-                    facts = set()
                     for s, u in sizes:
                         facts.add((u, h))
                         room -= s
                         if room < 0:
-                            return f".limit {k}", facts
+                            return why, facts
             for k, u in self.partners.get(v, ()):
                 if self.at.get(u) == h and not (c["no_worse"] and x["src"] == h == self.jobs[u]["src"]):
                     return f".apart {k}", {(u, h)}
@@ -174,7 +182,7 @@ class Refuter:
                     dead = {h: self.clash(v, h) for h in opts}
                     live = [h for h in opts if dead[h] is None]
                     if not live:
-                        why = self.join(v, opts, {h: ([f".stop ({r})"], fs) for h, (r, fs) in dead.items()})
+                        why = self.join(v, opts, {h: ([self.stop(r)], fs) for h, (r, fs) in dead.items()})
                         break
                     if len(live) == 1:
                         forced.append((v, opts, dead, live[0]))
@@ -186,7 +194,7 @@ class Refuter:
                     continue
                 found = self.overall()
                 if found:
-                    why = [f".stop ({found[0]})"], found[1]
+                    why = [self.stop(found[0])], found[1]
                 elif best is None or not search:
                     return None
                 else:
@@ -194,7 +202,7 @@ class Refuter:
                     kids = {}
                     for h in opts:
                         if dead[h]:
-                            kids[h] = [f".stop ({dead[h][0]})"], dead[h][1]
+                            kids[h] = [self.stop(dead[h][0])], dead[h][1]
                             continue
                         self.put(v, h)
                         try:
@@ -212,7 +220,7 @@ class Refuter:
                 v, opts, dead, h = forced.pop()
                 self.take(v)
                 if (v, h) in why[1]:
-                    kids = {g: ([f".stop ({r[0]})"], r[1]) for g, r in dead.items() if r}
+                    kids = {g: ([self.stop(r[0])], r[1]) for g, r in dead.items() if r}
                     kids[h] = why[0], why[1]-{(v, h)}
                     why = self.join(v, opts, kids)
             return why

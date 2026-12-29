@@ -210,6 +210,140 @@ theorem accept_iff (c : Case) (m n d w : Nat) :
     | false => exact Or.inl rfl
     | true => exact Or.inr (f l hl e)
 
+theorem sum_filter {α : Type} (xs : List α) (p : α → Bool) (h : α → Nat) :
+    ((xs.filter p).map h).sum = (xs.map fun x => if p x then h x else 0).sum := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => cases e : p x <;> simp [e, ih]
+
+/-! `accept` rescans every VM for every limit. `quick` adds up each host's VMs
+once, then reads all of that host's limits. It proves the same statement. -/
+
+def plus : List Nat → List Nat → List Nat
+  | [], ys => ys
+  | xs, [] => xs
+  | x::xs, y::ys => (x+y) :: plus xs ys
+
+def total (rows : List (List Nat)) : List Nat := rows.foldr plus []
+
+theorem plus_get (xs ys : List Nat) (d : Nat) :
+    (plus xs ys)[d]?.getD 0 = xs[d]?.getD 0 + ys[d]?.getD 0 := by
+  induction xs generalizing ys d with
+  | nil => simp [plus]
+  | cons x xs ih => cases ys <;> cases d <;> simp [plus, ih]
+
+theorem total_get (rows : List (List Nat)) (d : Nat) :
+    (total rows)[d]?.getD 0 = (rows.map fun r => r[d]?.getD 0).sum := by
+  induction rows with
+  | nil => rfl
+  | cons r rows ih => rw [total, List.foldr_cons, plus_get, ← total, ih]; rfl
+
+def residents (c : Case) (h : Nat) : List Nat :=
+  total ((c.jobs.filter fun x => x.src == h).map VM.before)
+def guests (c : Case) (s : State) (h : Nat) : List Nat :=
+  total (((c.jobs.zip s.loc).filter fun p => p.2 == h).map fun p => p.1.quantities)
+
+def rowLoad (c : Case) (s : State) (l : Limit) (here : List Nat) : Nat :=
+  if l.sticky then load c s l else here[l.dim]?.getD 0
+
+def rowOK (c : Case) (s : State) (num den : Nat) (l : Limit) (was : List Nat) (here : List Nat) : Bool :=
+  (if c.noWorse && decide (l.cap < was[l.dim]?.getD 0) then decide (Within c s l)
+    else decide (rowLoad c s l here ≤ l.cap)) &&
+  (decide (rowLoad c s l here * den ≤ l.cap * num) || !measured c s l)
+
+def rowTight (c : Case) (s : State) (num den : Nat) (l : Limit) (here : List Nat) : Bool :=
+  decide (0 < l.cap) && rowLoad c s l here * den == l.cap * num && measured c s l
+
+def scan (c : Case) (s : State) (num den : Nat) : List Limit → Nat → List Nat → List Nat → Bool → Bool
+  | [], _, _, _, found => found
+  | l::ls, h, was, here, found =>
+    if l.host == h then
+      rowOK c s num den l was here && scan c s num den ls h was here (found || rowTight c s num den l here)
+    else
+      rowOK c s num den l (residents c l.host) (guests c s l.host) &&
+        scan c s num den ls l.host (residents c l.host) (guests c s l.host)
+          (found || rowTight c s num den l (guests c s l.host))
+
+def quick (c : Case) (moves num den cost : Nat) : Bool :=
+  (finish c).any fun s =>
+    decide c.retired.Nodup && c.retired.length == c.remove &&
+    c.retired.all (fun h => c.online.contains h) &&
+    c.jobs.all (validJob c) && c.pools.all (poolOK c) && c.apart.all (separated c) &&
+    c.maxMoves.toList.all (fun k => decide ((moved c).length ≤ k ∧ s.moves ≤ k)) &&
+    c.forbidden.all (fun row => row.any fun p => c.jobs[p.1]?.map VM.dst != some p.2) &&
+    moves == (moved c).length && cost == ((moved c).map VM.cost).sum &&
+    decide (0 < den) && scan c s num den c.limits 0 (residents c 0) (guests c s 0) (num == 0)
+
+theorem rowLoad_eq (c : Case) (s : State) (l : Limit) : rowLoad c s l (guests c s l.host) = load c s l := by
+  unfold rowLoad load guests
+  split
+  · rfl
+  · rw [total_get, List.map_map, sum_filter]
+    rfl
+
+theorem residents_eq (c : Case) (l : Limit) :
+    (residents c l.host)[l.dim]?.getD 0 = start c l := by
+  unfold residents start
+  rw [total_get, List.map_map, sum_filter]
+  simp [initial]
+
+theorem rowOK_sound {c : Case} {s : State} {num den : Nat} {l : Limit}
+    (h : rowOK c s num den l (residents c l.host) (guests c s l.host) = true) :
+    Within c s l ∧ (measured c s l = true → load c s l * den ≤ l.cap * num) := by
+  unfold rowOK at h
+  rw [rowLoad_eq, residents_eq, Bool.and_eq_true] at h
+  refine ⟨?_, fun m => by simpa [m] using h.2⟩
+  have h := h.1
+  split at h
+  · simpa using h
+  · rename_i o
+    unfold Within over
+    simp only [o, Bool.false_and, Bool.false_eq_true, ite_false]
+    simpa using h
+
+theorem scan_sound {c : Case} {s : State} {num den : Nat} {ls : List Limit} {h : Nat} {found : Bool}
+    (e : scan c s num den ls h (residents c h) (guests c s h) found = true) :
+    (∀ l ∈ ls, Within c s l ∧ (measured c s l = true → load c s l * den ≤ l.cap * num)) ∧
+    (found = true ∨ ∃ l ∈ ls, measured c s l = true ∧ 0 < l.cap ∧ load c s l * den = l.cap * num) := by
+  induction ls generalizing h found with
+  | nil => exact ⟨by simp, Or.inl e⟩
+  | cons l ls ih =>
+    have e : rowOK c s num den l (residents c l.host) (guests c s l.host) = true ∧
+        scan c s num den ls l.host (residents c l.host) (guests c s l.host)
+          (found || rowTight c s num den l (guests c s l.host)) = true := by
+      rw [scan] at e
+      split at e
+      · rename_i k
+        have k : l.host = h := by simpa using k
+        subst k
+        exact Bool.and_eq_true_iff.mp e
+      · exact Bool.and_eq_true_iff.mp e
+    obtain ⟨all, w⟩ := ih e.2
+    refine ⟨List.forall_mem_cons.mpr ⟨rowOK_sound e.1, all⟩, ?_⟩
+    rcases w with w | ⟨r, m, w⟩
+    · rcases Bool.or_eq_true_iff.mp w with w | w
+      · exact Or.inl w
+      · unfold rowTight at w
+        rw [rowLoad_eq] at w
+        simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at w
+        exact Or.inr ⟨l, by simp, w.2, w.1.1, w.1.2⟩
+    · exact Or.inr ⟨r, by simp [m], w⟩
+
+theorem quick_sound {c : Case} {m n d w : Nat} (h : quick c m n d w = true) :
+    ∃ s, finish c = some s ∧ Fits c s ∧ Score c s m n d w := by
+  unfold quick at h
+  cases e : finish c with
+  | none => simp [e] at h
+  | some s =>
+    rw [e, Option.any_some, Bool.and_eq_true] at h
+    obtain ⟨h, k⟩ := h
+    obtain ⟨all, tight⟩ := scan_sound k
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true, List.any_eq_true,
+      List.contains_iff_mem, bne_iff_ne] at h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨a, b⟩, c'⟩, d'⟩, e'⟩, f⟩, g⟩, i⟩, j⟩, q⟩, r⟩ := h
+    exact ⟨s, rfl, ⟨a, b, c', d', e', f, fun l hl => (all l hl).1, g, i⟩,
+      j, q, r, fun l hl => (all l hl).2, by simpa using tight⟩
+
 -- Every proposed distribution of a forced total over a vector of upper
 -- bounds must respect the sum of those bounds.
 inductive Bounded : List Nat → List Nat → Prop where
@@ -237,6 +371,7 @@ theorem lex (scale a b x y : Nat) (hx : x ≤ scale) (hy : y ≤ scale) :
     omega
 
 #print axioms accept_iff
+#print axioms quick_sound
 #print axioms shortage
 #print axioms lex
 

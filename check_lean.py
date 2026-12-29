@@ -12,7 +12,7 @@ STD = ['kernels/Family','kernels/Bounds','finite/Coverage','finite/Incremental',
        'isc/Emit','isc/Runtime','placement/Components','placement/isc_placement/Bounds','placement/isc_placement/Packing',
        'placement/isc_placement/Placement']
 # Files that continue another one. Certificates paste them together the same way.
-JOINED = [('placement/isc_placement/Placement','placement/isc_placement/Refute')]
+JOINED = [('placement/isc_placement/Placement','placement/isc_placement/Refute','placement/isc_placement/Optimal')]
 
 
 def runner(lean, env):

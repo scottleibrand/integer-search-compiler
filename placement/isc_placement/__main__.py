@@ -13,7 +13,11 @@ def main():
     p.add_argument("--executable", action="store_true", help="require an order in which each move fits")
     p.add_argument("--explain", action="store_true", help="find the fewest limits to raise")
     p.add_argument("--lean", help="write a new Lean replay file")
+    p.add_argument("--optimal", action="store_true",
+                   help="with --lean, also prove as many objectives best as the search can")
     args = p.parse_args()
+    if args.optimal and not args.lean:
+        p.error("--optimal needs --lean")
     if args.explain and (args.plan or args.lean or args.executable or args.peak_scale is not None):
         p.error("--explain takes only --seconds and --workers")
     try:
@@ -35,8 +39,11 @@ def main():
                                  peak_scale=args.peak_scale, executable=args.executable)
             plan = result.get("plan")
         if args.lean:
-            from .proof import replay
-            source = replay(snapshot, plan)
+            from .proof import optimality, replay
+            if args.optimal and plan is not None:
+                source, result["proved_best"] = optimality(snapshot, plan)
+            else:
+                source = replay(snapshot, plan)
             with open(args.lean, "x", encoding="utf-8") as f:
                 f.write(source)
     except (OSError, ValueError) as e:

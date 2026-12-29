@@ -28,9 +28,10 @@ inductive Reason where
   | moves (t : Nat)
   | room (d t : Nat) (hosts : List Nat)
 
-inductive Item where
+/-- A step of a proof script. R lists the ways a branch can end. -/
+inductive Item (R : Type) where
   | branch (vm : Nat)
-  | stop (why : Reason)
+  | stop (why : R)
 
 def sumJobs (c : Case) (g : VM → Nat → Nat) : Nat := (c.jobs.zipIdx.map fun p => g p.1 p.2).sum
 
@@ -101,18 +102,20 @@ def reason (c : Case) (q : Known) : Reason → Bool
       sumJobs c fun x i => if inside c q hs x i && x.pool == 0 then x.quantities[d]?.getD 0 else 0)
 
 /-- Read one refutation of everything that agrees with q, and return the unread items. -/
-def refute (c : Case) : Nat → Known → List Item → Option (List Item)
+def refute {R : Type} (c : Case) (ends : Known → R → Bool) : Nat → Known → List (Item R) → Option (List (Item R))
   | 0, _, _ => none
   | _, _, [] => none
-  | _+1, q, .stop r :: rest => if reason c q r then some rest else none
+  | _+1, q, .stop r :: rest => if ends q r then some rest else none
   | n+1, q, .branch v :: rest => match c.jobs[v]? with
     | none => none
-    | some x => (options c x).foldlM (fun rest h => refute c n ((v,h)::q) rest) rest
+    | some x => (options c x).foldlM (fun rest h => refute c ends n ((v,h)::q) rest) rest
 
-def refuted (c : Case) (script : List Item) : Bool :=
-  match refute c (script.length+1) [] script with
+def closes {R : Type} (c : Case) (ends : Known → R → Bool) (script : List (Item R)) : Bool :=
+  match refute c ends (script.length+1) [] script with
   | some [] => true
   | _ => false
+
+def refuted (c : Case) (script : List (Item Reason)) : Bool := closes c (reason c) script
 
 end Placement
 namespace Placement
@@ -740,9 +743,9 @@ theorem fold_some {α β : Type} {step : β → α → Option β} {xs : List α}
       · exact ⟨s, b, k⟩
       · exact ih h x hx
 
-theorem refute_sound {n : Nat} {script rest : List Item} (h : refute c n q script = some rest)
-    (a : Agrees c q f) : ¬ Good c f ret := by
-  intro g
+theorem refute_sound {R : Type} {ends : Known → R → Bool} (g : Good c f ret)
+    (sound : ∀ q r, Agrees c q f → ends q r = false) {n : Nat} {script rest : List (Item R)}
+    (h : refute c ends n q script = some rest) (a : Agrees c q f) : False := by
   induction n generalizing q script rest with
   | zero => simp [refute] at h
   | succ n ih =>
@@ -750,7 +753,7 @@ theorem refute_sound {n : Nat} {script rest : List Item} (h : refute c n q scrip
     | nil => simp [refute] at h
     | cons item items =>
       cases item with
-      | stop r => simp [refute, reason_sound g a r] at h
+      | stop r => simp [refute, sound q r a] at h
       | branch v =>
         rw [refute] at h
         cases k : c.jobs[v]? with
@@ -764,14 +767,18 @@ theorem refute_sound {n : Nat} {script rest : List Item} (h : refute c n q scrip
           · exact ⟨rfl, (List.getElem?_eq_some_iff.mp k).1⟩
           · exact a p hp
 
-/-- An accepted script rules out every destination of every VM and every choice of retired hosts. -/
-theorem no_plan {c : Case} {script : List Item} (h : refuted c script = true) : NoPlan c := by
-  intro f ret
-  unfold refuted at h
+theorem closes_sound {R : Type} {ends : Known → R → Bool} (g : Good c f ret)
+    (sound : ∀ q r, Agrees c q f → ends q r = false) {script : List (Item R)}
+    (h : closes c ends script = true) : False := by
+  unfold closes at h
   split at h
   · rename_i e
-    exact refute_sound e (by simp [Agrees])
+    exact refute_sound g sound e (by simp [Agrees])
   · contradiction
+
+/-- An accepted script rules out every destination of every VM and every choice of retired hosts. -/
+theorem no_plan {c : Case} {script : List (Item Reason)} (h : refuted c script = true) : NoPlan c :=
+  fun _ _ g => closes_sound g (fun _ r a => reason_sound g a r) h
 
 #print axioms no_plan
 end Placement

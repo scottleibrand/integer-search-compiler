@@ -78,7 +78,9 @@ class Evidence(unittest.TestCase):
         a = replay(s, p)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/"Case.lean"
-            for source, valid in [(a, True), (a.replace("sample 1 15 16", "sample 0 15 16"), False),
+            altered = a.replace("sample s 1 15 16", "sample s 0 15 16")
+            self.assertNotEqual(a, altered)
+            for source, valid in [(a, True), (altered, False),
                                   (replay(read("examples/shortage.json")), True)]:
                 path.write_text(source, encoding="utf-8")
                 r = subprocess.run(["lean", path], capture_output=True, text=True, timeout=30)

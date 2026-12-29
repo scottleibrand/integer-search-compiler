@@ -291,6 +291,29 @@ assignment. Without steps it checks only the final placement. It verifies the
 selected peak, not the additional `overall_peak` diagnostic. See
 [altered-plan tests](test_replay.py) for examples rejected by the kernel.
 
+### When a plan is the best one
+
+Add `--optimal` to prove more than validity. The `proved_best` field lists
+the objectives proved in order: `unplaced`, `cost`, `peak`. All three give the
+theorem `optimal`, and the first two give `leastCost`. Each says that no
+choice of destinations, removals and retired hosts scores better under the
+same `Fits` and `Score` rules as plan replay. A plan with detours or swaps
+is compared by its final assignment. A shorter list means that the search
+found no proof, not that a better plan exists.
+
+```sh
+isc-placement examples/snapshot.json examples/plan.json --lean Plan.lean --optimal
+```
+
+[Optimal.lean](isc_placement/Optimal.lean) assumes a better plan and refutes
+it with the same case splits as below, plus one stronger rule. It puts a
+nonnegative price on each limit, the move cost and the retired hosts, adds
+up the cheapest option for every VM, and finds that the total exceeds what
+the limits allow. OR-Tools suggests prices if installed. Lean recomputes the
+whole sum in integers. [Tests](test_optimal.py) compare every claim with
+exhaustive enumeration. On one four-core Linux guest, replaying a plan and
+its least cost for 600 VMs on 60 hosts took about 75 seconds.
+
 ### When no plan exists
 
 Without a plan, `--lean` proves `NoPlan` for the entire snapshot. For every

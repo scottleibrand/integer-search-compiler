@@ -2,7 +2,9 @@
 from fractions import Fraction
 from math import lcm
 from pathlib import Path
+from time import monotonic
 from . import Model, check, digest, require
+from .optimal import bound, goals
 from .refute import script
 from .solve import shortage
 
@@ -40,7 +42,7 @@ def numbers(snapshot, m=None):
                                selected=r in m.peak_resources, sticky=r in m.sticky))
         for i, k in enumerate(services, len(m.resources)):
             limits.append(dict(host=hid[h], dim=i, cap=m.caps[k], physical=False, selected=False, sticky=False))
-    return dict(hid=hid, vid=vid, online=[hid[h] for h in m.hosts], remove=m.retire, jobs=jobs, limits=limits,
+    return dict(resources=len(m.resources), hid=hid, vid=vid, online=[hid[h] for h in m.hosts], remove=m.retire, jobs=jobs, limits=limits,
                 apart=[(vid[a], vid[b]) for a, b in m.apart], no_worse=m.no_worse, max_moves=m.max_moves,
                 forbidden=[sorted((vid[v], hid[h]) for v, h in row.items()) for row in m.forbidden],
                 pools=[(i, m.pools[k][0]) for k, i in pools.items()], changed_only=m.changed_only)
@@ -49,15 +51,18 @@ def numbers(snapshot, m=None):
 def sample(c, assign=(), retired=(), trace="none"):
     """Lean source of a case. assign maps VM numbers to host numbers and defaults to unplaced."""
     assign = dict(assign)
-    # Long host lists repeat across VMs. Name each once so that Lean reads it once.
+    # Long lists repeat across VMs. Name each once so that Lean reads it once.
     lists = {}
 
-    def allowed(hs):
-        if len(hs) < 20:
-            return array(hs)
-        return lists.setdefault(tuple(hs), f"hosts{len(lists)}")
-    jobs = array(f'⟨{x["src"]},{assign.get(i, 0)},{allowed(x["allowed"])},{array(x["before"])},'
-                 f'{array(x["after"])},{x["cost"]},{flag(x["optional"])},{x["pool"]}⟩'
+    def shared(xs):
+        return array(xs) if len(xs) < 8 else lists.setdefault(tuple(xs), f"shared{len(lists)}")
+
+    def amounts(row):
+        """Resources in place, then the service counts, which VMs of one service have in common."""
+        n = c["resources"]
+        return "("+"".join(f"{x}::" for x in row[:n])+shared(row[n:])+")"
+    jobs = array(f'⟨{x["src"]},{assign.get(i, 0)},{shared(x["allowed"])},{amounts(x["before"])},'
+                 f'{amounts(x["after"])},{x["cost"]},{flag(x["optional"])},{x["pool"]}⟩'
                  for i, x in enumerate(c["jobs"]))
     limits = array(f'⟨{l["host"]},{l["dim"]},{l["cap"]},{flag(l["physical"])},{flag(l["selected"])},'
                    f'{flag(l["sticky"])}⟩' for l in c["limits"])
@@ -86,11 +91,73 @@ open Placement
 set_option maxRecDepth 100000
 set_option maxHeartbeats 4000000
 -- snapshot {digest(snapshot)}
-{sample(c)}def script : List Item :=
+{sample(c)}def script : List (Item Reason) :=
   {array(items)}
 theorem impossible : NoPlan sample := no_plan (script := script) (by decide +kernel)
 #print axioms impossible
 """)
+
+
+def importance(m):
+    """Per VM weights under which one optional VM outweighs all of lower priority together."""
+    weight, step = {}, 1
+    for level in sorted(set(m.optional.values())):
+        vs = [v for v in m.optional if m.optional[v] == level]
+        weight.update(dict.fromkeys(vs, step))
+        step *= len(vs)+1
+    return [weight.get(v, 0) for v in m.vms]
+
+
+def objectives(snapshot, plan):
+    """The weight a plan leaves unplaced, its move cost and its peak, as Lean scores them."""
+    m, receipt = Model(snapshot), check(snapshot, plan)
+    weights = importance(m)
+    missed = sum(w for v, w in zip(m.vms, weights) if v not in plan["assign"])
+    return weights, missed, receipt.get("cost", receipt["moves"]), Fraction(receipt["peak"])
+
+
+def optimality(snapshot, plan, *, budget=200_000, seconds=30):
+    """Return (Lean source, objectives proved best in order) for a feasible plan.
+
+    The objectives are weight left unplaced, move cost and peak. Every plan is
+    covered, including those that need several moves of one VM. The list stops
+    at the first objective for which the search found no proof.
+    """
+    weights, missed, cost, peak = objectives(snapshot, plan)
+    c, proved, scripts = numbers(snapshot), [], []
+    until = monotonic()+seconds
+    for name, goal in zip(("unplaced", "cost", "peak"), goals(weights, missed, cost, peak)):
+        items = goal and bound(c, goal, budget=budget, seconds=max(0, until-monotonic()))
+        if goal and items is None:
+            break
+        proved.append(name)
+        scripts.append(items)
+    source = replay(snapshot, plan)
+    if len(proved) < 2:
+        return source, proved
+    here = Path(__file__)
+    lib = "".join(here.with_name(f"{n}.lean").read_text(encoding="utf-8") for n in ("Placement", "Refute", "Optimal"))
+    source = lib + source[len(here.with_name("Placement.lean").read_text(encoding="utf-8")):]
+    source += f"def weights : List Nat := {array(weights)}\n"
+    parts = []
+    for i, items in enumerate(scripts):
+        if items is None:
+            parts.append("(.inl rfl)")
+        else:
+            source += f"def script{i} : List (Item Ending) :=\n  {array(items)}\n"
+            parts.append(f"(.inr (unmet_sound (script := script{i}) (by decide +kernel)))")
+    source += f"""theorem unplaced : lost sample weights (fun i => (sample.jobs[i]?.map VM.dst).getD 0) = {missed} := by
+  decide +kernel
+theorem leastCost : Cheapest sample weights {missed} {cost} :=
+  cheapest {parts[0]} {parts[1]}
+#print axioms leastCost
+"""
+    if len(proved) == 3:
+        source += f"""theorem optimal : Best sample weights {missed} {cost} {peak.numerator} {peak.denominator} :=
+  best leastCost {parts[2]}
+#print axioms optimal
+"""
+    return source, proved
 
 
 def replay(snapshot, plan=None):
@@ -144,6 +211,6 @@ def replay(snapshot, plan=None):
     score = f'{receipt["moves"]} {peak.numerator} {peak.denominator} {receipt.get("cost", receipt["moves"])}'
     case = sample(c, {vid[v]: hid[h] for v, h in plan["assign"].items()}, map(hid.get, plan["retired"]), trace)
     return pre + case + f"""theorem verified : ∃ s, finish sample = some s ∧ Fits sample s ∧ Score sample s {score} :=
-  (accept_iff sample {score}).mp (by decide +kernel)
+  quick_sound (by decide +kernel)
 #print axioms verified
 """
