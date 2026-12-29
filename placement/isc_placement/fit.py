@@ -18,11 +18,13 @@ def asked(snapshot, vm):
     return out | (dict(objective=goal) if goal else {}), name
 
 
-def fit(snapshot, vm, seconds=20, **options):
+def fit(snapshot, vm, seconds=20, *, direct=False, **options):
     """Judge one request, such as {"service": "db", "demand": {"cpu": 8}}. Every other VM must have a host.
 
     The verdict is "fits_now", "fits_after_moves", "no_order" (an arrangement fits, but no order of direct moves leads
     to it), "full" (no arrangement fits) or "undecided". options are those of propose().
+    With direct it tries no moves, which is quick, and says "not_now" if no host has room.
+    If the snapshot has a balance, that decides between hosts with room. Otherwise the lowest peak does.
     """
     from .series import at_steps, check_series, propose_series, timed
     from .solve import propose
@@ -30,7 +32,8 @@ def fit(snapshot, vm, seconds=20, **options):
     part, name = asked(snapshot, vm)
     series = timed(part)
     judge = check_series if series else check
-    m = Model(at_steps(part, {0}) if series else part)
+    whole = part | {k: x for k, x in snapshot.items() if k == "objective"}
+    m = Model(at_steps(whole, {0}) if series else whole)
     require(not m.retire and not m.pools, "fit supports neither retire nor pools")
     require(all(h is not None for v, h in m.current.items() if v != name), "every VM but the request must have a current host")
     here = {v: h for v, h in m.current.items() if v != name}
@@ -44,15 +47,18 @@ def fit(snapshot, vm, seconds=20, **options):
         if monotonic() >= until and best:
             break
         try:
-            receipt = judge(part, plan)
+            receipt = judge(part | (dict(objective=snapshot["objective"]) if m.balance else {}), plan)
         except ValueError:
             continue
-        hosts.append(h)
-        if best is None or Fraction(receipt["peak"]) < Fraction(best[1]["peak"]):
-            best = plan, receipt
+        key = Fraction(receipt["balance"]["end"]) if m.balance else 0, Fraction(receipt["peak"])
+        hosts.append((key, h))
+        if best is None or key < best[2]:
+            best = plan, receipt, key
     if best:
-        return out | dict(verdict="fits_now", moves=0, cost=0, lowest_cost=True, hosts=hosts, plan=best[0] | dict(steps=[dict(vm=name, to=best[0]["assign"][name])]),
+        return out | dict(verdict="fits_now", moves=0, cost=0, lowest_cost=True, hosts=[h for _, h in sorted(hosts)], plan=best[0] | dict(steps=[dict(vm=name, to=best[0]["assign"][name])]),
                           receipt=best[1], seconds=round(seconds-(until-monotonic()), 3))
+    if direct:
+        return out | dict(verdict="not_now", seconds=round(seconds-(until-monotonic()), 3))
     found = (propose_series if series else propose)(part, max(0, until-monotonic()), executable=True, **options)
     out |= {k: found[k] for k in ("reason", "raise_limits", "certificate", "shortage", "fits_without_order", "time_steps_used",
                                   "solver_overruns", "temporary", "stopped") if k in found}

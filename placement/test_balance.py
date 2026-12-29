@@ -41,6 +41,7 @@ def score(s, a, moves):
                 room = [min(Fraction(s["hosts"][h][r]), Fraction(s.get("end_limits", {}).get(h, {}).get(r, 10**6)))-used*load[h, r] for r in aim["guest"]]
                 return max(0, min(math.floor(x/Fraction(g)) for x, g in zip(room, aim["guest"].values())))
             total += Fraction(aim.get("weight", 1))*sum(fit(h, 0)-fit(h, 1) for h in s["hosts"])
+            total += Fraction(aim.get("keep_weight", 0))*max(0, aim.get("keep", 0)-sum(fit(h, 1) for h in s["hosts"]))
             continue
         tops = [max((load[h, r]/Fraction(row[r]) for r in aim.get("of", [k]) if Fraction(row[r])), default=0) for h, row in s["hosts"].items()]
         total += Fraction(aim.get("weight", 1))*(max(tops)+(sum(max(0, t-Fraction(aim["target"])) for t in tops) if "target" in aim else 0))
@@ -80,6 +81,8 @@ def fleet(g):
         s["retire"] = 1
     if g.random() < .4 and "retire" not in s:
         aims["room"] = dict(guest=dict(cpu=g.choice([1, 2, "2.5", 3]), ram=g.choice([1, 2, "0.7"])), weight=g.choice([1, "0.1", "0.05"]))
+        if g.random() < .5:
+            aims["room"].update(keep=g.randint(1, 9), keep_weight=g.choice([1, "0.3"]))
         if g.random() < .3:
             s["end_limits"] = {h: dict(cpu=g.randint(5, 9)) for h in hs if g.random() < .5}
             s["end_limits"] = {h: x for h, x in s["end_limits"].items() if x["cpu"] < s["hosts"][h]["cpu"]}
@@ -138,11 +141,29 @@ class Balance(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "retire"):
             Model(s | dict(retire=1))
 
+    @unittest.skipUnless(HAS_SOLVER, "requires solve extra")
+    def test_keep_the_last_large_slot(self):
+        from isc_placement.fit import fit
+        from isc_placement.solve import propose
+        # A small VM on a would leave the lower peak, but b has the only room for a large one.
+        s = dict(hosts=dict(a=dict(ram=10), b=dict(ram=20)), vms=dict(x=vm(4, "a"), y=vm(8, "b")),
+                 objective=goal(large=dict(guest=dict(ram=12), weight="0.01", keep=1, keep_weight=1)))
+        small = dict(service="s", demand=dict(ram=2))
+        self.assertEqual(fit({k: x for k, x in s.items() if k != "objective"}, small)["hosts"], ["b", "a"])
+        r = fit(s, small, direct=True)
+        self.assertEqual((r["hosts"], r["receipt"]["balance"]["resources"]["large"]["end"]),
+                         (["a", "b"], dict(guests=1, by_host=dict(a=0, b=1), short=0)))
+        self.assertEqual(fit(s, dict(service="s", demand=dict(ram=13)), direct=True)["verdict"], "not_now")
+        s["vms"]["z"] = vm(2, "b")      # Now it is worth a move to get the slot back.
+        r = propose(s, 5)
+        self.assertEqual((r["proven_optimal"], r["plan"]["assign"]["z"], r["receipt"]["moves"]), (True, "a", 1))
+
     def test_invalid(self):
         s = dict(hosts=hosts(a=5), vms=dict(x=vm(1, "a")))
         for objective in (dict(balance=dict(ram={})), dict(min_gain=1), goal(cpu={}), goal(ram=dict(weight=0)), goal(ram=dict(of=[])),
                           goal(ram=dict(peak=1)), goal(a=dict(guest={})), goal(a=dict(guest=dict(ram=0))), goal(a=dict(guest=dict(cpu=1))),
-                          goal(a=dict(guest=dict(ram=1), of=["ram"])), goal(-1, ram={}), goal(ram={}) | dict(peak_over="changed_hosts"), dict(balance={}, min_gain=0)):
+                          goal(a=dict(guest=dict(ram=1), of=["ram"])),
+                          goal(a=dict(guest=dict(ram=1), keep=1)), goal(a=dict(guest=dict(ram=1), keep=0, keep_weight=1)), goal(ram=dict(keep=1, keep_weight=1)), goal(-1, ram={}), goal(ram={}) | dict(peak_over="changed_hosts"), dict(balance={}, min_gain=0)):
             with self.assertRaises(ValueError, msg=objective):
                 Model(s | dict(objective=objective))
 
@@ -257,7 +278,7 @@ def every_step(s):
 class Kernel(unittest.TestCase):
     S = dict(hosts=dict(a=dict(cpu=10, ram=10), b=dict(cpu=20, ram=10), c=dict(cpu=10, ram=10)), vms=dict(
         x=dict(service="x", demand=dict(cpu=6, ram=1), current="a"), y=dict(service="y", demand=dict(cpu=3, ram=1), current="a"),
-        z=dict(service="z", demand=dict(cpu=6, ram=1), current="c")), objective=goal(cpu=dict(weight=2, target="0.5"), ram=dict(weight="0.3"), room=dict(guest=dict(cpu=2, ram="1.5"), weight="0.1")),
+        z=dict(service="z", demand=dict(cpu=6, ram=1), current="c")), objective=goal(cpu=dict(weight=2, target="0.5"), ram=dict(weight="0.3"), room=dict(guest=dict(cpu=2, ram="1.5"), weight="0.1", keep=12, keep_weight="0.2")),
         end_limits=dict(b=dict(cpu=12)), departure_credit=dict(cpu="0.5"), host_failure=dict(others="down"))
     PLAN = dict(assign=dict(x="a", y="b", z="c"), retired=[], steps=[dict(vm="y", to="b")])
 
@@ -275,7 +296,9 @@ class Kernel(unittest.TestCase):
         self.judge(source, ("def last : List (List Rat) := [[mkRat 3 4", "def last : List (List Rat) := [[mkRat 5 8"),
                    ("def first : List (List Rat) := [[mkRat 9 10", "def first : List (List Rat) := [[mkRat 1 1"), ("lastScore : score aims last = mkRat ", "lastScore : score aims last = mkRat 1"))
         line = re.search(r"^def last : .*$", source, re.M)[0]
-        head, guests = line.rsplit("[", 1)      # They come last.
+        head, guests = line.rsplit("[", 1)      # They come last, with the number for empty hosts at the end.
+        last = guests.rindex("mkRat ")
+        self.judge(source, (line, head+"["+guests[:last]+"mkRat 9"+guests[last+6:]), ("],12,⟨", "],13,⟨"))
         self.judge(source, (line, head+"["+guests.replace("mkRat ", "mkRat 1", 1)))
         with self.assertRaisesRegex(ValueError, "best balance"):
             optimality(self.S, self.PLAN)

@@ -261,12 +261,12 @@ class Search:
         m, aims = self.m, [a for a in self.m.balance.values() if not a.guest]
         rooms = [a for a in self.m.balance.values() if a.guest]
         most = [{h: int(fitting(m, a, h, dict.fromkeys(a.guest, 0))) for h in m.hosts} for a in rooms]
-        full = sum(a.weight*sum(row.values()) for a, row in zip(rooms, most))
+        full = sum(a.weight*sum(row.values())+a.keep_weight*a.keep for a, row in zip(rooms, most))
         spread = lcm(*(a.target.denominator for a in aims if a.target is not None))
         for scale, exact in ((self.scale, self.exact), (ROUNDED, False)):
             if exact:
                 scale = lcm(scale, spread)
-            times = lcm((m.min_gain*scale).denominator, *(a.weight.denominator for a in m.balance.values()))
+            times = lcm((m.min_gain*scale).denominator, *(x.denominator for a in m.balance.values() for x in (a.weight, a.keep_weight)))
             high = max((ceil_div(self.limit[h][i]*scale, self.capacity[h][i]) for h in m.hosts for i in self.goals
                         if self.capacity[h][i]), default=0)+2*len(m.vms)
             top = scale*times*full+times*high*(len(m.hosts)+1)*sum(a.weight for a in aims)+m.min_gain*scale*times*sum(m.cost.values())
@@ -279,7 +279,8 @@ class Search:
                      for a in aims]
         at = m.resources.index
         self.guests = [(int(a.weight*self.factor), [(at(r), int(x*self.unit[r])) for r, x in a.guest.items()],
-                        {h: {at(r): int(roof(m, h, r)*self.unit[r]) for r in a.guest} for h in m.hosts}, row)
+                        {h: {at(r): int(roof(m, h, r)*self.unit[r]) for r in a.guest} for h in m.hosts}, row,
+                        a.keep, int(a.keep_weight*self.factor))
                        for a, row in zip(rooms, most)]
         self.sized = sorted({i for _, sizes, *_ in self.guests for i, _ in sizes})
 
@@ -296,8 +297,9 @@ class Search:
     def balance(self, loads, cost, real):
         """The balance goal of these shares by (host, resource). real has the loads themselves where guests need them."""
         value = self.gain*cost
-        for w, sizes, roofs, most in self.guests:
-            value += w*sum(n-max(0, min((roofs[h][i]-real.get((h, i), 0))//x for i, x in sizes)) for h, n in most.items())
+        for w, sizes, roofs, most, keep, extra in self.guests:
+            fit = sum(max(0, min((roofs[h][i]-real.get((h, i), 0))//x for i, x in sizes)) for h in most)
+            value += w*(sum(most.values())-fit)+extra*max(0, keep-fit)
         for w, target, of in self.aims:
             top = {}
             for (h, i), x in loads.items():
@@ -677,12 +679,14 @@ class Search:
                             rule = model.add(rule)
                             if empty is not None:
                                 rule.only_enforce_if(empty.negated())
-        for w, sizes, roofs, full in self.guests:
+        for w, sizes, roofs, full, keep, extra in self.guests:
+            lost = []
             for h, n in full.items():
                 if not n:
                     continue
                 gone = model.new_int_var(0, n, "")
                 terms.append((w, gone))
+                lost.append(gone)
                 most += w*n
                 for i, x in sizes:      # The other n-gone guests have to fit.
                     start, pairs = real[h, i]
@@ -693,6 +697,11 @@ class Search:
                         full_up = model.new_bool_var("")
                         rule.only_enforce_if(full_up.negated())
                         model.add(gone == n).only_enforce_if(full_up)
+            if keep:
+                short = model.new_int_var(0, keep, "")
+                model.add(short >= sum(lost)+keep-sum(full.values()))
+                terms.append((extra, short))
+                most += extra*keep
         value = model.new_int_var(0, max(most, 1), "balance")
         require(most < BIG, "the weights of balance or min_gain are too fine for CP-SAT")
         model.add(value == total([var for _, var in terms], [c for c, _ in terms])+base)
@@ -1281,7 +1290,7 @@ class Search:
             for _, _, of in self.aims:
                 order = sorted(down.hosts, key=lambda h: (-max(down.share[h][i] for i in of), h))
                 free |= {*order[:k], *order[-k:]}
-            for _, sizes, roofs, _ in self.guests:      # Hosts that run out of one resource long before another.
+            for _, sizes, roofs, *_ in self.guests:      # Hosts that run out of one resource long before another.
                 def lopsided(h):
                     left = [(roofs[h][i]-down.load[h][i])/x for i, x in sizes]
                     return min(left)-max(left), h

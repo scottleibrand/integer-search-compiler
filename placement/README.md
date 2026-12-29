@@ -336,16 +336,19 @@ Python and visible in the source. If no plan exists, one file for the steps used
 `--fit requests.json` takes VMs as `{"name": {"service": "db", "demand": {"cpu": 8, "ram": 64}}}` and judges each on its own
 against the snapshot, in up to `--seconds` each. In Python it is `fit(snapshot, vm)` or `fit_many` in `isc_placement.fit`. The `verdict` is one of:
 
-* `fits_now`: with the `hosts` that have room. The plan uses the one that leaves the lowest peak.
+* `fits_now`: with the `hosts` that have room, best first. The plan uses the first. If the snapshot has a [balance](#evening-out-the-load), such as
+  the guests to keep room for, the host with the best score comes first, and otherwise the one that leaves the lowest peak.
 * `fits_after_moves`: with a plan in a working order. `lowest_cost` says whether no plan has a lower move cost, which is the number of moves
   unless VMs have a `move_cost`. If not, `cost_at_least` is a bound.
 * `full`: no arrangement of the VMs has room for it. `reason` says what is short. `certified` means that this package checked it without
   the solver. Otherwise only the solver says so.
 * `no_order`: an arrangement fits, but no order of direct moves leads to it. `--extra-moves` allows temporary stops.
 * `undecided`: time ran out.
+* `not_now`: no host has room as things stand, and `fit(..., direct=True)` asked for no more than that. It is quick, so it can replay a
+  history of requests, to see which goal would have let most of each type in.
 
 Every other VM needs a current host, and the current placement may not break a rule unless `existing_violations` is `no_worse`.
-All limits count, with time series at every step. A `balance` in the snapshot is ignored, and `retire` and `pools` are not supported.
+All limits count, with time series at every step. A `balance` does not affect which moves are made, and `retire` and `pools` are not supported.
 With `--lean` each verdict gets Lean files where Lean can show it: always for a plan, and for the others if a short proof is found.
 
 ### Why there is no plan
@@ -411,6 +414,9 @@ room for one more guest is worth 0.01, as much as one percent of a host in the e
 The receipt has the `guests` that fit at the `start` and `end`, in total and `by_host`. It counts capacity and end limits, with
 time series at the busiest step of each resource. It leaves out service caps, arrival limits and the room that a `host_failure` needs.
 A guest does not work with `retire`. Several guests can have an entry each.
+
+The last slots for a large VM can count for more than the others: `"keep": 1, "keep_weight": "0.5"` adds 0.5 to the score for each guest that fits
+less than 1 on all hosts together. The receipt lists how many are `short`. This is a goal too, not a limit.
 
 `--curve N`, or `propose_curve` in `isc_placement.curve`, shares the time over searches with a limit of 1, 2, ... N moves and
 returns a row for each number of moves that buys something: its plan, the score, and the `gain` over the row before.

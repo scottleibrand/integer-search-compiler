@@ -11,6 +11,9 @@ structure Aim where
   /-- What one typical VM needs of each resource. If there is any, an aim counts the whole guests that the load
   takes the place of, on all hosts together, within the capacity and the end limits. -/
   guest : List (Nat × Amount)
+  /-- How many guests should fit on all hosts together, and what each one short of that adds. -/
+  keep : Nat
+  keepWeight : Amount
 
 def highest (xs : List Rat) : Rat := xs.foldl max 0
 
@@ -31,16 +34,24 @@ def Aim.share (u : Units) (a : Aim) (rows : List (Limit × Nat)) : Rat :=
 def Aim.limits (a : Aim) (c : Case) (h : Nat) : List Limit :=
   c.limits.filter fun l => l.host == h && l.physical && (!l.last || !a.guest.isEmpty) && a.dims.contains l.dim
 
-/-- The share of each online host for this aim, where f gives the load of a limit. -/
-def Aim.shares (u : Units) (c : Case) (f : Limit → Nat) (a : Aim) : List Rat :=
-  c.online.map fun h => a.share u ((a.limits c h).map fun l => (l, f l))
+/-- For an aim with a guest, how many would fit on all online hosts without any load. -/
+def Aim.empty (u : Units) (c : Case) (a : Aim) : List Rat :=
+  if a.guest.isEmpty then [] else
+    [(((c.online.map fun h => ((a.limits c h).map fun l => a.fitting u l 0).min?.getD 0).sum : Nat) : Rat)]
 
-/-- The weight times the share of the fullest host, plus how far all hosts together are above the target. -/
+/-- The share of each online host for this aim, where f gives the load of a limit. With a guest, `empty` comes last. -/
+def Aim.shares (u : Units) (c : Case) (f : Limit → Nat) (a : Aim) : List Rat :=
+  (c.online.map fun h => a.share u ((a.limits c h).map fun l => (l, f l))) ++ a.empty u c
+
+/-- The weight times the share of the fullest host, plus how far all hosts together are above the target.
+With a guest, the weight times the guests lost, plus `keepWeight` for each guest short of `keep`. -/
 def Aim.score (a : Aim) (xs : List Rat) : Rat :=
-  a.weight.rat * if a.guest.isEmpty then highest xs + match a.target with
-    | none => 0
-    | some t => (xs.map fun x => max 0 (x - t.rat)).sum
-  else xs.sum
+  if a.guest.isEmpty then
+    a.weight.rat * (highest xs + match a.target with
+      | none => 0
+      | some t => (xs.map fun x => max 0 (x - t.rat)).sum)
+  else
+    a.weight.rat * xs.dropLast.sum + a.keepWeight.rat * max 0 (a.keep - (xs.getLastD 0 - xs.dropLast.sum))
 
 def score (aims : List Aim) (table : List (List Rat)) : Rat := ((aims.zip table).map fun p => p.1.score p.2).sum
 
@@ -52,13 +63,13 @@ def Snapshot.Balances (s : Snapshot) (aims : List Aim) (dst ret : List Nat) (tra
 
 /-- `shares` with each host's VMs added up once. g reads the load of a limit from the sums of its host. -/
 def quickShares (u : Units) (c : Case) (row : Nat → List Nat) (g : Limit → List Nat → Nat) (a : Aim) : List Rat :=
-  c.online.map fun h => (fun here => a.share u ((a.limits c h).map fun l => (l, g l here))) (row h)
+  (c.online.map fun h => (fun here => a.share u ((a.limits c h).map fun l => (l, g l here))) (row h)) ++ a.empty u c
 
 theorem quickShares_eq {u : Units} {c : Case} {row : Nat → List Nat} {g : Limit → List Nat → Nat} {f : Limit → Nat}
     (h : ∀ l, g l (row l.host) = f l) : Aim.shares u c f = quickShares u c row g := by
   funext a
   unfold Aim.shares quickShares
-  refine List.map_congr_left fun k _ => congrArg (a.share u) (List.map_congr_left fun l hl => ?_)
+  refine congrArg (· ++ _) (List.map_congr_left fun k _ => congrArg (a.share u) (List.map_congr_left fun l hl => ?_))
   have e : l.host = k := by
     have := (List.mem_filter.mp hl).2
     simp only [Bool.and_eq_true, beq_iff_eq] at this

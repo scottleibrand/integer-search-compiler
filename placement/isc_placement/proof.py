@@ -586,14 +586,19 @@ def balances(m, plan, receipt, c, trace, score, whole):
 
     whole has the shares and value over all time steps, if this snapshot has some of them only.
     """
-    from .balance import judge, tops
+    from .balance import fitting, judge, tops
     amount = lambda x: f"⟨{x.numerator},{x.denominator}⟩"
     rational = lambda x: f"mkRat {x.numerator} {x.denominator}"
-    aims = array(f'⟨{amount(a.weight)},{maybe(None if a.target is None else amount(a.target))},{array(map(m.resources.index, a.of))},{array(f"({m.resources.index(r)},{amount(x)})" for r, x in a.guest.items())}⟩'
+    aims = array(f'⟨{amount(a.weight)},{maybe(None if a.target is None else amount(a.target))},{array(map(m.resources.index, a.of))},{array(f"({m.resources.index(r)},{amount(x)})" for r, x in a.guest.items())},{a.keep},{amount(a.keep_weight)}⟩'
                  for a in m.balance.values())
 
     def table(shares):
-        return array(array(rational(shares[k][h]) for h in m.hosts) for k in m.balance)
+        return array(array([rational(shares[k][h]) for h in m.hosts] + ([rational(empty(k))] if m.balance[k].guest else [])) for k in m.balance)
+
+    def empty(k):
+        """The guests that would fit without any load."""
+        aim = m.balance[k]
+        return Fraction(sum(fitting(m, aim, h, dict.fromkeys(aim.guest, 0)) for h in m.hosts))
     first = tops(m, m.start)
     last = tops(m, {h: {r: Fraction(x) for r, x in row.items()} for h, row in receipt["loads"].items()})
     retired = array(c["hid"][h] for h in plan["retired"])

@@ -78,8 +78,16 @@ class Fit(unittest.TestCase):
                 self.assertEqual(judge(part, r["plan"])["moves"], r["moves"])
             else:
                 self.assertTrue(r["reason"])
-        self.assertEqual(len(seen), 4, seen)
         self.assertGreater(min(seen[k] for k in ("full", "fits_now", "fits_after_moves")), 20, seen)
+
+    def test_no_order(self):
+        """x and y have to trade places to make room for the request, and neither host can take a third VM meanwhile."""
+        from isc_placement.fit import fit
+        row = lambda cpu, ram, h: dict(service=f"{cpu}-{ram}", demand=dict(cpu=cpu, ram=ram), current=h)
+        s = dict(hosts=dict(a=dict(cpu=10, ram=10), b=dict(cpu=10, ram=10)), vms=dict(x=row(7, 3, "a"), y=row(4, 6, "b")))
+        s["hosts"] = dict(a=dict(cpu=8, ram=9), b=dict(cpu=8, ram=6))
+        r = fit(s, dict(service="n", demand=dict(cpu=4, ram=3)), 5)
+        self.assertEqual((r["verdict"], sorted(x["vm"] for x in r["fits_without_order"]["blocked"])), ("no_order", ["x", "y"]), r)
 
     def test_invalid(self):
         from isc_placement.fit import fit, fit_many
