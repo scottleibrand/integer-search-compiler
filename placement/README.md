@@ -42,8 +42,13 @@ It says nothing about other possible plans. Use `read(path)` to reject duplicate
   These exclusions do not restrict intermediate steps.
 * `"move_cost"` on a VM is a nonnegative integer, default 1. `"max_moves"` on the
   snapshot limits the number of moved VMs. Placing a new VM is not a move.
+  `"max_moves_by_service": {"control": 1}` also limits one service. To move such
+  VMs only if nothing else works, give them a `move_cost` above the sum of all
+  other costs. That still ranks below placing optional VMs. To rule them out
+  even then, search with a limit of 0 first and raise it if VMs are left over.
 * `"departure_credit": {"cpu": 0}` keeps a departing VM's load of that resource on
-  the host it leaves, and counts arrivals in full. The default is 1. Limits, peak
+  the host it leaves, and counts arrivals in full. The default is 1. A decimal
+  string such as `"0.5"` frees that share of the load. Limits, peak
   and reported loads all use this figure. Retiring a host clears it. In a sequence, a VM that
   leaves and returns counts twice. Detours also leave load at intermediate
   hosts, and the receipt counts that load. This option cannot be combined with `pools`.
@@ -52,14 +57,22 @@ It says nothing about other possible plans. Use `read(path)` to reject duplicate
   `"all_hosts"`. A changed host gains or loses a VM, or holds a pool member whose
   demand changes. The receipt then adds `overall_peak`.
 * A new VM may be `"optional": true` with an integer `"priority"` (default 0).
-  Placing one VM beats placing any number with lower priority, and placing VMs
+  Placing one VM beats placing any number with lower priority. With equal
+  priorities the most VMs are placed, whatever their size. Placing VMs
   comes before saving moves. Set `max_moves` to 0 to leave existing VMs alone.
   The receipt lists `unplaced`. `blocked` checks one extra arrival per declared
   eligible host. An alternative or time-limited plan can omit a VM that fits.
 * `"pools": {"web": {"remove": 2, "redistribute": "equal"}}` removes that many placed
   VMs of service `web`. The pool's total demand, new members included, is split equally among
-  the members that stay. The plan lists `removed`. Removal is not a move.
-  Other splits are not supported, nor are `steps` with pools.
+  the members that stay. `"proportional"` splits it by the declared demand of each survivor.
+  With `["equal", "proportional"]` the plan must fit both ways, the peak is the higher
+  one, and the receipt adds `loads_by_split`. With several pools, all use the
+  same way at a time. The search tries every choice of removed VMs for
+  proportional pools and refuses more than 500. `explain` does not support them.
+  The plan lists `removed`. Removal is not a move. `steps` do not work with pools.
+* `"soft_limits": {"b": {"cpu": 60}}` sets a lower limit, in the units of the
+  capacity, that a step may exceed only to relieve a hotter host. See
+  [below](#soft-limits).
 * The receipt contains exact rational strings and SHA-256 identifiers for sorted
   compact Python JSON. Recompute it for comparison. It is unsigned. Keep inputs
   and outputs private, including host IDs in errors and receipts.
@@ -79,12 +92,34 @@ must pass `check`. A plan with a `steps` key gets the same test from `check`.
 `order(snapshot, plan)` finds steps that move each VM once, directly, or returns
 None if no such order exists. It does not try swaps or a stop on a third host.
 
+### Soft limits
+
+A step that leaves its destination above a soft limit is allowed only if, with
+loads as of that step and each divided by its own host's capacity:
+
+* the destination ends below where the source started
+* the source ends below where it started
+* the destination ends strictly below its capacity
+
+Each VM is compared with its own source, one step at a time. A new VM or one
+from an offline host has no known source load, so it gets no exception. A step
+that adds nothing to a resource already above its soft limit is judged too.
+Departures count as `departure_credit` says. A swap is one step for both hosts.
+`check` can judge this only if the plan has `steps`, as `soft_limits_checked`
+in the receipt says. `propose` always returns steps when soft limits are set.
+
+### Finding an order
+
 For a fixed assignment, moves sharing a host form connected components.
 An arrival sees only the state of its destination, and a move changes only
 its two endpoints. After checking global constraints, the planner searches
 each component separately with one shared branch budget. A timeout is
-inconclusive. `propose` rules out a blocked group once, whatever unrelated VMs
-do, since extra arrivals cannot unblock it. [Components.lean](Components.lean) proves the equivalence for
+inconclusive. If a group of moves block each other, `propose` looks for the
+smallest such set and rules out only that, whatever other VMs do, since extra
+arrivals cannot unblock it. With soft limits an arrival can help by making a source
+hotter, so other failures rule out one assignment at a time. After the first
+failure it also looks for plans that split into a few rounds of moves, each of
+which fits in any order. If time runs out it returns the best plan with an order. [Components.lean](Components.lean) proves the equivalence for
 independent transitions. The Python partition and host model remain trusted.
 
 Run `python bench_order.py` to try synthetic disjoint exchanges. For comparison,
@@ -144,6 +179,19 @@ with the planner owner before drawing conclusions from a replay.
 | `workers=N` (`--workers`) | CP-SAT threads, default 1 |
 | `peak_scale=N` (`--peak-scale`) | compare utilization in steps of 1/N, rounded up per VM |
 | `executable=True` (`--executable`) | return `plan["steps"]`, and skip plans without a direct order |
+| `accept=f` | call `f(plan, receipt)` on each finished plan, and go on searching if it returns False |
+
+`f` can also return the part of the assignment that is wrong, such as
+`{"x": "a", "y": "a"}`. That rules out every plan containing it, where False
+rules out one assignment. `rejected_by_accept` counts the vetoes.
+
+`proven_optimal` is true only if the solver finished and nothing was rounded.
+`objectives` lists `unplaced` (if any VM is optional), `cost` and `peak` in order, each
+with the plan's `value`, a bound `at_least` that no plan can beat, and `proven`
+when they are equal. `unplaced` is a score weighted by priority, which equals the number left
+out when priorities are equal. An `at_least` of null means unknown. It is null after
+an unproven objective, because later bounds assume the earlier ones are met.
+These are solver claims. Use [`--optimal`](#when-a-plan-is-the-best-one) for a Lean proof.
 
 `propose_many(snapshot, limit=20)` yields distinct assignments. `seconds`
 applies to each one. They are in objective order when each search reaches
@@ -154,7 +202,10 @@ and move limits as possible to place the required VMs. It never relaxes eligibil
 apart pairs, retirement, forbidden assignments or limits protected by `no_worse`.
 Optional VMs may be omitted even when they fit. The receipt checks the plan against
 the revised snapshot and lists any unplaced VMs. A service cap is one limit shared
-across hosts. The `fewest` flag is a solver claim.
+across hosts. The `fewest` flag is a solver claim. If it is false, the result is
+the best found and `fewest_at_least` is a lower bound. The search first keeps every VM
+where it is, so it nearly always has some answer. It ignores soft limits and
+the order of moves.
 
 Among minimum-count repairs the solver tries to minimize the sum of relative
 increases. A zero limit uses one integer model unit as the denominator. The
@@ -264,6 +315,11 @@ python -c 'from test_options import run, Random; print(run(Random(20261228), 150
 ```
 
 ## Optional Lean replay
+
+Replay of a plan refuses partial departure credit, `max_moves_by_service`, soft
+limits and proportional pools, which the Lean model does not have yet. A proof
+that no plan exists leaves those rules out and names them in the file.
+If no plan meets the looser rules, none meets yours. It needs an equal split in every pool.
 
 Use Lean 4.38.0-rc2. Use fresh output paths. Generation and verification
 are separate. Only run Lean on locally generated, trusted source files.

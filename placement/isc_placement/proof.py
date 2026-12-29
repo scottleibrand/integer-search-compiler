@@ -18,8 +18,15 @@ def flag(b):
 
 
 def numbers(snapshot, m=None):
-    """The snapshot as the numeric Case that Lean reads, before any plan is chosen."""
+    """The snapshot as the numeric Case that Lean reads, before any plan is chosen.
+
+    Case has no form for some rules, listed under "omitted". It then states
+    weaker ones, so a proof that no plan exists still covers the snapshot.
+    """
     m = m or Model(snapshot)
+    omitted = [name for name, there in dict(
+        departure_credit=any(0 < k < 1 for k in m.keep.values()), max_moves_by_service=m.move_caps,
+        soft_limits=m.soft, proportional_pools=m.proportional).items() if there]
     hid = {h: i+1 for i, h in enumerate(sorted(m.capacity))}
     vid = {v: i for i, v in enumerate(m.vms)}
     services = sorted(m.caps)
@@ -39,10 +46,10 @@ def numbers(snapshot, m=None):
     for h in m.hosts:
         for i, r in enumerate(m.resources):
             limits.append(dict(host=hid[h], dim=i, cap=int(m.capacity[h][r]*unit[r]), physical=True,
-                               selected=r in m.peak_resources, sticky=r in m.sticky))
+                               selected=r in m.peak_resources, sticky=m.keep[r] == 1))
         for i, k in enumerate(services, len(m.resources)):
             limits.append(dict(host=hid[h], dim=i, cap=m.caps[k], physical=False, selected=False, sticky=False))
-    return dict(resources=len(m.resources), hid=hid, vid=vid, online=[hid[h] for h in m.hosts], remove=m.retire, jobs=jobs, limits=limits,
+    return dict(omitted=omitted, resources=len(m.resources), hid=hid, vid=vid, online=[hid[h] for h in m.hosts], remove=m.retire, jobs=jobs, limits=limits,
                 apart=[(vid[a], vid[b]) for a, b in m.apart], no_worse=m.no_worse, max_moves=m.max_moves,
                 forbidden=[sorted((vid[v], hid[h]) for v, h in row.items()) for row in m.forbidden],
                 pools=[(i, m.pools[k][0]) for k, i in pools.items()], changed_only=m.changed_only)
@@ -81,6 +88,8 @@ def sample(c, assign=(), retired=(), trace="none"):
 def refutation(snapshot, *, budget=200_000, seconds=5):
     """Lean source proving that no final assignment exists, or None if the search found no proof."""
     c = numbers(snapshot)
+    if any("equal" not in ways for ways in Model(snapshot).splits.values()):
+        return None     # Case would require equal shares, which no plan needs to meet.
     items = script(c, budget=budget, seconds=seconds)
     if items is None:
         return None
@@ -91,6 +100,7 @@ open Placement
 set_option maxRecDepth 100000
 set_option maxHeartbeats 4000000
 -- snapshot {digest(snapshot)}
+{f"-- weaker rules for {', '.join(c['omitted'])}" if c["omitted"] else ""}
 {sample(c)}def script : List (Item Reason) :=
   {array(items)}
 theorem impossible : NoPlan sample := no_plan (script := script) (by decide +kernel)
@@ -196,6 +206,7 @@ def replay(snapshot, plan=None):
     receipt = check(snapshot, plan)
     pre += "-- plan " + digest(plan) + "\n"
     c = numbers(snapshot, m)
+    require(not c["omitted"], f"Lean replay of a plan does not cover {', '.join(c['omitted'])}")
     hid, vid = c["hid"], c["vid"]
     trace = "none"
     if "steps" in plan:

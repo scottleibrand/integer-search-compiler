@@ -204,8 +204,8 @@ class Solve(unittest.TestCase):
         s["vms"] |= dict(x=vm(4, "h1", ["h1"]), y=vm(5, "h4", ["h4"]))
         r = propose(s)
         self.assertEqual((r["plan"]["removed"], r["receipt"]["moves"], r["receipt"]["peak"]), (["w1", "w4"], 0, "3/4"))
-        with self.assertRaisesRegex(ValueError, "equal"):
-            propose(s | dict(pools={"web": dict(remove=2, redistribute="proportional")}))
+        with self.assertRaisesRegex(ValueError, "redistribute"):
+            propose(s | dict(pools={"web": dict(remove=2, redistribute="even")}))
         with self.assertRaisesRegex(ValueError, "pools"):
             propose(s, executable=True)
 

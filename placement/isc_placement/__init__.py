@@ -51,7 +51,8 @@ class Model:
     def __init__(self, snapshot):
         fields(snapshot, ["hosts", "vms"], ["service_caps", "apart", "offline", "retire",
                                            "existing_violations", "forbidden_assignments", "max_moves",
-                                           "objective", "pools", "departure_credit"])
+                                           "objective", "pools", "departure_credit",
+                                           "max_moves_by_service", "soft_limits"])
         self.snapshot = snapshot
         hosts, vms = snapshot["hosts"], snapshot["vms"]
         require(type(hosts) is dict and hosts and all(map(name, hosts)), "invalid hosts")
@@ -101,6 +102,15 @@ class Model:
         self.max_moves = snapshot.get("max_moves")
         require(self.max_moves is None or (type(self.max_moves) is int and self.max_moves >= 0),
                 "invalid max_moves")
+        self.move_caps = snapshot.get("max_moves_by_service", {})
+        require(type(self.move_caps) is dict and all(name(k) and type(n) is int and n >= 0
+                for k, n in self.move_caps.items()), "invalid max_moves_by_service")
+        self.soft = {}      # host -> resource -> limit that only some moves may exceed
+        soft = snapshot.get("soft_limits", {})
+        require(type(soft) is dict, "invalid soft_limits")
+        for h, row in soft.items():
+            require(h in hosts and type(row) is dict and set(row) <= set(self.resources), "invalid soft_limits")
+            self.soft[h] = {r: number(x) for r, x in row.items()}
         self.forbidden = snapshot.get("forbidden_assignments", [])
         require(type(self.forbidden) is list and all(
                 type(row) is dict and row and all(v in vms and name(h) and h in hosts
@@ -117,31 +127,71 @@ class Model:
         self.no_worse = policy == "no_worse"
         self.share(snapshot.get("pools", {}))
         credit = snapshot.get("departure_credit", {})
-        require(type(credit) is dict and all(r in self.resources and type(n) is int and n in (0, 1)
+        require(type(credit) is dict and all(r in self.resources and number(n) <= 1
                 for r, n in credit.items()), "invalid departure_credit")
-        # Resources whose measured load stays on a host after a VM leaves it.
-        self.sticky = {r for r, n in credit.items() if n == 0}
+        # The share of a VM's measured load that stays on a host after it leaves.
+        self.keep = {r: 1-number(credit.get(r, 1)) for r in self.resources}
+        self.sticky = {r for r, k in self.keep.items() if k}
         require(not (self.sticky and self.pools), "pools need departure credit")
         self.excuse()
 
     def share(self, pools):
-        """Give each member of a shrinking pool the demand it has once the others leave."""
+        """Give each member of a shrinking pool the demand it has once the others leave.
+
+        A proportional split depends on who leaves. For it, demand is only a lower
+        bound, and split() gives the exact figures once the removed VMs are known.
+        """
         require(type(pools) is dict and all(map(name, pools)), "invalid pools")
         self.before = dict(self.demand)
         self.pools = {}     # service -> (number to remove, placed members)
+        self.splits = {}    # service -> ways to share the load, all of which must fit
         for service, row in pools.items():
             fields(row, ["remove"], ["redistribute"])
             k = row["remove"]
-            require(row.get("redistribute", "equal") == "equal", "only equal redistribution is supported")
+            ways = row.get("redistribute", "equal")
+            ways = [ways] if type(ways) is str else ways
+            require(names(ways, ("equal", "proportional")) and ways, "redistribute is equal, proportional or a list of both")
             members = [v for v in self.vms if self.service[v] == service]
             placed = [v for v in members if self.current[v] is not None]
             require(type(k) is int and 0 < k <= len(placed) and k < len(members), "invalid pool removal")
             require(not any(v in self.optional for v in members), "a pool member cannot be optional")
-            self.pools[service] = (k, placed)
+            self.pools[service], self.splits[service] = (k, placed), ways
             total = {r: sum(self.demand[v][r] for v in members) for r in self.resources}
-            for v in members:
+            for v in members if "equal" in ways else ():
                 self.demand[v] = {r: x/(len(members)-k) for r, x in total.items()}
         self.removable = {v for _, placed in self.pools.values() for v in placed}
+
+    @property
+    def proportional(self):
+        return [s for s, ways in self.splits.items() if "proportional" in ways]
+
+    def shares(self, service, removed):
+        """Demand of each survivor if it takes load in proportion to its own, or None if none carries any."""
+        members = [v for v in self.vms if self.service[v] == service]
+        left = [v for v in members if v not in removed]
+        rows = {v: {} for v in left}
+        for r in self.resources:
+            total, kept = (sum(self.before[v][r] for v in vs) for vs in (members, left))
+            if total and not kept:
+                return None
+            for v in left:
+                rows[v][r] = self.before[v][r]*total/kept if kept else Fraction(0)
+        return rows
+
+    def split(self, removed):
+        """Exact demand tables, one per way of sharing. Every one must fit. All pools share one way at a time."""
+        rows = {s: self.shares(s, removed) for s in self.proportional}
+        for s, row in rows.items():
+            require(row is not None, f"no survivor of {s} carries load to share by")
+        ways = [w for w in ("equal", "proportional") if any(w in own for own in self.splits.values())]
+        tables = []
+        for way in ways or ["equal"]:
+            demand = dict(self.demand)
+            for s in rows:      # A pool with only one way uses it in both tables.
+                if way == "proportional" or "equal" not in self.splits[s]:
+                    demand.update(rows[s])
+            tables.append((way, demand))
+        return tables
 
     def excuse(self):
         """Starting loads, and the limits a final state must meet under the violation policy."""
@@ -182,9 +232,10 @@ class Model:
         return (a, b, h) not in self.together
 
 
-def changed(m, assign, loads=None):
+def changed(m, assign, loads=None, demand=None):
     """Hosts that gain or lose a VM, or hold a pool member whose demand changes."""
-    result = {h for v, h in assign.items() if h != m.current[v] or m.demand[v] != m.before[v]}
+    demand = demand or m.demand
+    result = {h for v, h in assign.items() if h != m.current[v] or demand[v] != m.before[v]}
     result |= {h for v, h in m.current.items() if h != assign.get(v)}
     if loads is not None:
         # A detour can leave measured load behind with no final change of VMs.
@@ -202,33 +253,40 @@ def check(snapshot, plan):
     require(names(retired, m.hosts) and len(retired) == m.retire, "wrong retired hosts")
     fields(a, [v for v in m.vms if v not in m.optional and v not in removed],
            [v for v in m.optional])
-    loads = {h: dict.fromkeys(m.resources, Fraction(0)) for h in m.hosts}
-    for h in m.hosts:
-        for r in m.sticky if h not in retired else ():
-            loads[h][r] = m.start[h][r]
-            require(loads[h][r] <= m.limit[h][r], f"{h}: {r} capacity")
+    tables, demands = {}, dict(m.split(set(removed)))
+    for way, demand in demands.items():
+        loads = tables[way] = {h: {r: m.start[h][r]*m.keep[r] if h not in retired else Fraction(0)
+                                   for r in m.resources} for h in m.hosts}
+        for v, h in a.items():
+            for r, x in demand[v].items() if h in loads else ():
+                # A resident's kept share is already in the starting load.
+                loads[h][r] += x*(1-m.keep[r]) if m.current[v] == h else x
     counts = {}
     moves = cost = 0
+    by_service = {}
     for v in sorted(a):
         h = a[v]
         require(h in m.allowed[v] and h not in retired, f"{v}: forbidden destination")
         if m.current[v] not in (None, h):
             moves += 1
             cost += m.cost[v]
+            by_service[m.service[v]] = by_service.get(m.service[v], 0)+1
         service = m.service[v]
         k = (h, service)
         counts[k] = counts.get(k, 0) + 1
         require(service not in m.caps or counts[k] <= m.slots(h, service), f"{h}: {service} cap")
-        for r, x in m.demand[v].items():
-            if r in m.sticky and m.current[v] == h:
-                continue     # Already in the starting load.
-            loads[h][r] += x
-            require(loads[h][r] <= m.limit[h][r], f"{h}: {r} capacity")
+    for way, loads in tables.items():
+        for h, row in loads.items():
+            for r, x in row.items():
+                require(x <= m.limit[h][r], f"{h}: {r} capacity" + f" with {way} shares"*bool(m.proportional))
+    loads = tables[min(tables)]
     for v, u in m.apart:
         require(v not in a or u not in a or a[v] != a[u] or not m.conflict(v, u, a[v]), f"{v} and {u} must be apart")
     for row in m.forbidden:
         require(any(a.get(v) != h for v, h in row.items()), "forbidden assignment")
     require(m.max_moves is None or moves <= m.max_moves, "too many moves")
+    for s, n in m.move_caps.items():
+        require(by_service.get(s, 0) <= n, f"too many moves of {s}")
     if "steps" in plan:
         end, moved, spent = _run_steps(m, plan["steps"], retired)
         require(end.at == a, "steps do not reach the assignment")
@@ -237,21 +295,27 @@ def check(snapshot, plan):
                 for r in m.sticky:
                     loads[h][r] = end.load[h][r]
 
-    def highest(hosts, resources):
+    def highest(loads, hosts, resources):
         return max((loads[h][r] / m.capacity[h][r] for h in hosts for r in resources
                     if m.capacity[h][r]), default=Fraction(0))
-    peak = highest(changed(m, a, loads) if m.changed_only else loads, m.peak_resources)
+    peak = max(highest(rows, changed(m, a, rows, demands[way]) if m.changed_only else rows, m.peak_resources)
+               for way, rows in tables.items())
     result = dict(schema=1, status="feasible", snapshot_sha256=digest(snapshot),
                 plan_sha256=digest(plan), moves=moves, peak=str(peak),
                 loads={h: {r: str(x) for r, x in row.items()} for h, row in loads.items()})
     if any("move_cost" in row for row in snapshot["vms"].values()):
         result["cost"] = cost
     if "objective" in snapshot:
-        result["overall_peak"] = str(highest(loads, m.resources))
+        result["overall_peak"] = str(max(highest(rows, rows, m.resources) for rows in tables.values()))
     if m.optional:
         result["unplaced"] = [v for v in sorted(m.optional, key=lambda v: (-m.optional[v], v)) if v not in a]
+    if m.soft:
+        result["soft_limits_checked"] = "steps" in plan
     if m.pools:
         result["removed"] = sorted(removed)
+    if len(tables) > 1:
+        result["loads_by_split"] = {way: {h: {r: str(x) for r, x in row.items()} for h, row in rows.items()}
+                                    for way, rows in tables.items()}
     if m.no_worse:
         result["existing_violations"] = (
             [dict(host=h, resource=r, limit=str(m.capacity[h][r]), start=str(m.start[h][r]),
@@ -284,7 +348,7 @@ class State:
         # is an arrival even at its original host.
         others = self.on[h] - {leaving}
         for r, x in m.demand[v].items():
-            load = self.load[h][r] - (m.demand[leaving][r] if leaving and r not in m.sticky else 0)
+            load = self.load[h][r] - (m.demand[leaving][r]*(1-m.keep[r]) if leaving else 0)
             if x and ((h, r) in m.over or load + x > m.capacity[h][r]):
                 return f"{r} capacity"
         s = m.service[v]
@@ -294,15 +358,34 @@ class State:
             u = b if v == a else a if v == b else None
             if u in others:
                 return f"{u} must be apart"
+        for r, soft in m.soft.get(h, {}).items():
+            if not self.relieves(v, h, r, soft, leaving):
+                return f"{r} soft limit"
         return None
+
+    def relieves(self, v, h, r, soft, leaving):
+        """Whether v may take h past a soft limit: h ends cooler than v's source began, and so does the source.
+
+        A swap counts as one step for both hosts. Hosts are compared by load over capacity.
+        """
+        m, x, free = self.m, self.m.demand[v][r], 1-self.m.keep[r]
+        back = m.demand[leaving][r] if leaving else Fraction(0)
+        after = self.load[h][r]+x-back*free
+        if after <= soft:
+            return True
+        src = self.at.get(v)
+        if src not in self.on or not m.capacity[h][r] or not m.capacity[src][r]:
+            return False        # A new VM, or a source whose load is unknown.
+        before, left = self.load[src][r], self.load[src][r]-x*free+back
+        cap, home = m.capacity[h][r], m.capacity[src][r]
+        return after < cap and max(after/cap, left/home) < before/home
 
     def put(self, v, h):
         src = self.at.get(v)
         if src in self.on:
             self.on[src].remove(v)
             for r, x in self.m.demand[v].items():
-                if r not in self.m.sticky:
-                    self.load[src][r] -= x
+                self.load[src][r] -= x*(1-self.m.keep[r])
         self.at[v] = h
         if h in self.on:
             self.on[h].add(v)
@@ -314,9 +397,10 @@ class State:
         dest = self.at[v]
         self.put(v, h)
         for r in self.m.sticky:
-            self.load[dest][r] -= self.m.demand[v][r]
+            kept = self.m.demand[v][r]*self.m.keep[r]
+            self.load[dest][r] -= kept
             if h in self.on:
-                self.load[h][r] -= self.m.demand[v][r]
+                self.load[h][r] -= kept
 
 
 def run_steps(m, steps, retired=()):
@@ -328,7 +412,7 @@ def _run_steps(m, steps, retired):
     """Count each migration, including detours and both legs of a swap."""
     require(type(steps) is list, "invalid steps")
     require(not m.pools, "steps do not support pools")
-    state, moves, cost = State(m, retired), 0, 0
+    state, moves, cost, by_service = State(m, retired), 0, 0, {}
     for n, step in enumerate(steps, 1):
         require(type(step) is dict, f"step {n}: invalid")
         if "swap" in step:
@@ -349,9 +433,12 @@ def _run_steps(m, steps, retired):
             if v in state.at:
                 moves += 1
                 cost += m.cost[v]
+                by_service[m.service[v]] = by_service.get(m.service[v], 0)+1
         for v, h, _ in arrivals:
             state.put(v, h)
     require(m.max_moves is None or moves <= m.max_moves, "too many moves")
+    for s, n in m.move_caps.items():
+        require(by_service.get(s, 0) <= n, f"too many moves of {s}")
     return state, moves, cost
 
 
@@ -380,9 +467,11 @@ def order(snapshot, plan, budget=20_000):
 def _order(snapshot, plan, budget=20_000):
     """Return (steps, None), or (None, assignments that rule out any direct order).
 
-    The second value covers every VM that starts on a host of the blocked group.
-    Another plan that sends them to the same places can only add arrivals there,
-    so it has no direct order either.
+    The second value is a small set of VMs that block each other if there is
+    one. Otherwise it covers every VM that starts on a host of the blocked group:
+    another plan that sends them to the same places can only add arrivals there.
+    With soft limits an extra arrival can help, by making a source hotter, so
+    then it covers every VM.
     """
     check(snapshot, {k: v for k, v in plan.items() if k != "steps"})
     m, a = Model(snapshot), plan["assign"]
@@ -390,7 +479,8 @@ def _order(snapshot, plan, budget=20_000):
     state = State(m, plan["retired"])
     # Placements and departures from offline hosts free nothing, so they can
     # always go last: by then each host holds a subset of its checked final load.
-    last = [v for v in m.vms if v in a and m.current[v] not in state.on]
+    # A soft limit depends on the source too, so then every step is searched.
+    last = [v for v in m.vms if v in a and m.current[v] not in state.on and not m.soft]
     steps, dead = [], set()
 
     def components():
@@ -399,9 +489,11 @@ def _order(snapshot, plan, budget=20_000):
         incident = {}
         for v, dst in a.items():
             src = m.current[v]
-            if src in state.on and src != dst:
+            if src != dst and (src in state.on or m.soft):
                 incident.setdefault(src, []).append(v)
                 incident.setdefault(dst, []).append(v)
+        for h in set(incident) - set(state.on):     # Unknown sources connect nothing.
+            del incident[h]
         for h in m.hosts:
             if h not in incident:
                 continue
@@ -427,7 +519,7 @@ def _order(snapshot, plan, budget=20_000):
     def go():
         nonlocal budget
         n = len(steps)
-        while True:     # Arrivals at a host with nothing left to depart are always safe.
+        while not m.soft:     # Arrivals at a host with nothing left to depart are always safe.
             sources = {m.current[v] for v in pending}
             safe = [v for v in sorted(pending) if a[v] not in sources]
             if not safe:
@@ -457,12 +549,62 @@ def _order(snapshot, plan, budget=20_000):
             dead.clear()
             touched = {m.current[v] for v in pending} | {a[v] for v in pending}
             if not go():
-                return None, {v: a.get(v) for v in m.vms if m.current[v] in touched}
+                group = {v: a.get(v) for v in m.vms if m.current[v] in touched}
+                return None, _deadlock(m, group) or ({v: a.get(v) for v in m.vms} if m.soft else group)
     except RecursionError:
         raise TimeoutError("order search too deep") from None
     result = [dict(vm=v, to=a[v]) for v in steps+last]
     require(run_steps(m, result, plan["retired"]) == a, "internal order error")
     return result, None
+
+
+def _deadlock(m, sent):
+    """The fewest VMs of sent found that block each other, as {VM: destination}, or None.
+
+    Take the first of a group of movers to go. Its destination still holds the
+    VMs that stay there and those of the group that have yet to leave. If that
+    is too much for every member, none can go first. Arrivals only add load, so
+    this holds in every plan that sends the same VMs to the same places.
+    """
+    homes = {}
+    for v in sent:
+        homes.setdefault(m.current[v], []).append(v)
+    limits = {}
+    for a, b in m.apart:
+        limits.setdefault(a, set()).add(b)
+        limits.setdefault(b, set()).add(a)
+
+    def stuck(known):
+        group = {v for v, h in known.items() if h not in (None, m.current[v])}
+        while group:
+            free = set()
+            for v in group:
+                h, s = known[v], m.service[v]
+                here = [u for u in homes.get(h, ()) if u in known and (known[u] == h or u in group)]
+                if limits.get(v, set()) & set(here):
+                    continue
+                if s in m.caps and sum(m.service[u] == s for u in here) >= m.caps[s]:
+                    continue
+                if any(x and m.start[h][r]*m.keep[r]+x+sum(m.demand[u][r] for u in here)*(1-m.keep[r]) > m.capacity[h][r]
+                       for r, x in m.demand[v].items()):
+                    continue
+                free.add(v)
+            if not free:
+                return group
+            group -= free
+        return group
+
+    core = stuck(sent)
+    if not core:
+        return None
+    ends = {sent[v] for v in core}
+    known = {v: h for v, h in sent.items() if v in core or (m.current[v] == h and h in ends)}
+    # Drop whatever the conflict does not need, large groups of stayers first.
+    for v in sorted(known, key=lambda v: (v in core, v)):
+        less = {u: h for u, h in known.items() if u != v}
+        if stuck(less):
+            known = less
+    return known
 
 
 def blocked(snapshot, plan):

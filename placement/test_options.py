@@ -7,7 +7,7 @@ import importlib.util
 import unittest
 
 from isc_placement.certify import certify
-from isc_placement import check, check_sequence, order
+from isc_placement import _order, check, check_sequence
 from isc_placement.solve import explain, propose, propose_many
 
 RESOURCES = ("cpu", "ram")
@@ -40,8 +40,77 @@ def sample(rng):
     return s
 
 
+def extend(rng, s):
+    """Add the options that sample() leaves out."""
+    s["departure_credit"] = {} if s["pools"] else {
+        r: rng.choice([0, "0.5", "0.25", 1]) for r in RESOURCES if rng.random() < .5}
+    s["max_moves_by_service"] = {k: rng.randrange(2) for k in "01" if rng.random() < .3}
+    for row in s["pools"].values():
+        row["redistribute"] = rng.choice(["equal", "proportional", ["equal", "proportional"]])
+    if not s["pools"] and rng.random() < .6:
+        s["soft_limits"] = {h: {r: rng.choice([0, 1, 2, 3, "3.5", 4]) for r in RESOURCES if rng.random() < .6}
+                            for h in s["hosts"]}
+    return s
+
+
+def walk(s, a, steps, retired):
+    """Whether moving each VM once in this order respects every rule on the way. No swaps."""
+    hosts, vms = s["hosts"], s["vms"]
+    on = {h: {v for v in vms if vms[v]["current"] == h} for h in hosts}
+    size = {v: {r: F(vms[v]["demand"][r]) for r in RESOURCES} for v in vms}
+    start = {h: {r: sum(size[v][r] for v in on[h]) for r in RESOURCES} for h in hosts}
+    load = {h: dict(row) for h, row in start.items()}
+    no_worse = s["existing_violations"] == "no_worse"
+    count = {(h, k): sum(vms[v]["service"] == k for v in on[h]) for h in hosts for k in s["service_caps"]}
+    for v in steps:
+        h, src, k = a[v], vms[v]["current"], vms[v]["service"]
+        if h in retired or h in s["offline"] or h not in vms[v]["eligible"]:
+            return False
+        for r in RESOURCES:
+            cap, x = F(hosts[h][r]), size[v][r]
+            if x and (load[h][r]+x > cap or (no_worse and start[h][r] > cap)):
+                return False
+            soft = s.get("soft_limits", {}).get(h, {}).get(r)
+            if soft is not None and load[h][r]+x > F(soft):
+                if src is None or src in s["offline"] or not cap or not F(hosts[src][r]):
+                    return False
+                was = load[src][r]/F(hosts[src][r])
+                left = (load[src][r]-x*F(s["departure_credit"].get(r, 1)))/F(hosts[src][r])
+                there = (load[h][r]+x)/cap
+                if not (was > there and max(left, there) < was and there < 1):
+                    return False
+        if k in s["service_caps"] and (sum(vms[u]["service"] == k for u in on[h]) >= s["service_caps"][k] or
+                                       (no_worse and count[h, k] > s["service_caps"][k])):
+            return False
+        if any(v in pair and set(pair)-{v} <= on[h] for pair in s["apart"]):
+            return False
+        for r in RESOURCES:
+            load[h][r] += size[v][r]
+            if src:
+                load[src][r] -= size[v][r]*F(s["departure_credit"].get(r, 1))
+        on[h].add(v)
+        if src:
+            on[src].remove(v)
+    return True
+
+
 def judge(s, a, retired):
     """None if a hard rule fails, else (score, limits exceeded as {key: relative increase})."""
+    ways = {w: 0 for row in s["pools"].values()
+            for w in ([row.get("redistribute", "equal")] if type(row.get("redistribute", "equal")) is str
+                      else row["redistribute"])} or ["equal"]
+    found = [judge_split(s, a, retired, way) for way in ways]
+    if None in found:
+        return None
+    lost, cost, _ = found[0][0]
+    over = {}
+    for _, more in found:
+        for k, x in more.items():
+            over[k] = max(x, over.get(k, 0))
+    return (lost, cost, max(row[2] for row, _ in found)), over
+
+
+def judge_split(s, a, retired, way):
     hosts, vms, no_worse = s["hosts"], s["vms"], s["existing_violations"] == "no_worse"
     here = {v: h for v, h in a.items() if h}
     old = {v: {r: F(row["demand"][r]) for r in RESOURCES} for v, row in vms.items()}
@@ -52,8 +121,11 @@ def judge(s, a, retired):
         if len(members)-len(left) != row["remove"] or any(v not in here and not vms[v]["current"] for v in members):
             return None
         for r in RESOURCES:
+            whole, kept = sum(old[u][r] for u in members), sum(old[u][r] for u in left)
+            if way == "proportional" and whole and not kept:
+                return None
             for v in members:
-                size[v][r] = sum(old[u][r] for u in members)/len(left)
+                size[v][r] = whole/len(left) if way == "equal" else old[v][r]*whole/kept if kept else F(0)
     if any(h not in vms[v]["eligible"] or h in s["offline"] or h in retired for v, h in here.items()):
         return None
     if any(all(a[v] == h for v, h in row.items()) for row in s["forbidden_assignments"]):
@@ -61,11 +133,15 @@ def judge(s, a, retired):
     over, moved = {}, [v for v in here if vms[v]["current"] not in (None, here[v])]
     touched, peak = set(), F(0)
     def final(h, r):
-        if r in s["departure_credit"] and h not in retired:
-            return sum(old[v][r] for v in vms if h in (vms[v]["current"], here.get(v)))
-        return sum(size[v][r] for v in here if here[v] == h)
+        gone = [v for v in vms if vms[v]["current"] == h != here.get(v)] if h not in retired else []
+        return (sum(size[v][r] for v in here if here[v] == h) +
+                sum(old[v][r] for v in gone)*(1-F(s["departure_credit"].get(r, 1))))
     if len(moved) > s["max_moves"]:
         over["max_moves"] = F(len(moved)-s["max_moves"], max(1, s["max_moves"]))
+    for k, most in s.get("max_moves_by_service", {}).items():
+        n = sum(vms[v]["service"] == k for v in moved)
+        if n > most:
+            over["max_moves_by_service", k] = F(n-most, max(1, most))
     for h in hosts:
         now = {v for v in here if here[v] == h}
         was = {v for v in vms if vms[v]["current"] == h}
@@ -114,17 +190,20 @@ def score(s, r):
     return tuple(gone.count(p) for p in (2, 1, 0)), receipt["cost"], F(receipt["peak"])
 
 
-def run(rng, cases, many=20):
+def run(rng, cases, many=20, new=False):
+    """Compare on random snapshots. With new, include the options that extend() adds."""
     seen = {}
     def note(k):
         seen[k] = seen.get(k, 0)+1
     for _ in range(cases):
-        s = sample(rng)
+        s = extend(rng, sample(rng)) if new else sample(rng)
+        soft = s.get("soft_limits")
+        split = any(row.get("redistribute", "equal") != "equal" for row in s["pools"].values())
         vms, pools = s["vms"], s["pools"]
         online = [h for h in s["hosts"] if h not in s["offline"]]
         choices = [list(s["hosts"])+[None]*(("optional" in row) or (row["service"] in pools and bool(row["current"])))
                    for row in vms.values()]
-        good, near = [], []
+        good, near, cuts = [], [], []
         for retired in combinations(online, s["retire"]):
             for t in product(*choices):
                 a = dict(zip(vms, t))
@@ -145,16 +224,26 @@ def run(rng, cases, many=20):
                 direct = None
                 if not pools:
                     direct = False
-                    for p in permutations(v for v in plan["assign"] if a[v] != vms[v]["current"]):
+                    movers = [v for v in plan["assign"] if a[v] != vms[v]["current"]]
+                    for p in permutations(movers):
                         try:
                             check_sequence(s, [dict(vm=v, to=a[v]) for v in p], retired)
-                            direct = True
-                            break
+                            passed = True
                         except ValueError:
-                            pass
-                    assert (order(s, plan) is not None) == direct, (s, plan)
+                            passed = False
+                        assert passed == walk(s, a, p, retired), (s, plan, p)
+                        direct = direct or passed
+                    steps, cut = _order(s, plan)
+                    assert (steps is not None) == direct, (s, plan)
+                    if cut:
+                        cuts.append(cut)
                 good.append((want, direct, t))
-        best = min((g[0] for g in good), default=None)
+        for cut in cuts:     # Nothing with an order may be ruled out.
+            assert not any(direct and all(dict(zip(vms, t))[v] == h for v, h in cut.items())
+                           for _, direct, t in good), (s, cut)
+            if len(cut) < len(vms):
+                note("small_cut")
+        best = min((g[0] for g in good if g[1] or not soft), default=None)
         r = propose(s, 20)
         note(r["status"])
         assert r["status"].startswith("infeasible") or r["solver_status"] == "OPTIMAL", r
@@ -166,9 +255,9 @@ def run(rng, cases, many=20):
                             for v, h in zip(vms, targets))
                 assert c["moves"]["lower"] <= moves and c["cost"]["lower"] <= cost, (s, c, targets)
                 assert F(c["peak_lower"]) <= peak, (s, c, targets)
-            if c["minimum_cost"]:
+            if c.get("minimum_cost"):
                 note("minimum_cost")
-            if c["optimal"]:
+            if c.get("optimal"):
                 note("optimal")
                 assert score(s, r) == min(g[0] for g in good)
         elif "certificate" in r:
@@ -190,14 +279,17 @@ def run(rng, cases, many=20):
                 assert e["reason"] == "no executable order"
         rounded = score(s, propose(s, 20, peak_scale=1000))
         assert (rounded is None) == (best is None), s
-        assert best is None or rounded[:2] == best[:2] and rounded[2] <= best[2]+F(len(vms), 1000), (s, rounded, best)
-        if good and len(good) < 30 and many:
+        assert best is None or rounded[:2] == best[:2] and rounded[2] <= best[2]+F(len(vms)*(1+new), 1000), (s, rounded, best)
+        if good and len(good) < 30 and many and not soft:
             many -= 1
             plans = [(score(s, x), tuple(x["plan"]["assign"].get(v) for v in vms)) for x in propose_many(s, 99, 20)]
             each = {}
             for g, _, t in good:
                 each[t] = min(g, each.get(t, g))
             assert [x for x, _ in plans] == sorted(each.values()) and len({t for _, t in plans}) == len(plans), s
+        if split:
+            note("split")
+            continue
         x = explain(s, 20)
         if near:
             fewest = min(n for n, _ in near)
@@ -223,6 +315,11 @@ class Oracle(unittest.TestCase):
     def test_options(self):
         seen = run(Random(21), 150)
         for kind in ("feasible", "infeasible", "additional_certificate", "unplaced", "pool", "relaxed"):
+            self.assertIn(kind, seen)
+
+    def test_new_options(self):
+        seen = run(Random(24), 150, new=True)
+        for kind in ("feasible", "infeasible", "unplaced", "split", "relaxed", "small_cut"):
             self.assertIn(kind, seen)
 
 

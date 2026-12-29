@@ -33,16 +33,20 @@ def certify(snapshot, plan=None):
         require(receipt is None, "certificate contradicts a checked plan")
         return dict(out, status="infeasible", contradiction=dict(kind=kind, **why))
 
+    # What a VM's current host keeps whether or not it leaves.
+    kept = {v: {r: x*m.keep[r] for r, x in m.before[v].items()} for v in m.vms}
     # Whole units per resource, so that every VM can be tried on every host quickly.
-    unit = {r: lcm(*(row[r].denominator for rows in (m.start, m.demand, m.limit) for row in rows.values()))
+    unit = {r: lcm(*(row[r].denominator for rows in (m.start, m.demand, m.limit, kept) for row in rows.values()))
             for r in m.resources}
 
     def whole(rows):
         return {k: {r: int(x*unit[r]) for r, x in row.items()} for k, row in rows.items()}
 
-    start, demand, limit = whole(m.start), whole(m.demand), whole(m.limit)
-    loads = {h: {r: start[h][r] if r in m.sticky else 0 for r in m.resources}
-             for h in m.hosts}
+    demand, limit, kept = whole(m.demand), whole(m.limit), whole(kept)
+    loads = {h: dict.fromkeys(m.resources, 0) for h in m.hosts}
+    for v, h in m.current.items():
+        for r, x in kept[v].items() if h in loads else ():
+            loads[h][r] += x
     counts, fixed, pinned = {}, {}, set()
     adjacent = {v: [] for v in m.vms}
     for a, b in m.apart:
@@ -50,7 +54,7 @@ def certify(snapshot, plan=None):
         adjacent[b].append((a, b, a))
 
     def added(v, h, r):
-        return 0 if r in m.sticky and m.current[v] == h else demand[v][r]
+        return demand[v][r]-(kept[v][r] if m.current[v] == h else 0)
 
     def fits(v, h):
         service = m.service[v]
@@ -61,7 +65,7 @@ def certify(snapshot, plan=None):
         load, most, need = loads[h], limit[h], demand[v]
         stays = m.current[v] == h
         for r in m.resources:
-            if load[r] + (0 if stays and r in m.sticky else need[r]) > most[r]:
+            if load[r] + need[r] - (kept[v][r] if stays else 0) > most[r]:
                 return False
         return True
 
@@ -98,6 +102,11 @@ def certify(snapshot, plan=None):
     cost = out["cost"] = _departure(m, domains, pinned, m.cost)
     if m.max_moves is not None and moves["lower"] > m.max_moves:
         return impossible("move_limit", limit=m.max_moves, required=moves["lower"])
+
+    for s, n in m.move_caps.items():
+        some = _departure(m, domains, pinned, {v: int(m.service[v] == s) for v in domains})
+        if some["lower"] > n:
+            return impossible("move_limit", service=s, limit=n, required=some["lower"])
 
     if receipt is None:
         # Retain the existing restricted-pool inequalities. No OR-Tools import.

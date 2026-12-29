@@ -3,6 +3,7 @@ from importlib.util import find_spec
 from itertools import product
 from math import ceil
 from fractions import Fraction
+from itertools import chain, repeat
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
@@ -135,12 +136,13 @@ class Bounds(TestCase):
 
     def test_uncertain_order(self):
         s = dict(hosts=hosts(a=2, b=3), vms=dict(x=vm(1, current="a")))
-        with patch("isc_placement.solve._order", side_effect=[TimeoutError(), ([dict(vm="x", to="b")], None)]):
+        with patch("isc_placement.solve._order", side_effect=chain([TimeoutError()], repeat(([dict(vm="x", to="b")], None)))):
             r = propose(s, executable=True)
         self.assertEqual(r["solver_status"], "FEASIBLE")
         self.assertEqual(r["order_timeouts"], 1)
         self.assertEqual(r["receipt"]["moves"], 1)
         self.assertEqual(r["solver_bounds"], {})  # skipped a valid zero-move plan
+        self.assertFalse(r["proven_optimal"] or any(row["proven"] for row in r["objectives"]))
         with patch("isc_placement.solve._order", side_effect=TimeoutError):
             r = propose(s, executable=True)
         self.assertEqual((r["status"], r["solver_status"], r["order_timeouts"]), ("unknown", "UNKNOWN", 2))
