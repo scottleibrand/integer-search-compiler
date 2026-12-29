@@ -91,7 +91,9 @@ where the search finds no script (for one, some peaks over changed hosts when a 
 ways and a member declares no demand), the effect of soft limits on claims about all plans, swaps when no direct
 order exists, that two or more extra moves are the fewest, that as few nights as possible need another after them, or the fewest nights where
 time alone does not decide it, the relative-increase tie break of `--explain`, callbacks, and the
-destination elimination in [certify](placement/isc_placement/certify.py). Those rely on CP-SAT or Python
+destination elimination in [certify](placement/isc_placement/certify.py). For [time series](placement/README.md#loads-that-vary-over-time),
+Python also turns each time step into a resource and `host_load` into load that stays, and one Lean file covers only its
+own time steps. Those rely on CP-SAT or Python
 and are compared with exhaustive enumeration in the tests.
 
 ## Shared weighted counts

@@ -1,6 +1,49 @@
 import argparse
 import json
+from pathlib import Path
 from . import read, check
+
+
+def run_series(args, p, snapshot, spec):
+    """The commands for a snapshot whose loads vary over time."""
+    from .series import at_steps, check_series, nightly_series, propose_series, replays
+    if args.explain or args.optimal:
+        p.error("--explain and --optimal do not support time series yet")
+    if args.nights and args.lean:
+        p.error("--nights with --lean does not support time series yet")
+    if args.plan:
+        plan = read(args.plan)
+        if args.executable and (not isinstance(plan, dict) or "steps" not in plan):
+            p.error("--executable requires explicit steps when checking a supplied plan")
+        result = check_series(snapshot, plan)
+    else:
+        solver_needed(p)
+        result = propose_series(snapshot, args.seconds, workers=args.workers, peak_scale=args.peak_scale,
+                                executable=args.executable or bool(args.nights), extra_moves=args.extra_moves)
+        plan = result.get("plan")
+    if args.nights and plan is not None:
+        result["nights"] = nightly_series(snapshot, plan, spec, args.seconds)
+    if args.lean:
+        from .proof import replay, unordered
+        if plan is not None:
+            sources = replays(snapshot, plan)
+        else:       # No plan at some time steps means none at all.
+            part = at_steps(snapshot, result["time_steps_used"])
+            sources = [args.executable and unordered(part) or replay(part)]
+        result["lean_files"] = []
+        for i, source in enumerate(sources):
+            path = Path(args.lean)
+            path = path.with_name(f"{path.stem}-{i+1}{path.suffix}") if i else path
+            with open(path, "x", encoding="utf-8") as f:
+                f.write(source)
+            result["lean_files"].append(str(path))
+    return result
+
+
+def solver_needed(p):
+    import importlib.util
+    if importlib.util.find_spec("ortools") is None:
+        p.error("install isc-placement[solve] to search")
 
 
 def main():
@@ -28,15 +71,17 @@ def main():
     try:
         snapshot = read(args.snapshot)
         spec = args.nights and read(args.nights)
+        from .series import timed
+        if isinstance(snapshot, dict) and timed(snapshot):
+            print(json.dumps(run_series(args, p, snapshot, spec), sort_keys=True))
+            return
         if args.plan and not args.explain:
             plan = read(args.plan)
             if args.executable and (not isinstance(plan, dict) or "steps" not in plan):
                 p.error("--executable requires explicit steps when checking a supplied plan")
             result = check(snapshot, plan)
         else:
-            import importlib.util
-            if importlib.util.find_spec("ortools") is None:
-                p.error("install isc-placement[solve] to search")
+            solver_needed(p)
             from .solve import explain, propose
             if args.explain:
                 result = explain(snapshot, args.seconds, workers=args.workers,

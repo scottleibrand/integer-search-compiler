@@ -231,6 +231,40 @@ own. If the plan makes one extra move, `--lean` also proves that no order of sin
 moves carries out the same layout without one. The claim for more extra moves rests on the
 search. [Tests](test_detours.py) compare it with every possible walk on small fleets.
 
+### Loads that vary over time
+
+A host's peak does not fall by a VM's own peak when that VM leaves, unless both come at
+the same time. To plan with the real relief, give a series in place of one number:
+
+```json
+"hosts": {"h1": {"cpu": 81, "ram": 512}, "h2": {"cpu": 70, "ram": 512}},
+"host_load": {"h1": {"cpu": [62, 80, 71]}},
+"vms": {"scan": {"service": "scan", "current": "h1", "demand": {"cpu": [9, 1, 2], "ram": 16}}}
+```
+
+Entry *t* of every list is the same moment, and all lists have the same length. Every
+limit then holds at every time step, after every move. The VM `scan` peaks at 9 but frees only 1
+at the host's busiest time. Limits such as capacity and `end_limits` stay single numbers.
+
+* A VM that has a host needs a series for each resource that has one. A new VM may
+  have one number, which then counts at all times.
+* `host_load` is optional. Load that the listed VMs do not explain stays on the host. If the VMs
+  add up to more than the host's measured load, the sum of the VMs counts, and the result
+  lists the largest gap under `overcounted`. `host_load` does not work with `retire`.
+* Use the same clock and sampling interval for hosts and VMs. Peaks shorter than an interval do not show in averages.
+  A series says what happened, so leave room for growth.
+
+The CLI notices the lists by itself. In Python, use `propose_series`, `check_series` and `nightly_series` from
+`isc_placement.series`. The search uses only the time steps that matter
+(`time_steps_used`), then checks its plan at all of them. In the receipt, `peaks` replaces `loads`. For each changed
+host it has the highest load at the `start`, `during` the moves and at the `end`, each with its time step, counted from 0.
+On a synthetic fleet of 10 hosts and 150 VMs, 2,016 steps (a week in 5-minute samples) took 12 seconds.
+
+`--lean` writes one file per 24 time steps (`plan.lean`, `plan-2.lean` and so on), listed as `lean_files`. All of
+them together cover the plan. How `host_load` turns into load that stays is computed by
+Python and visible in the source. If no plan exists, one file for the steps used is enough. `--explain`,
+`--optimal` and `--nights` with `--lean` do not support series yet.
+
 ### Exchanges that cool busy hosts
 
 Moves between hosts are planned together, so exchanges among three or more hosts need no option.
@@ -243,7 +277,7 @@ rules out every order, allow slightly more on the way with an [end limit](#end-l
 hosts keep the usual limit. With `"objective": {"peak_resources": ["cpu"], "peak_over":
 "changed_hosts"}`, ties in move cost go to the plan with the lowest load over capacity among the
 hosts it touches. Give every VM `"move_cost": 0` and set `max_moves` to put that first.
-Loads add up as if all peaks came at once.
+Without [series](#loads-that-vary-over-time), loads add up as if all peaks came at once. That can overstate how much a departure frees.
 
 ## Nightly batches
 
