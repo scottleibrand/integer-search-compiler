@@ -1,5 +1,7 @@
 """Offline final-state placement. No solver or cluster access needed for check()."""
 from fractions import Fraction
+from itertools import combinations
+from time import monotonic
 import hashlib
 import json
 import re
@@ -481,7 +483,7 @@ def order(snapshot, plan, budget=20_000):
     return _order(snapshot, plan, budget)[0]
 
 
-def _order(snapshot, plan, budget=20_000):
+def _order(snapshot, plan, budget=20_000, *, until=float("inf")):
     """Return (steps, None), or (None, assignments that rule out any direct order).
 
     The second value is a small set of VMs that block each other if there is
@@ -548,6 +550,8 @@ def _order(snapshot, plan, budget=20_000):
         key = frozenset(pending)
         if key not in dead:
             for v in sorted(pending):
+                if monotonic() >= until:
+                    raise TimeoutError("order search deadline reached")
                 if state.problem(v, a[v]) is None:
                     budget -= 1
                     if budget < 0:
@@ -567,7 +571,7 @@ def _order(snapshot, plan, budget=20_000):
             touched = {m.current[v] for v in pending} | {a[v] for v in pending}
             if not go():
                 group = {v: a.get(v) for v in m.vms if m.current[v] in touched}
-                return None, _deadlock(m, group) or ({v: a.get(v) for v in m.vms} if m.soft else group)
+                return None, _deadlock(m, group, until=until) or ({v: a.get(v) for v in m.vms} if m.soft else group)
     except RecursionError:
         raise TimeoutError("order search too deep") from None
     result = [dict(vm=v, to=a[v]) for v in steps+last]
@@ -575,7 +579,7 @@ def _order(snapshot, plan, budget=20_000):
     return result, None
 
 
-def _deadlock(m, sent):
+def _deadlock(m, sent, *, until=float("inf")):
     """The fewest VMs of sent found that block each other, as {VM: destination}, or None.
 
     Take the first of a group of movers to go. Its destination still holds the
@@ -616,11 +620,38 @@ def _deadlock(m, sent):
         return None
     ends = {sent[v] for v in core}
     known = {v: h for v, h in sent.items() if v in core or (m.current[v] == h and h in ends)}
-    # Drop whatever the conflict does not need, large groups of stayers first.
+    # A reciprocal pair is the smallest possible deadlock in a feasible final
+    # assignment. Look for one before greedy deletion can lose it to a longer cycle.
+    edges = {}
+    for v in sorted(core):
+        src, dst = m.current[v], sent[v]
+        for u in edges.get((dst, src), ()):
+            if monotonic() >= until:
+                return known
+            pair = {v: dst, u: src}
+            if stuck(pair):
+                return pair
+        edges.setdefault((src, dst), []).append(v)
+
+    # Removing a constraint can only make other departures easier. First get
+    # an inclusion-minimal conflict, then check smaller subsets on small inputs.
+    original = known
     for v in sorted(known, key=lambda v: (v in core, v)):
+        if monotonic() >= until:
+            return known
         less = {u: h for u, h in known.items() if u != v}
         if stuck(less):
             known = less
+    if len(original) <= 12:
+        for size in range(3, len(known)):
+            for subset in combinations(sorted(original), size):
+                if monotonic() >= until:
+                    return known
+                if sum(v in core for v in subset) < 2:
+                    continue
+                small = {v: sent[v] for v in subset}
+                if stuck(small):
+                    return small
     return known
 
 

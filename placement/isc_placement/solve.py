@@ -794,7 +794,7 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
             return True     # Passed before.
         if executable:
             try:
-                steps, cut = _order(snapshot, plan)
+                steps, cut = _order(snapshot, plan, until=deadline)
             except TimeoutError:
                 # New VMs can always be placed last, so only placed VMs decide the
                 # order. A soft limit can depend on the new ones too.

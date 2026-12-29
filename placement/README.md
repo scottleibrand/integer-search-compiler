@@ -120,9 +120,13 @@ For a fixed assignment, moves sharing a host form connected components.
 An arrival sees only the state of its destination, and a move changes only
 its two endpoints. After checking global constraints, the planner searches
 each component separately with one shared branch budget. A timeout is
-inconclusive. If a group of moves block each other, `propose` looks for the
-smallest such set and rules out only that, whatever other VMs do, since extra
-arrivals cannot unblock it. With soft limits an arrival can help by making a source
+inconclusive. When a group of moves block each other, `propose` first
+looks for a blocked pair, then drops unnecessary assignments. For conflicts
+with up to 12 candidate assignments it also checks smaller subsets while
+time remains. Larger conflicts and early stops can yield a sufficient set
+without establishing that it is the smallest. The solver can exclude that
+set across plans because extra arrivals cannot clear a capacity, separation
+or service conflict. With soft limits an arrival can help by making a source
 hotter, so other failures rule out one assignment at a time. After the first
 failure it also looks for plans that split into a few rounds of moves, each of
 which fits in any order. If time runs out it returns the best plan with an order. [Components.lean](Components.lean) proves the equivalence for

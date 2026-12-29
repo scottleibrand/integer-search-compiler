@@ -121,6 +121,15 @@ class Limits(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "over 500"):
                 Search(Model(s))
 
+    def test_smaller_cycle_survives_greedy_deletion(self):
+        # Removing the earliest VM first would leave only the longer cycle.
+        for first, second in (("ab", "xyz"), ("abc", "wxyz")):
+            fleet = first+second
+            s = dict(hosts=hosts(**{v: 10 for v in fleet}), vms={v: vm(6, v) for v in fleet})
+            def cycle(group):
+                return dict(zip(group, group[1:]+group[:1]))
+            self.assertEqual(_deadlock(Model(s), cycle(first) | cycle(second)), cycle(first))
+
     def test_smallest_conflict(self):
         s = dict(hosts=hosts(a=10, b=10, c=50), vms=dict(
             p=vm(6, "a"), q=vm(6, "b"), i=vm(4, "a"), j=vm(4, "b"), k=vm(1, "c")))
