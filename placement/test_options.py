@@ -116,16 +116,18 @@ def judge_split(s, a, retired, way):
     old = {v: {r: F(row["demand"][r]) for r in RESOURCES} for v, row in vms.items()}
     size = {v: dict(d) for v, d in old.items()}
     for service, row in s["pools"].items():
+        rule = row.get("redistribute", "equal")
+        use = rule if isinstance(rule, str) else way if len(rule) > 1 else rule[0]
         members = [v for v in vms if vms[v]["service"] == service]
         left = [v for v in members if v in here]
         if len(members)-len(left) != row["remove"] or any(v not in here and not vms[v]["current"] for v in members):
             return None
         for r in RESOURCES:
             whole, kept = sum(old[u][r] for u in members), sum(old[u][r] for u in left)
-            if way == "proportional" and whole and not kept:
+            if use == "proportional" and whole and not kept:
                 return None
             for v in members:
-                size[v][r] = whole/len(left) if way == "equal" else old[v][r]*whole/kept if kept else F(0)
+                size[v][r] = whole/len(left) if use == "equal" else old[v][r]*whole/kept if kept else F(0)
     if any(h not in vms[v]["eligible"] or h in s["offline"] or h in retired for v, h in here.items()):
         return None
     if any(all(a[v] == h for v, h in row.items()) for row in s["forbidden_assignments"]):
@@ -316,8 +318,54 @@ def run(rng, cases, many=20, new=False):
     return seen
 
 
+def mixed_pools(rng, cases):
+    """Enumerate all legal removal pairs and destinations independently of CP-SAT."""
+    feasible = 0
+    for _ in range(cases):
+        hosts = {h: dict(cpu=rng.randrange(2, 16), ram=1) for h in "abc"}
+        vms = {}
+        for v in "uvxyz":
+            src = rng.choice("abc")
+            vms[v] = dict(current=src, demand=dict(cpu=rng.randrange(8), ram=0),
+                          eligible=[src] if rng.random() < .65 else list("abc"),
+                          service="s" if v in "uv" else "t", move_cost=rng.randrange(3))
+        s = dict(hosts=hosts, vms=vms, service_caps={}, apart=[], offline=[], retire=0, max_moves=5,
+                 forbidden_assignments=[], departure_credit={}, existing_violations=rng.choice(["forbid", "no_worse"]),
+                 objective=dict(peak_over=rng.choice(["all_hosts", "changed_hosts"]), peak_resources=["cpu"]),
+                 pools=dict(s=dict(remove=1, redistribute="proportional"),
+                            t=dict(remove=1, redistribute=["equal", "proportional"])))
+        good = []
+        for gone in product("uv", "xyz"):
+            kept = [v for v in vms if v not in gone]
+            for choices in product(*(vms[v]["eligible"] for v in kept)):
+                assign = dict(zip(kept, choices))
+                verdict = judge(s, dict.fromkeys(gone) | assign, [])
+                plan = dict(assign=assign, retired=[], removed=list(gone))
+                try:
+                    got = score(s, dict(status="feasible", receipt=check(s, plan)))
+                except ValueError:
+                    got = None
+                want = verdict[0] if verdict and not verdict[1] else None
+                assert got == want, (s, plan, got, want)
+                if want is not None:
+                    good.append(want)
+        result = propose(s)
+        assert score(s, result) == min(good, default=None), (s, result, good)
+        if good:
+            assert result["proven_optimal"] and result["objectives"][-1]["at_least"] == str(min(good)[2])
+            certify(s, result["plan"])
+            feasible += 1
+        else:
+            assert result["status"].startswith("infeasible"), result
+    return feasible, cases-feasible
+
+
 @unittest.skipUnless(importlib.util.find_spec("ortools"), "install solve extra")
 class Oracle(unittest.TestCase):
+    def test_mixed_pools(self):
+        feasible, impossible = mixed_pools(Random(20516), 20)
+        self.assertTrue(feasible and impossible)
+
     def test_options(self):
         seen = run(Random(21), 150)
         for kind in ("feasible", "infeasible", "additional_certificate", "unplaced", "pool", "relaxed"):

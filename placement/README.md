@@ -343,6 +343,33 @@ The test enumerates every feasible final assignment and checks all bounds.
 python -c 'from test_options import run, Random; print(run(Random(20261228), 1500))'
 ```
 
+### Replaying the operational policy checks
+
+Run these in the `placement` directory with assertions enabled. All inputs
+are synthetic. The first command compares small instances against exhaustive
+enumeration. The second checks every combination of removals from two
+pools, one requiring proportional shares and one requiring both splits.
+
+```sh
+python -c 'from test_options import Random, run; print(run(Random(29012), 2000, new=True))'
+python -c 'from test_options import Random, mixed_pools; print(mixed_pools(Random(20516), 320))'
+python bench_repair.py
+```
+
+On Linux with Python 3.12 and OR-Tools 9.12, all 2,000 general cases agreed.
+The mixed-pool sweep matched the independent calculations for all 220 feasible
+and 100 infeasible cases, including the feasible plans' minimum cost and peak.
+
+The last command tests whether an explanation survives a short search budget.
+It adds 24 requests to 600 residents on 60 hosts. To compare with the earlier
+solver, copy `bench_repair.py` into the `placement` directory of revision
+`5bc7616` and run it there. With a 0.2-second budget, three runs there gave
+`unknown`. Three runs at `f800531` produced rechecked zero-move repairs in
+0.251–0.260 seconds wall time. Each raised three limits and left the minimum
+unproved. The deadline covers search, with validation adding time. Results
+depend on machine load. With a 0.12-second budget two of five additional runs
+still returned `unknown`.
+
 ## Optional Lean replay
 
 For partial departure credit, service move caps, soft limits or proportional
