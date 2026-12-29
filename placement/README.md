@@ -74,6 +74,8 @@ It says nothing about other possible plans. Use `read(path)` to reject duplicate
 * `"soft_limits": {"b": {"cpu": 60}}` sets a lower limit, in the units of the
   capacity, that a step may exceed only to relieve a hotter host. See
   [below](#soft-limits).
+* `"end_limits": {"b": {"cpu": 82}}` sets the most that a host may carry once the plan is done.
+  Moves may go over it, up to the capacity. See [below](#end-limits).
 * The receipt contains exact rational strings and SHA-256 identifiers for sorted
   compact Python JSON. Recompute it for comparison. It is unsigned. Keep inputs
   and outputs private, including host IDs in errors and receipts.
@@ -131,6 +133,27 @@ that adds nothing to a resource already above its soft limit is judged too.
 Departures count as `departure_credit` says. A swap is one step for both hosts.
 `check` can judge this only if the plan has `steps`, as `soft_limits_checked`
 in the receipt says. `propose` always returns steps when soft limits are set.
+
+### End limits
+
+Capacity applies after every step and at the end. To let a host get a little busier on
+the way but not in the result, set its capacity to what it may reach and its end limit
+to where it has to finish. For a host that starts at 82, this allows one more point
+during the moves:
+
+```json
+"hosts": {"a": {"cpu": 83}},
+"end_limits": {"a": {"cpu": 82}}
+```
+
+A lower end limit requires relief. The limit has no exceptions. Under `no_worse`, a host that starts
+above its end limit has to finish at or below it. With partial `departure_credit`, what a
+VM leaves behind at a temporary stop counts. Utilization and the peak objective still
+divide by capacity. `explain` can raise an end limit and reports it as `end_limit`.
+Lean replay and the proofs that no plan is possible cover these limits too.
+
+If a plan is split into nights, no stopping point before the last leaves a host above both its end limit and
+its starting load. A plan that is cut off within a night can still leave a host over its end limit, up to its capacity.
 
 ### Finding an order
 
@@ -215,7 +238,8 @@ Suppose a VM needs more memory on a busy host. Enter its new demand and list onl
 current host as eligible. If hosts run above your usual CPU limit, `no_worse` lets nothing onto
 them that uses CPU. To allow exchanges that leave a host no busier, keep the default
 `"existing_violations": "forbid"` and set that host's CPU capacity to its present load, or
-lower to require relief. Then a small VM can arrive once a larger one has left. The other
+lower to require relief. Then a small VM can arrive once a larger one has left. If that
+rules out every order, allow slightly more on the way with an [end limit](#end-limits). The other
 hosts keep the usual limit. With `"objective": {"peak_resources": ["cpu"], "peak_over":
 "changed_hosts"}`, ties in move cost go to the plan with the lowest load over capacity among the
 hosts it touches. Give every VM `"move_cost": 0` and set `max_moves` to put that first.

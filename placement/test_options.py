@@ -53,6 +53,9 @@ def extend(rng, s):
         if rng.random() < .5:
             s["hard_limits"] = {h: {r: x for r in row if (x := rng.choice(range(1, 7))) and
                                     F(row[r]) <= x <= F(s["hosts"][h][r])} for h, row in s["soft_limits"].items()}
+    if rng.random() < .4:
+        s["end_limits"] = {h: {r: rng.choice([0, 2, 3, "3.5", "4.25", 5, 6, 8]) for r in RESOURCES if rng.random() < .5}
+                           for h in s["hosts"] if rng.random() < .6}
     return racks(rng, s) if rng.random() < .5 else s
 
 
@@ -183,19 +186,23 @@ def judge_split(s, a, retired, way):
             if no_worse and before > cap:       # A raise has to clear the starting load too.
                 worse = (not cap and after) or after > before or any(size[v][r] for v in now-was)
                 after = max(after, before)
-            if worse and h not in s["offline"]:
-                if not cap:
+            most, end = s.get("end_limits", {}).get(h, {}).get(r), final(h, r)
+            if h in s["offline"] or most is None or end <= F(most):
+                most = None
+            if (worse or most is not None) and h not in s["offline"]:
+                if not cap or most is not None and not F(most):
                     # The tie break prices a zero capacity in integer model units.
                     # Partial credit and soft ceilings can refine that unit.
                     amounts = [F(row[r]) for row in [*hosts.values(), *old.values(), *size.values()]]
                     keep = 1-F(s["departure_credit"].get(r, 1))
                     amounts.extend(d[r]*keep for d in size.values())
                     amounts.extend(F(row[r]) for row in s.get("soft_limits", {}).values() if r in row)
+                    amounts.extend(F(row[r]) for g, row in s.get("end_limits", {}).items() if r in row and g not in s["offline"])
                     unit = lcm(*(x.denominator for x in amounts))
-                    cap_unit = F(1, unit)
-                else:
-                    cap_unit = cap
-                over["capacity", h, r] = (after-cap)/cap_unit
+                if worse:
+                    over["capacity", h, r] = (after-cap)/(cap or F(1, unit))
+                if most is not None:
+                    over["end", h, r] = (end-F(most))/(F(most) or F(1, unit))
         for service, cap in s["service_caps"].items():
             n = {v for v in now if vms[v]["service"] == service}
             b = {v for v in was if vms[v]["service"] == service}

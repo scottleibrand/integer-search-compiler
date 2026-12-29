@@ -198,7 +198,8 @@ class Search:
         # post-redistribution units, including grandfathered load limits.
         kept = {v: {r: x*m.keep[r] for r, x in m.demand[v].items()} for v in m.vms}
         soft = [{r: m.soft.get(h, {}).get(r, Fraction(0)) for r in m.resources} for h in m.soft]
-        rows = [*m.capacity.values(), *m.before.values(), *m.demand.values(), *m.limit.values(), *kept.values(), *soft]
+        ends = [{r: m.ends[h].get(r, Fraction(0)) for r in m.resources} for h in m.ends]
+        rows = [*m.capacity.values(), *m.before.values(), *m.demand.values(), *m.policy.values(), *ends, *kept.values(), *soft]
         unit = {r: lcm(*(x[r].denominator for x in rows)) for r in m.resources}
         self.unit = unit
         self.demand = {v: [int(m.demand[v][r]*unit[r]) for r in m.resources] for v in m.vms}
@@ -207,6 +208,7 @@ class Search:
         self.removals = self.combos()
         self.capacity = {h: [int(m.capacity[h][r]*unit[r]) for r in m.resources] for h in m.hosts}
         self.limit = {h: [int(m.limit[h][r]*unit[r]) for r in m.resources] for h in m.hosts}
+        self.policy = {h: [int(m.policy[h][r]*unit[r]) for r in m.resources] for h in m.hosts}     # Without end limits.
         # Hosts where each VM fits on its own.
         self.fits = {v: [h for h in m.allowed[v]
                          if all(d <= c for d, c in zip(self.demand[v], self.limit[h]))
@@ -391,11 +393,15 @@ class Search:
                 empty = off.get(h) if r in m.sticky and base else None     # Retiring clears a kept load.
                 room = pairs+([(-base, empty)] if empty is not None else [])
                 if relax and (h, r) in m.over:
-                    exceeded(room, base, self.capacity[h][i], int(m.start[h][r]*self.unit[r]), self.limit[h][i],
+                    exceeded(room, base, self.capacity[h][i], int(m.start[h][r]*self.unit[r]), self.policy[h][i],
                              [x[v, h] for v in where[h] if m.current[v] != h and self.demand[v][i]],
                              any(m.current[v] != h and self.demand[v][i] for v in held[h]), ("capacity", h, r))
+                elif relax:
+                    at_most(room, self.policy[h][i]-base, ("capacity", h, r))
                 else:
-                    at_most(room, self.limit[h][i]-base, ("capacity", h, r))
+                    at_most(room, self.limit[h][i]-base)
+                if relax and r in m.ends.get(h, {}):
+                    at_most(room, int(m.ends[h][r]*self.unit[r])-base, ("end_limit", h, r))
                 if cool and r in m.soft.get(h, {}):
                     room = int(m.soft[h][r]*self.unit[r])-base
                     if any(m.current[v] != h for v in held[h]):
@@ -1318,10 +1324,12 @@ def raised(snapshot, changes):
     # A caller may reuse a capacity dict for multiple hosts. Copy each row
     # independently so changing one host cannot alter another host's limits.
     result = dict(snapshot, hosts={h: dict(row) for h, row in snapshot["hosts"].items()})
+    if "end_limits" in snapshot:
+        result["end_limits"] = {h: dict(row) for h, row in snapshot["end_limits"].items()}
     for change in changes:
         kind, more = change["limit"], change["increase"]
-        if kind == "capacity":
-            row, r = result["hosts"][change["host"]], change["resource"]
+        if kind in ("capacity", "end_limit"):
+            row, r = result["hosts" if kind == "capacity" else "end_limits"][change["host"]], change["resource"]
             row[r] = decimal(Fraction(row[r])+Fraction(more))
         elif kind == "max_moves":
             result["max_moves"] += more
@@ -1352,10 +1360,13 @@ def _stationary_repair(search, until):
 
     def excess(h, service, extra=None):
         for i, r in enumerate(m.resources):
-            over = load[h][i]+(extra[i] if extra else 0)-search.limit[h][i]
-            if over > 0:
+            now = load[h][i]+(extra[i] if extra else 0)
+            if now > search.policy[h][i]:
                 # m.allowed prevents arrivals on protected resources.
-                yield ("capacity", h, r), over, search.capacity[h][i]
+                yield ("capacity", h, r), now-search.policy[h][i], search.capacity[h][i]
+            most = int(m.ends.get(h, {}).get(r, 0)*search.unit[r])
+            if r in m.ends.get(h, {}) and now > most:
+                yield ("end_limit", h, r), now-most, most
         if service in m.caps:
             n = counts.get((h, service), 0)+1-m.slots(h, service)
             if n > 0:
@@ -1372,7 +1383,7 @@ def _stationary_repair(search, until):
 
     terms = []
     for h in m.hosts:
-        if any((h, r) in m.over and m.start[h][r] > m.limit[h][r] for r in m.resources):
+        if any((h, r) in m.over and m.start[h][r] > m.policy[h][r] for r in m.resources):
             return None     # Protected zero-capacity violation must be cleared.
         terms.extend(excess(h, None))
     for (h, service), n in counts.items():
@@ -1442,6 +1453,8 @@ def explain(snapshot, seconds=5, *, workers=1, plan=None):
             model.add(var >= used[key])
             if key[0] == "capacity":
                 old = search.capacity[key[1]][m.resources.index(key[2])]
+            elif key[0] == "end_limit":
+                old = int(m.ends[key[1]][key[2]]*search.unit[key[2]])
             else:
                 old = m.max_moves if key[0] == "max_moves" else (
                     m.caps if key[0] == "service_cap" else m.move_caps)[key[1]]
@@ -1542,9 +1555,9 @@ def explain(snapshot, seconds=5, *, workers=1, plan=None):
         best["refined"] = False
     changes = []
     for key, more in best["raised"].items():
-        if key[0] == "capacity":
+        if key[0] in ("capacity", "end_limit"):
             _, h, r = key
-            changes.append(dict(limit="capacity", host=h, resource=r, increase=decimal(Fraction(more, search.unit[r]))))
+            changes.append(dict(limit=key[0], host=h, resource=r, increase=decimal(Fraction(more, search.unit[r]))))
         elif key[0] == "max_moves":
             changes.append(dict(limit="max_moves", increase=more))
         else:

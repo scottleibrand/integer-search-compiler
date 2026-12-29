@@ -46,6 +46,8 @@ def fleet(rng):
         row["current"] = rng.choice(row.get("eligible", names))
     if rng.random() < .1:
         s["offline"] = ["a"]
+    if rng.random() < .4:
+        s["end_limits"] = {h: dict(cpu=rng.randint(3, 8)) for h in names if rng.random() < .7}
     return s
 
 
@@ -82,12 +84,14 @@ def fewest(s, plan, most):
     seen, tick = {heap[0][2]}, 0
     while heap:
         moves, _, paths = heappop(heap)
-        if all(path[-1] == a[v] for v, path in zip(vs, paths)):
-            return moves-direct
         state = State(m, plan["retired"])
         for v, path in zip(vs, paths):      # Loads depend on the paths, not on their order.
             for h in path[1:]:
                 state.put(v, h)
+        if all(path[-1] == a[v] for v, path in zip(vs, paths)) and not any(
+                state.load[h][r] > int(x) for h, row in s.get("end_limits", {}).items() if h in m.hosts
+                for r, x in row.items()):
+            return moves-direct
         for i, (v, path) in enumerate(zip(vs, paths)):
             for h in m.hosts:
                 if h == path[-1] or len(path) == 3 or len(path) == 2 and (path[-1] == a[v] or h != a[v]):

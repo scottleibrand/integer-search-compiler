@@ -56,7 +56,7 @@ class Model:
                                            "existing_violations", "forbidden_assignments", "max_moves",
                                            "objective", "pools", "departure_credit",
                                            "max_moves_by_service", "soft_limits", "hard_limits",
-                                           "domains", "domain_caps"])
+                                           "domains", "domain_caps", "end_limits"])
         self.snapshot = snapshot
         hosts, vms = snapshot["hosts"], snapshot["vms"]
         require(type(hosts) is dict and hosts and all(map(name, hosts)), "invalid hosts")
@@ -127,6 +127,11 @@ class Model:
             self.hard[h] = {r: number(x) for r, x in row.items()}
             require(all(self.soft[h][r] <= x <= self.capacity[h][r] for r, x in self.hard[h].items()),
                     "hard_limits must lie between soft limits and capacity")
+        # The most a host may carry once the plan is done. Steps may go over it.
+        ends = snapshot.get("end_limits", {})
+        require(type(ends) is dict and all(h in hosts and type(row) is dict and set(row) <= set(self.resources)
+                                           for h, row in ends.items()), "invalid end_limits")
+        self.ends = {h: {r: number(x) for r, x in row.items()} for h, row in ends.items() if h in self.hosts}
         self.forbidden = snapshot.get("forbidden_assignments", [])
         require(type(self.forbidden) is list and all(
                 type(row) is dict and row and all(v in vms and name(h) and h in hosts
@@ -271,8 +276,14 @@ class Model:
         self.limit = {h: dict(self.capacity[h]) for h in self.hosts}
         self.over, self.over_service, self.together, self.over_zone = set(), set(), set(), {}
         self.reach = dict(self.allowed)     # Destinations if exceeded limits could be raised.
-        if not self.no_worse:
-            return
+        if self.no_worse:
+            self.tolerate()
+        self.policy = {h: dict(row) for h, row in self.limit.items()}   # Without end limits.
+        for h, row in self.ends.items():
+            for r, x in row.items():
+                self.limit[h][r] = min(self.limit[h][r], x)
+
+    def tolerate(self):
         for h in self.hosts:
             for r in self.resources:
                 if self.start[h][r] > self.capacity[h][r]:
@@ -359,7 +370,8 @@ def check(snapshot, plan):
     for way, loads in tables.items():
         for h, row in loads.items():
             for r, x in row.items():
-                require(x <= m.limit[h][r], f"{h}: {r} capacity" + f" with {way} shares"*bool(m.proportional))
+                require(x <= m.policy[h][r], f"{h}: {r} capacity" + f" with {way} shares"*bool(m.proportional))
+                require(x <= m.limit[h][r], f"{h}: {r} end limit" + f" with {way} shares"*bool(m.proportional))
     loads = tables[min(tables)]
     for v, u in m.apart:
         require(v not in a or u not in a or a[v] != a[u] or not m.conflict(v, u, a[v]), f"{v} and {u} must be apart")
@@ -375,6 +387,7 @@ def check(snapshot, plan):
             if h not in retired:
                 for r in m.sticky:
                     loads[h][r] = end.load[h][r]
+                    require(loads[h][r] <= m.ends.get(h, {}).get(r, loads[h][r]), f"{h}: {r} end limit")
 
     def highest(loads, hosts, resources):
         return max((loads[h][r] / m.capacity[h][r] for h in hosts for r in resources
@@ -789,6 +802,9 @@ def blocked(snapshot, plan):
             problem = state.problem(v, h)
             if problem:
                 return problem + (f" with {way} shares" if way and problem.endswith(" capacity") else "")
+            for r, most in m.ends.get(h, {}).items():
+                if loads[h][r]+m.demand[v][r] > most:
+                    return f"{r} end limit"
         for row in m.forbidden:
             if row.get(v) == h and all(u == v or state.at.get(u) == dst for u, dst in row.items()):
                 return "forbidden assignment"

@@ -136,7 +136,7 @@ where they started and the VMs in there have arrived. Others only add load. -/
 def blocked (c : Case) (q : Known) (there vs : List Nat) (v h : Nat) (x : VM) : Bool :=
   let rests := fun (y : VM) (u : Nat) => y.src == h && (vs.contains u || (q.contains (u,h) && !there.contains u))
   let came := fun (u : Nat) => there.contains u && q.contains (u,h)
-  c.limits.any (fun l => l.host == h && qty x l != 0 && (over c l ||
+  c.limits.any (fun l => !l.last && l.host == h && qty x l != 0 && (over c l ||
     decide (l.cap < qty x l + (base c l + sumJobs c fun y u =>
       (if rests y u && u != v then here y l else 0) + if came u && u != v then adds y l h else 0)))) ||
   c.apart.any (fun p => (p.1 == v || p.2 == v) && p.1 != p.2 &&
@@ -784,11 +784,11 @@ theorem blocked_sound (a : Agrees c q f) {s e : State} {m : Nat → Bool} {there
     have shut_ := fenced_sound (q := q) (there := there) (vs := vs) a t hx old gone wait doors
     simp only [blocked, shut_, Bool.or_false, Bool.or_eq_true, List.any_eq_true] at b
     rcases b with ⟨l, hl, b⟩ | ⟨⟨p1, p2⟩, hp, b⟩
-    · rw [Bool.and_eq_true, Bool.and_eq_true, beq_iff_eq, bne_iff_ne, Bool.or_eq_true] at b
-      obtain ⟨⟨host, need⟩, b⟩ := b
+    · rw [Bool.and_eq_true, Bool.and_eq_true, Bool.and_eq_true, beq_iff_eq, bne_iff_ne, Bool.or_eq_true, Bool.not_eq_true'] at b
+      obtain ⟨⟨⟨step, host⟩, need⟩, b⟩ := b
       have row := rows l hl
       rw [show qty (put f x v) l = qty x l from rfl, over_plan] at row
-      simp only [Bool.or_eq_true, bne_iff_ne, host, ne_eq, not_true_eq_false, false_or, Bool.and_eq_true,
+      simp only [Bool.or_eq_true, step, Bool.false_eq_true, bne_iff_ne, host, ne_eq, not_true_eq_false, false_or, Bool.and_eq_true,
         beq_iff_eq, need, Bool.not_eq_true', decide_eq_true_eq] at row
       obtain ⟨⟨no, fits⟩, _⟩ := row
       rcases b with b | b
@@ -1013,14 +1013,15 @@ theorem Link.allowed (k : Link c c' f a b δ stuck) (g : Good c f ret)
     · simp only [okHost, Case.plan, put, Bool.and_eq_true, bne_iff_ne, List.contains_iff_mem] at h1 ⊢
       rw [k.online]
       exact ⟨⟨h1.1.1, t.allowed h1.1.1.1 h1.1.2⟩, h1.2⟩
-    · obtain ⟨l, hl, e1, e2, _, e4, e5, _, cap, _⟩ := k.limit l' hl'
+    · obtain ⟨l, hl, e1, e2, _, ⟨e4, la⟩, e5, _, cap, _⟩ := k.limit l' hl'
       have w := h2 l hl
       have so : relieves (c'.plan f ret) s next v l' = true := by simp [relieves, open_ l' hl']
-      rw [so, e1]
+      rw [so, e1, la]
       simp only [Bool.and_true, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq,
         decide_eq_true_eq] at w ⊢
-      rcases w with w | ⟨w, _⟩
-      · exact .inl w
+      rcases w with (w | w) | ⟨w, _⟩
+      · exact .inl (.inl w)
+      · exact .inl (.inr w)
       · right
         have b0 := (k.pos l.dim).2
         rcases w with w | ⟨w1, w2⟩
@@ -1034,7 +1035,7 @@ theorem Link.allowed (k : Link c c' f a b δ stuck) (g : Good c f ret)
         · right
           have top : l.cap * a l.dim ≤ l'.cap * b l.dim := cap.elim (fun e => Nat.le_of_eq e.symm) (·.2)
           constructor
-          · simp only [over, start_plan, Bool.and_eq_false_iff, decide_eq_false_iff_not] at w1 ⊢
+          · simp only [over, start_plan, la, Bool.and_eq_false_iff, decide_eq_false_iff_not] at w1 ⊢
             rw [show (c'.plan f ret).noWorse = (c.plan f ret).noWorse from k.noWorse]
             refine w1.imp id fun w => ?_
             rcases cap with cap | cap
@@ -1111,7 +1112,7 @@ theorem Link.meets (k : Link c c' f a b δ stuck) (g : Good c f ret) (z : ∀ l 
     fun o => k.direct g (st o) open_ (m.2.2.2 o)⟩
   obtain ⟨n, d, d0, lt, all⟩ := m.2.2.1 p h
   refine ⟨n, d, d0, lt, fun l' hl' ms => ?_⟩
-  obtain ⟨l, hl, e1, e2, _, e4, e5, st, cap, sel⟩ := k.limit l' hl'
+  obtain ⟨l, hl, e1, e2, _, ⟨e4, la⟩, e5, st, cap, sel⟩ := k.limit l' hl'
   have top : l.cap * a l.dim ≤ l'.cap * b l.dim := cap.elim (fun e => Nat.le_of_eq e.symm) (·.2)
   have w := all l hl (k.measured g z hl e1 sel ms)
   have ld := k.load (ret := ret) hl e1 e2 e4 e5 (z l hl) st

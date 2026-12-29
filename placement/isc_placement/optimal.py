@@ -81,6 +81,8 @@ class Bounder(Refuter):
         came = [u for u in there if self.at[u] == h]
         for k in self.rows.get(h, ()):
             l = self.limits[k]
+            if l["last"]:
+                continue        # Moves may exceed it.
             d = l["dim"]
             need = self.jobs[v]["after"][d]*self.unit[k]
             if need and ((self.c["no_worse"] and self.start[k] > l["cap"]) or

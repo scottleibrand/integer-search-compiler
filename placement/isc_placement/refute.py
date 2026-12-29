@@ -31,7 +31,7 @@ class Refuter:
         for k, l in enumerate(self.limits):
             mine = [x for x in self.jobs if x["src"] == l["host"]]
             start = sum(x["before"][l["dim"]] for x in mine)*self.unit[k]
-            excused = case["no_worse"] and start > l["cap"] and (not l["physical"] or l["cap"] != 0)
+            excused = case["no_worse"] and not l["last"] and start > l["cap"] and (not l["physical"] or l["cap"] != 0)
             self.start.append(start)
             self.base.append(sum(x["after"][l["dim"]] for x in mine)*l["stay"])
             self.excused.append(excused)
@@ -200,7 +200,9 @@ class Refuter:
         dims = {}
         for k, l in enumerate(self.limits):
             if self.unit[k]:
-                dims.setdefault(l["dim"], {})[l["host"]] = self.most[k], self.unit[k]
+                caps = dims.setdefault(l["dim"], {})        # The lower of a host's two limits.
+                caps[l["host"]] = min(caps.get(l["host"], (self.most[k], self.unit[k], l["last"])),
+                                      (self.most[k], self.unit[k], l["last"]))
         for hs in pools:
             inside = [(v, x) for v, x in enumerate(self.jobs) if not x["pool"] and
                       (self.at[v] in hs if v in self.at else self.must[v] and hs.issuperset(self.options[v]))]
@@ -212,7 +214,8 @@ class Refuter:
                 t = sizes[keep-1] if 0 < keep < len(sizes) else 0
                 room = keep*t+sum(max(0, s-t) for s in sizes) if keep else 0
                 if sum(x["after"][d] for _, x in inside)*unit > room:
-                    return (f".room {d} {t} [{','.join(map(str, sorted(hs)))}]",
+                    ends = [h for h in sorted(hs) if caps[h][2]]
+                    return (f".room {d} {t} [{','.join(map(str, sorted(hs)))}] [{','.join(map(str, ends))}]",
                             {(v, self.at[v]) for v, x in inside if v in self.at and not (
                                 self.must[v] and hs.issuperset(self.options[v]))})
         return None

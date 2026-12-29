@@ -59,9 +59,14 @@ class Progress:
         """Whether the state is a forbidden combination that the start was not."""
         return any(i not in self.first and self.meets(row, at) for i, row in enumerate(self.m.forbidden))
 
+    def hotter(self, state):
+        """Whether a host is above its end limit and above its starting load."""
+        return any(state.load[h][r] > max(x, self.m.start[h][r]) for h, row in self.m.ends.items() for r, x in row.items())
+
     def __call__(self, state):
         m, at = self.m, state.at
         broken = sum(state.load[h][r] > m.capacity[h][r] for h in self.hosts for r in m.resources)
+        broken += sum(state.load[h][r] > x for h in self.hosts for r, x in m.ends.get(h, {}).items())
         for h in self.hosts:
             here = [m.service[v] for v in state.on[h]]
             broken += sum(here.count(s) > n for s, n in m.caps.items() if len(here) > n)
@@ -131,6 +136,7 @@ def check_nights(snapshot, plan, spec, nights):
             idle = not night["steps"] and (i == 0 or nights[i-1]["stop"])
             require(i+1 == len(nights) or gain or idle, f"night {i+1}: no better than the last stop")
             require(i+1 == len(nights) or not progress.excluded(state.at), f"night {i+1}: forbidden assignment")
+            require(i+1 == len(nights) or not progress.hotter(state), f"night {i+1}: end limit")
             row["improves"] = gain
             last = now
         row["state"] = dict(must_leave=now[0], hosts_to_empty=now[1], violations=now[2],
@@ -210,7 +216,7 @@ class Batches:
         """Progress, and whether the state may be kept."""
         if at not in self.scores:
             self.go(at)
-            self.scores[at] = self.progress(self.state), not self.progress.excluded(self.state.at)
+            self.scores[at] = self.progress(self.state), not (self.progress.excluded(self.state.at) or self.progress.hotter(self.state))
         return self.scores[at]
 
     def lands(self, i):

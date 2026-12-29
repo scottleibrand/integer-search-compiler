@@ -27,7 +27,7 @@ structure Link (c c' : Case) (f : Nat → Nat) (a b δ : Nat → Nat) (stuck : B
   size : c'.jobs.length = c.jobs.length
   twin : ∀ i x x', c.jobs[i]? = some x → c'.jobs[i]? = some x' → Twin a b δ (fun d => ∃ l ∈ c.limits, l.dim = d) stuck (f i) x x'
   limit : ∀ l' ∈ c'.limits, ∃ l ∈ c.limits, l'.host = l.host ∧ l'.dim = δ l.dim ∧ l'.physical = l.physical ∧
-    l'.stay = l.stay ∧ l'.free = l.free ∧ (l.stay ≠ 0 → stuck = true) ∧
+    (l'.stay = l.stay ∧ l'.last = l.last) ∧ l'.free = l.free ∧ (l.stay ≠ 0 → stuck = true) ∧
     (l'.cap * b l.dim = l.cap * a l.dim ∨ (start c' l' ≤ l'.cap ∧ l.cap * a l.dim ≤ l'.cap * b l.dim)) ∧
     (l'.selected = true → l.selected = true ∧ (c'.changedOnly = true → (∃ x ∈ c.jobs, x.src = l.host ∧ x.before ≠ x.quantities) ∨
       ∀ i x x', c.jobs[i]? = some x → c'.jobs[i]? = some x' →
@@ -305,14 +305,14 @@ theorem Link.good (k : Link c c' f a b δ stuck) (g : Good c f ret) (z : ∀ l �
     rw [dst, src, show (c'.plan f ret).noWorse = (c.plan f ret).noWorse from k.noWorse]
     exact w
   · intro l' hl'
-    obtain ⟨l, hl, h1, h2, h3, h4, h5, st, cap, _⟩ := k.limit l' hl'
+    obtain ⟨l, hl, h1, h2, h3, ⟨h4, la⟩, h5, st, cap, _⟩ := k.limit l' hl'
     have ⟨a0, b0⟩ := k.pos l.dim
     have ld := k.load (ret := ret) hl h1 h2 h4 h5 (z l hl) st
     have stt := k.start hl h1 h2 h4 h5
     have w := g7 l hl
     unfold Within over at w ⊢
     rw [start_plan] at w ⊢
-    rw [show (c'.plan f ret).noWorse = (c.plan f ret).noWorse from k.noWorse, h3]
+    rw [show (c'.plan f ret).noWorse = (c.plan f ret).noWorse from k.noWorse, h3, la]
     have top : l.cap * a l.dim ≤ l'.cap * b l.dim := cap.elim (fun e => Nat.le_of_eq e.symm) (·.2)
     rcases cap with cap | cap
     · have lt : (l'.cap < Placement.start c' l') ↔ l.cap < Placement.start c l := by
@@ -518,7 +518,7 @@ theorem Link.measured (k : Link c c' f a b δ stuck) (g : Good c f ret) (z : ∀
     · exact .inl e
   · refine .inr ?_
     obtain ⟨r', hr', w⟩ := List.any_eq_true.mp m
-    obtain ⟨r, hr, e1, e2, _, e4, e5, st, _⟩ := k.limit r' hr'
+    obtain ⟨r, hr, e1, e2, _, ⟨e4, _⟩, e5, st, _⟩ := k.limit r' hr'
     refine List.any_eq_true.mpr ⟨r, hr, ?_⟩
     simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at w ⊢
     refine ⟨⟨by rw [← e1, w.1.1, h], by rw [← e4]; exact w.1.2⟩, fun e => w.2 ?_⟩
@@ -538,11 +538,12 @@ end link
 inductive Key where
   | capacity (host dim : Nat)
   | count (dim : Nat)
+  | ending (host dim : Nat)
   | moves
   | group (g : Nat)
   deriving DecidableEq
 
-def keyOf (l : Limit) : Key := if l.physical then .capacity l.host l.dim else .count l.dim
+def keyOf (l : Limit) : Key := if l.last then .ending l.host l.dim else if l.physical then .capacity l.host l.dim else .count l.dim
 
 def Case.raise (c : Case) (up : Key → Nat) : Case :=
   { c with
@@ -672,6 +673,7 @@ structure Whole (s : Snapshot) (u : Units) (q : List (Nat × List Nat)) : Prop w
   demand : ∀ v ∈ s.vms, v.demand.length = s.credit.length ∧
     ∀ (d : Nat) (x : Amount), v.demand[d]? = some x → x.whole (u.of d) = true
   credit : ∀ x ∈ s.credit, 0 < x.den ∧ x.num ≤ x.den ∧ (s.pools = [] ∨ x.num = x.den)
+  ends : ∀ e ∈ s.ends, e.2.1 < s.credit.length ∧ e.2.2.whole (u.of e.2.1) = true
   nodup : (s.pools.map (·.service)).Nodup
   ways : ∀ p ∈ s.pools, p.ways ≠ [] ∧ Share.any ∉ p.ways
   given : ∀ p ∈ q, p.2.length = s.credit.length
@@ -679,9 +681,9 @@ structure Whole (s : Snapshot) (u : Units) (q : List (Nat × List Nat)) : Prop w
 theorem whole_iff (h : s.whole u q = true) : Whole s u q := by
   simp only [Snapshot.whole, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq,
     Bool.or_eq_true, List.isEmpty_iff, Bool.not_eq_true', List.isEmpty_eq_false_iff] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, _⟩, _⟩, h9⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, ends⟩, h6⟩, h7⟩, h8⟩, _⟩, _⟩, h9⟩ := h
   refine ⟨h1, fun d => ?_, fun xs m => ⟨(h3 xs m).1, fun d x e => ?_⟩, fun v m => ⟨(h4 v m).1, fun d x e => ?_⟩,
-    fun x m => ⟨(h6 x m).1.1, (h6 x m).1.2, (h6 x m).2⟩, h7, fun p m => ⟨(h8 p m).1, by simpa using (h8 p m).2⟩, h9⟩
+    fun x m => ⟨(h6 x m).1.1, (h6 x m).1.2, (h6 x m).2⟩, ends, h7, fun p m => ⟨(h8 p m).1, by simpa using (h8 p m).2⟩, h9⟩
   · unfold Units.of
     rw [List.getD_eq_getElem?_getD]
     cases e : u[d]? with
@@ -774,7 +776,7 @@ theorem dim_limit (w : Whole s u q) {way : Share} {h d : Nat} (m : h ∈ s.onlin
   have len := (w.capacity _ (List.mem_of_getElem? hx)).1
   have hd : s.capacity[k][d]? = some (s.capacity[k][d]'(by omega)) := List.getElem?_eq_getElem (by omega)
   refine ⟨s.limit u (.amount (k+1) d (s.capacity[k][d]'(by omega))), List.mem_map.mpr ⟨_, ?_, rfl⟩, rfl, rfl, ?_⟩
-  · refine List.mem_flatMap.mpr ⟨k+1, m, List.mem_append_left _ (List.mem_map.mpr ⟨(_, d), List.mem_zipIdx_iff_getElem?.mpr ?_, rfl⟩)⟩
+  · refine List.mem_flatMap.mpr ⟨k+1, m, List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨(_, d), List.mem_zipIdx_iff_getElem?.mpr ?_, rfl⟩))⟩
     simp only [Nat.add_sub_cancel, hx, Option.getD_some]
     exact hd
   · have c := w.credit s.credit[d] (List.getElem_mem lt)
@@ -985,7 +987,7 @@ theorem share_cross (w : Whole s u q) (wv : Whole s v.units v.q)
 
 /-- A raise in the units of the plan's case, large enough in those of the view. -/
 def Case.lift (c : Case) (units : Units) (up : Key → Nat) (k : Key) : Nat :=
-  if up k = 0 then 0 else up k * (match k with | .capacity _ d => units.of d | _ => 1) + (c.limits.map (start c)).sum
+  if up k = 0 then 0 else up k * (match k with | .capacity _ d | .ending _ d => units.of d | _ => 1) + (c.limits.map (start c)).sum
 
 theorem job_get {way : Share} {i : Nat} {x : VM} (h : (s.case u way q).jobs[i]? = some x) :
     ∃ r, s.vms[i]? = some r ∧ x = s.job u q r i := by
@@ -994,7 +996,7 @@ theorem job_get {way : Share} {i : Nat} {x : VM} (h : (s.case u way q).jobs[i]? 
   exact ⟨r, hr, by simpa using e.symm⟩
 
 theorem lift_le (c : Case) (units : Units) (up : Key → Nat) (k : Key)
-    (h : (match k with | .capacity _ d => units.of d | _ => 1) = 1) : up k ≤ c.lift units up k := by
+    (h : (match k with | .capacity _ d | .ending _ d => units.of d | _ => 1) = 1) : up k ≤ c.lift units up k := by
   unfold Case.lift
   split
   · omega
@@ -1002,9 +1004,15 @@ theorem lift_le (c : Case) (units : Units) (up : Key → Nat) (k : Key)
 
 theorem row_dim {h d cap : Nat} (m : Row.count h d cap ∈ s.rows) : s.credit.length ≤ d := by
   simp only [Snapshot.rows, List.mem_flatMap, List.mem_append, List.mem_map, reduceCtorEq, and_false, exists_false,
-    false_or, Row.count.injEq] at m
+    false_or, or_false, Row.count.injEq] at m
   obtain ⟨_, _, _, _, _, rfl, _⟩ := m
   omega
+
+theorem row_end {h d : Nat} {cap : Amount} (m : Row.ending h d cap ∈ s.rows) : (h, d, cap) ∈ s.ends := by
+  simp only [Snapshot.rows, List.mem_flatMap, List.mem_append, List.mem_map, reduceCtorEq, and_false, exists_false,
+    false_or, Row.ending.injEq, List.mem_filter, beq_iff_eq] at m
+  obtain ⟨_, _, ⟨_, _, _⟩, ⟨m, rfl⟩, rfl, rfl, rfl⟩ := m
+  exact m
 
 theorem row_cross {u' : Units} {q' : List (Nat × List Nat)} (w : Whole s u q) (w' : Whole s u' q') {r : Row} (m : r ∈ s.rows) :
     (s.limit u' r).cap * u.of (s.limit u r).dim = (s.limit u r).cap * u'.of (s.limit u r).dim ∧
@@ -1015,6 +1023,18 @@ theorem row_cross {u' : Units} {q' : List (Nat × List Nat)} (w : Whole s u q) (
     refine ⟨?_, fun e => absurd rfl e⟩
     show cap * u.of d = cap * u'.of d
     rw [of_ge w ge, of_ge w' ge]
+  | ending h d cap =>
+    have e := w.ends _ (row_end m)
+    constructor
+    · have := units_cross (w'.ends _ (row_end m)).2 e.2
+      simp only [Snapshot.limit]
+      rw [Nat.mul_right_comm, this, Nat.mul_right_comm]
+    · intro z
+      have c := w.credit s.credit[d] (List.getElem_mem e.1)
+      simp only [Snapshot.limit, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem e.1, Option.getD_some] at z
+      rcases c.2.2 with e | e
+      · simp [e]
+      · omega
   | amount h d cap =>
     simp only [Snapshot.rows, List.mem_flatMap, List.mem_append, List.mem_map, reduceCtorEq, and_false, exists_false,
       or_false, Row.amount.injEq] at m
@@ -1138,8 +1158,9 @@ theorem view_link (w : Whole s u q) (wv : Whole s v.units v.q)
     have same : (s.limit v.units r).host = (s.limit u r).host ∧ (s.limit v.units r).dim = (s.limit u r).dim ∧
         (s.limit v.units r).physical = (s.limit u r).physical ∧ (s.limit v.units r).stay = (s.limit u r).stay ∧
         (s.limit v.units r).free = (s.limit u r).free := by cases r <;> exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+    have last : (s.limit v.units r).last = (s.limit u r).last := by cases r <;> rfl
     have key : keyOf { s.limit v.units r with soft := none } = keyOf (s.limit u r) := by cases r <;> rfl
-    refine ⟨same.1, same.2.1, same.2.2.1, same.2.2.2.1, same.2.2.2.2, credit, ?_, fun sel => ⟨by cases r <;> exact sel, fun _ => .inr (same_loads w wv ok g m)⟩⟩
+    refine ⟨same.1, same.2.1, same.2.2.1, ⟨same.2.2.2.1, last⟩, same.2.2.2.2, credit, ?_, fun sel => ⟨by cases r <;> exact sel, fun _ => .inr (same_loads w wv ok g m)⟩⟩
     have b0 := w.pos (s.limit u r).dim
     dsimp only [Function.comp]
     rw [key]
@@ -1153,9 +1174,10 @@ theorem view_link (w : Whole s u q) (wv : Whole s v.units v.q)
         simp only [View.lone, List.mem_map, Snapshot.case]
         exact ⟨_, ⟨r, hr, rfl⟩, rfl⟩
       have big := single_le (start (v.lone s)) mem
-      have at_dim : (match keyOf (s.limit u r) with | .capacity _ d => v.units.of d | _ => 1) = v.units.of (s.limit u r).dim := by
+      have at_dim : (match keyOf (s.limit u r) with | .capacity _ d | .ending _ d => v.units.of d | _ => 1) = v.units.of (s.limit u r).dim := by
         cases r with
         | amount h d cap => rfl
+        | ending h d cap => rfl
         | count h d cap => exact (of_ge wv (row_dim hr)).symm
       rw [at_dim]
       refine ⟨Nat.le_trans big (Nat.le_trans (Nat.le_add_left _ _) (Nat.le_add_left _ _)), ?_⟩
@@ -1188,6 +1210,7 @@ theorem view_link (w : Whole s u q) (wv : Whole s v.units v.q)
     obtain ⟨y, hy, rfl⟩ := hx'
     cases r with
     | amount h d cap => simp [Snapshot.limit] at ph
+    | ending h d cap => simp [Snapshot.limit] at ph
     | count h d cap =>
       have mem := List.fst_mem_of_mem_zipIdx hy
       have ge := row_dim hr
@@ -1464,7 +1487,8 @@ theorem hosts_pos {way : Share} : ∀ l ∈ ((s.case u way q).raise up).limits, 
     have := (List.mem_filter.mp m).1
     obtain ⟨_, _, rfl⟩ := List.mem_map.mp this
     omega
-  rcases List.mem_append.mp hr with hr | hr <;> obtain ⟨_, _, rfl⟩ := List.mem_map.mp hr <;> exact pos
+  simp only [List.mem_append] at hr
+  rcases hr with (hr | hr) | hr <;> obtain ⟨_, _, rfl⟩ := List.mem_map.mp hr <;> exact pos
 
 theorem open_soft (up : Key → Nat) : ∀ l ∈ ((v.lone s).raise up).limits, l.soft = none := by
   intro l hl
@@ -1552,7 +1576,7 @@ theorem first_link (t : Mates n a b) : Link a (a.first n b) f (fun _ => 1) (fun 
       rw [this.1, this.2]
   · intro l' hl'
     obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hl'
-    refine ⟨l, hl, rfl, rfl, rfl, rfl, rfl, fun h => absurd (t.dims l hl).2.1 h, .inl rfl, fun e => ⟨(fair_same e).1, fun c => ((fair_same e).2 c).imp id fun same i x z hx hz h _ s => ?_⟩⟩
+    refine ⟨l, hl, rfl, rfl, rfl, ⟨rfl, rfl⟩, rfl, fun h => absurd (t.dims l hl).2.1 h, .inl rfl, fun e => ⟨(fair_same e).1, fun c => ((fair_same e).2 c).imp id fun same i x z hx hz h _ s => ?_⟩⟩
     obtain ⟨x', y, hx', hy, rfl⟩ := join_get (n := n) hz
     obtain rfl := Option.some.inj (hx.symm.trans hx')
     show x.before ++ y.before = x.quantities ++ y.quantities
@@ -1593,7 +1617,7 @@ theorem second_link (t : Mates n a b) : Link b (a.second n b) f (fun _ => 1) (fu
   · intro l' hl'
     obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hl'
     have hl := (List.mem_filter.mp hl).1
-    refine ⟨l, hl, rfl, rfl, rfl, rfl, rfl, fun h => absurd (t.stay l hl).1 h, .inl rfl, fun e => ⟨(fair_same e).1, fun c => ((fair_same e).2 (t.changed.trans c)).imp id fun same i y z hy hz h _ s => ?_⟩⟩
+    refine ⟨l, hl, rfl, rfl, rfl, ⟨rfl, rfl⟩, rfl, fun h => absurd (t.stay l hl).1 h, .inl rfl, fun e => ⟨(fair_same e).1, fun c => ((fair_same e).2 (t.changed.trans c)).imp id fun same i y z hy hz h _ s => ?_⟩⟩
     obtain ⟨x, y', hx, hy', rfl⟩ := join_get (n := n) hz
     obtain rfl := Option.some.inj (hy.symm.trans hy')
     show x.before ++ y.before = x.quantities ++ y.quantities
@@ -1674,7 +1698,8 @@ theorem lone_mates {v : View} {o : Half} (w : Whole s v.units v.q) (w' : Whole s
   · obtain ⟨l, h, rfl⟩ := List.mem_map.mp hl
     obtain ⟨r, hr, rfl⟩ := List.mem_map.mp h
     obtain ⟨host, _, hr⟩ := List.mem_flatMap.mp hr
-    rcases List.mem_append.mp hr with hr | hr <;> obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hr
+    simp only [List.mem_append] at hr
+    rcases hr with (hr | hr) | hr <;> obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hr
     · show p.2 < _
       have hp := List.mem_zipIdx_iff_getElem?.mp hp
       cases e : s.capacity[host-1]? with
@@ -1687,6 +1712,7 @@ theorem lone_mates {v : View} {o : Half} (w : Whole s v.units v.q) (w' : Whole s
     · show s.credit.length + p.2 < _
       have := (List.getElem?_eq_some_iff.mp (List.mem_zipIdx_iff_getElem?.mp hp)).1
       omega
+    · exact Nat.lt_of_lt_of_le (w.ends p (List.mem_filter.mp hp).1).1 (Nat.le_add_right _ _)
   · intro p hp
     obtain ⟨_, _, rfl⟩ := List.mem_map.mp hp
     rfl
@@ -1696,6 +1722,7 @@ theorem lone_mates {v : View} {o : Half} (w : Whole s v.units v.q) (w' : Whole s
     obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
     cases r with
     | amount h d cap => simp [Snapshot.limit] at ph
+    | ending h d cap => simp [Snapshot.limit] at ph
     | count h d cap =>
       have mem := List.fst_mem_of_mem_zipIdx hy
       have ge := row_dim hr

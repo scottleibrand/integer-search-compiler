@@ -16,7 +16,8 @@ structure VM where
 
 /-- A VM that uses q of dimension dim loads its host by q*(stay+free). Once it
 leaves, q*stay remains. With a pair (soft, hard), a step may pass soft only to
-relieve a hotter host, and must stay below hard. -/
+relieve a hotter host, and must stay below hard. Steps ignore a limit that is `last`.
+It holds at the end, with no exception for a host that starts above it. -/
 structure Limit where
   host : Nat
   dim : Nat
@@ -26,6 +27,7 @@ structure Limit where
   stay : Nat
   free : Nat
   soft : Option (Nat × Nat)
+  last : Bool
 
 /-- How the survivors of a shrinking pool share its load. `any` leaves it open. -/
 inductive Share where
@@ -149,7 +151,7 @@ def live (c : Case) (s : State) (l : Limit) : Nat :=
 def load (c : Case) (s : State) (l : Limit) : Nat :=
   if l.stay != 0 && c.retired.contains l.host then 0 else live c s l
 
-def over (c : Case) (l : Limit) : Bool := c.noWorse && decide (l.cap < start c l)
+def over (c : Case) (l : Limit) : Bool := c.noWorse && !l.last && decide (l.cap < start c l)
 
 /-- Above a soft limit, the destination must end below its hard one, and it and
 the source must both end below where the source began, relative to capacity. -/
@@ -157,7 +159,7 @@ def relieves (c : Case) (s next : State) (v : Nat) (l : Limit) : Bool :=
   match l.soft with
   | none => true
   | some (soft, hard) => decide (live c next l ≤ soft) || c.limits.any fun r =>
-    r.host != 0 && r.host == s.loc[v]?.getD 0 && r.dim == l.dim && decide (0 < r.cap) &&
+    r.host != 0 && r.host == s.loc[v]?.getD 0 && r.dim == l.dim && !r.last && decide (0 < r.cap) &&
       decide (live c next l < hard ∧ live c next l * r.cap < live c s r * l.cap ∧
         live c next r < live c s r)
 
@@ -172,7 +174,7 @@ def allowedArrival (c : Case) (s next : State) (v h : Nat) : Bool :=
   | none => false
   | some x =>
     okHost c x h &&
-    c.limits.all (fun l => l.host != h || ((qty x l == 0 ||
+    c.limits.all (fun l => l.last || l.host != h || ((qty x l == 0 ||
       (!over c l && decide (load c next l ≤ l.cap))) && relieves c s next v l)) &&
     c.apart.all (fun p => (p.1 != v && p.2 != v) || separatedAt next.loc p) &&
     c.spreads.all (entry c s next v h x)
@@ -327,7 +329,7 @@ def rowLoad (c : Case) (s : State) (l : Limit) (here : List Nat) : Nat :=
   if l.stay != 0 then load c s l else here[l.dim]?.getD 0 * (l.stay + l.free)
 
 def rowOK (c : Case) (s : State) (num den : Nat) (l : Limit) (was : List Nat) (here : List Nat) : Bool :=
-  (if c.noWorse && decide (l.cap < was[l.dim]?.getD 0 * (l.stay + l.free)) then decide (Within c s l)
+  (if c.noWorse && !l.last && decide (l.cap < was[l.dim]?.getD 0 * (l.stay + l.free)) then decide (Within c s l)
     else decide (rowLoad c s l here ≤ l.cap)) &&
   (decide (rowLoad c s l here * den ≤ l.cap * num) || !measured c s l)
 

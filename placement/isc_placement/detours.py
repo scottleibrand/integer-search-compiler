@@ -1,4 +1,5 @@
 """Temporary stops for layouts that fit but have no direct order. No solver needed."""
+from fractions import Fraction
 from time import monotonic
 from . import Model, State, _deadlock, check, digest, require
 
@@ -171,6 +172,17 @@ def _detour(snapshot, plan, extra, until):
     where = {v: [h for h in sorted(m.allowed[v], key=lambda h: (-room[h], h))
                  if h not in (home[v], a[v]) and h not in plan["retired"]] for v in home}
 
+    direct = receipt["loads"]
+
+    def leaves(stops):
+        """Whether what VMs leave behind at their stops breaks an end limit."""
+        for h, row in m.ends.items():
+            back = [v for v, s in stops.items() if s == h or a[v] == h == home[v]] if h not in plan["retired"] else ()
+            for r, x in row.items() if back else ():
+                if Fraction(direct[h][r])+sum(m.demand[v][r] for v in back)*m.keep[r] > x:
+                    return True
+        return False
+
     def order(stops, only=None, budget=20_000):
         return Legs(m, plan, stops, until, budget, only).run()
 
@@ -233,6 +245,9 @@ def _detour(snapshot, plan, extra, until):
                 full = True
                 continue
             for h in where[v]:
+                if leaves(stops | {v: h}):
+                    full = True
+                    continue
                 if s in spare:
                     spare[s] -= price[v]
                 try:

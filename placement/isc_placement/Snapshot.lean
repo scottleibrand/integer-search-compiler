@@ -29,7 +29,8 @@ structure Band where
   soft : Amount
   hard : Amount
 
-/-- `domains` has one list per kind of domain, such as racks. It holds the hosts of each domain.
+/-- `ends` has (host, dim, most) for the end of the plan.
+`domains` has one list per kind of domain, such as racks. It holds the hosts of each domain.
 An entry (kind, service, n) of `domainCaps` allows n VMs of the service in each. -/
 structure Snapshot where
   capacity : List (List Amount)
@@ -47,6 +48,7 @@ structure Snapshot where
   pools : List Shrink
   credit : List Amount
   bands : List Band
+  ends : List (Nat × Nat × Amount)
   peak : List Nat
   changedOnly : Bool
 
@@ -64,6 +66,7 @@ def tally (u : Units) (xs : List Amount) : List Nat := xs.zipIdx.map fun p => p.
 inductive Row where
   | amount (host dim : Nat) (cap : Amount)
   | count (host dim cap : Nat)
+  | ending (host dim : Nat) (cap : Amount)
 
 namespace Snapshot
 variable (s : Snapshot)
@@ -72,7 +75,8 @@ def online : List Nat := ((List.range s.capacity.length).map (· + 1)).filter fu
 
 def rows : List Row := s.online.flatMap fun h =>
   ((s.capacity[h-1]?.getD []).zipIdx.map fun p => .amount h p.2 p.1) ++
-  s.caps.zipIdx.map fun p => .count h (s.credit.length + p.2) p.1.2
+  (s.caps.zipIdx.map fun p => .count h (s.credit.length + p.2) p.1.2) ++
+  (s.ends.filter (·.1 == h)).map fun p => .ending h p.2.1 p.2.2
 
 /-- A credit of n/d frees n of every d units when a VM leaves. So all of a host's
 quantities count d-fold. -/
@@ -82,8 +86,11 @@ def limit (u : Units) : Row → Limit
     { host := h, dim := d, cap := cap.units (u.of d) * back.den, physical := true, selected := s.peak.contains d,
       stay := back.den - back.num, free := back.num,
       soft := (s.bands.find? fun b => b.host == h && b.dim == d).map fun b =>
-        (b.soft.units (u.of d) * back.den, b.hard.units (u.of d) * back.den) }
-  | .count h d cap => ⟨h, d, cap, false, false, 0, 1, none⟩
+        (b.soft.units (u.of d) * back.den, b.hard.units (u.of d) * back.den), last := false }
+  | .count h d cap => ⟨h, d, cap, false, false, 0, 1, none, false⟩
+  | .ending h d cap =>
+    let back := s.credit.getD d ⟨1,1⟩
+    ⟨h, d, cap.units (u.of d) * back.den, true, false, back.den - back.num, back.num, none, true⟩
 
 /-- Position in a list from 1, or 0. -/
 def _root_.Placement.spot (xs : List Nat) (k : Nat) : Nat := if xs.contains k then xs.idxOf k + 1 else 0
@@ -126,6 +133,7 @@ def whole (u : Units) (q : List (Nat × List Nat)) : Bool :=
   let fit (xs : List Amount) := xs.length == n && xs.zipIdx.all fun p => p.1.whole (u.of p.2)
   u.length == n && u.all (0 < ·) && s.capacity.all fit && s.vms.all (fun x => fit x.demand) &&
   s.bands.all (fun b => b.soft.whole (u.of b.dim) && b.hard.whole (u.of b.dim)) &&
+  s.ends.all (fun e => e.2.1 < n && e.2.2.whole (u.of e.2.1)) &&
   s.credit.all (fun a => 0 < a.den && a.num ≤ a.den && (s.pools.isEmpty || a.num == a.den)) &&
   decide (s.pools.map (·.service)).Nodup && s.pools.all (fun p => !p.ways.isEmpty && !p.ways.contains .any) &&
   s.domainCaps.all (fun p => p.1 < s.domains.length) && s.domains.all (·.all fun hs => !hs.contains 0) &&

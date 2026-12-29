@@ -41,7 +41,9 @@ def brute(s, plan, spec, steps):
         for step in row:
             state.put(step["vm"], step["to"])
             scores.append(progress(state))
-            bad.append(progress.excluded(state.at))
+            bad.append(progress.excluded(state.at) or any(
+                state.load[h][r] > max(Fraction(x), m.start[h][r]) for h, limit in s.get("end_limits", {}).items()
+                if h in m.hosts for r, x in limit.items()))
         reach = {(0, 0): 0}     # (steps done, steps at the last stop) -> nights that need another
         for night, window in enumerate(limits.windows or [limits.each]*2*n):
             after = {}

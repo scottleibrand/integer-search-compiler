@@ -27,7 +27,7 @@ inductive Reason where
   | closed (ks : List Nat)
   | moves (t : Nat)
   | group (g cap : Nat)
-  | room (d t : Nat) (hosts : List Nat)
+  | room (d t : Nat) (hosts ends : List Nat)
   | spread (k : Nat) (js : List Nat)
   | entry (k j : Nat)
 
@@ -70,8 +70,9 @@ def rests (c : Case) (q : Known) (h : Nat) : Nat :=
 def inside (c : Case) (q : Known) (hs : List Nat) (x : VM) (i : Nat) : Bool :=
   (must x && (options c x).all hs.contains) || q.any fun p => p.1 == i && hs.contains p.2
 
-def rows (c : Case) (d : Nat) (hs : List Nat) : List Limit :=
-  c.limits.filter fun l => l.dim == d && hs.contains l.host
+/-- One row per host. The hosts in `ends` use their limit for the end of the plan. -/
+def rows (c : Case) (d : Nat) (hs ends : List Nat) : List Limit :=
+  c.limits.filter fun l => l.dim == d && hs.contains l.host && l.last == ends.contains l.host
 
 def packed (c : Case) (p : Spread) (hs : List Nat) : Bool :=
   c.noWorse && decide (p.cap < crowd (ofService c p.service) hs VM.src)
@@ -114,8 +115,8 @@ def reason (c : Case) (q : Known) : Reason → Bool
         (sumJobs c fun x i => if goes c q x i then 1 else 0) + c.remove * t)
   | .group g cap => c.moveCaps.contains (g, cap) &&
     decide (cap < sumJobs c fun x i => if goes c q x i && x.group == g then 1 else 0)
-  | .room d t hs =>
-    let rs := rows c d hs
+  | .room d t hs ends =>
+    let rs := rows c d hs ends
     let unit := (rs.head?.map fun l => l.stay + l.free).getD 0
     rs.all (fun l => l.stay + l.free == unit) &&
     decide (rs.map Limit.host).Nodup && hs.all (fun h => h != 0 && (rs.map Limit.host).contains h) &&
@@ -627,27 +628,28 @@ theorem load_covers (l : Limit) (hr : l.host ∉ ret) :
   refine Nat.le_trans (sumJobs_le fun x i _ => ?_) (Nat.le_add_right _ _)
   split <;> simp_all
 
-theorem room_sound (g : Good c f ret) (a : Agrees c q f) (d t : Nat) (hs : List Nat) :
-    reason c q (.room d t hs) = false := by
-  cases e : reason c q (.room d t hs) with
+theorem room_sound (g : Good c f ret) (a : Agrees c q f) (d t : Nat) (hs ends : List Nat) :
+    reason c q (.room d t hs ends) = false := by
+  cases e : reason c q (.room d t hs ends) with
   | false => rfl
   | true =>
     exfalso
     simp only [reason, Bool.and_eq_true, decide_eq_true_eq] at e
     obtain ⟨⟨⟨same, nd⟩, cover⟩, e⟩ := e
-    have same : ∀ l ∈ rows c d hs, l.stay + l.free =
-        ((rows c d hs).head?.map fun l => l.stay + l.free).getD 0 := by simpa using same
-    generalize ((rows c d hs).head?.map fun l => l.stay + l.free).getD 0 = unit at same e
+    have same : ∀ l ∈ rows c d hs ends, l.stay + l.free =
+        ((rows c d hs ends).head?.map fun l => l.stay + l.free).getD 0 := by simpa using same
+    generalize ((rows c d hs ends).head?.map fun l => l.stay + l.free).getD 0 = unit at same e
     have cover := List.all_eq_true.mp cover
-    have dim : ∀ l ∈ rows c d hs, l ∈ c.limits ∧ l.dim = d ∧ l.host ∈ hs := by
+    have dim : ∀ l ∈ rows c d hs ends, l ∈ c.limits ∧ l.dim = d ∧ l.host ∈ hs := by
       intro l hl
-      simpa [rows, and_assoc] using hl
-    have zero : ∀ l ∈ rows c d hs, l.host ≠ 0 := by
+      simp only [rows, List.mem_filter, Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at hl
+      exact ⟨hl.1, hl.2.1.1, hl.2.1.2⟩
+    have zero : ∀ l ∈ rows c d hs ends, l.host ≠ 0 := by
       intro l hl
       have := cover l.host (dim l hl).2.2
       simp only [Bool.and_eq_true, bne_iff_ne] at this
       exact this.1
-    generalize rows c d hs = rs at nd cover dim zero same e
+    generalize rows c d hs ends = rs at nd cover dim zero same e
     -- Give each VM that must stay inside the pool to the row of its host.
     have give : (sumJobs c fun x i => if inside c q hs x i && x.pool == 0 then x.quantities[d]?.getD 0 * unit else 0) ≤
         (rs.map fun l => sumJobs c fun x i => if f i = l.host ∧ x.pool = 0 then qty x l else 0).sum := by
@@ -898,7 +900,7 @@ theorem reason_sound (g : Good c f ret) (a : Agrees c q f) (r : Reason) : reason
   | closed ks => exact closed_sound g ks
   | moves t => exact moves_sound g a t
   | group k cap => exact group_sound g a k cap
-  | room d t hs => exact room_sound g a d t hs
+  | room d t hs ends => exact room_sound g a d t hs ends
   | spread k js => exact spread_sound g a k js
   | entry k j => exact entry_sound g a k j
 
