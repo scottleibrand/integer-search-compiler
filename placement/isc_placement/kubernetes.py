@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 from collections import Counter
+from datetime import datetime, timezone
 from fractions import Fraction
 from time import monotonic, time
 
@@ -47,7 +48,7 @@ def slim(kind, x):
     out = dict(metadata=pick(meta, "name", "namespace", "labels", "deletionTimestamp") | dict(
         ownerReferences=[pick(o, "kind", "name", "controller") for o in meta.get("ownerReferences", ())]))
     if kind == "nodes":
-        return out | dict(spec=pick(spec, "taints", "unschedulable"), status=pick(status, "allocatable") | dict(
+        return out | dict(spec=pick(spec, "taints", "unschedulable"), status=pick(status, "allocatable", "capacity") | dict(
             conditions=[pick(c, "type", "status") for c in status.get("conditions", ())]))
     if kind == "pods":
         def box(c):
@@ -59,7 +60,7 @@ def slim(kind, x):
                          for v in spec.get("volumes", ()) if "persistentVolumeClaim" in v or "ephemeral" in v]),
             status=pick(status, "phase") | dict(conditions=[pick(c, "type", "status", "reason") for c in status.get("conditions", ())]))
     if kind == "budgets":
-        return out | dict(spec=pick(spec, "selector", "minAvailable", "maxUnavailable"),
+        return out | dict(spec=pick(spec, "selector", "minAvailable", "maxUnavailable", "unhealthyPodEvictionPolicy"),
                           status=pick(status, "currentHealthy", "desiredHealthy", "disruptionsAllowed", "expectedPods"))
     if kind == "claims":
         return out | dict(spec=pick(spec, "volumeName"))
@@ -133,6 +134,13 @@ CPU = 'sum by (namespace,pod) (max by (namespace,pod,container) (rate(container_
 MEMORY = 'sum by (namespace,pod) (max by (namespace,pod,container) (container_memory_working_set_bytes{container!="",container!="POD"}))'
 
 
+# All pods of a node together, minute by minute. Their own peaks come at different times, so adding those up says too much.
+NODE_CPU = 'sum by (node) (max by (node,namespace,pod,container) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[RATE])))'
+NODE_MEMORY = 'sum by (node) (max by (node,namespace,pod,container) (container_memory_working_set_bytes{container!="",container!="POD"}))'
+# The same where the container metrics do not say which node they are from.
+JOINED = 'sum by (node) (PODS * on (namespace,pod) group_left(node) max by (namespace,pod,node) (kube_pod_info{node!=""}))'
+
+
 def prometheus(url):
     """query(expression, start, end, step) for a server, such as a port-forward to the cluster's own."""
     from urllib.parse import urlencode, urlsplit
@@ -150,41 +158,56 @@ def prometheus(url):
 
 
 def history(query, end, days=7, step=300, scrape=60, add=None):
-    """The highest CPU and memory of each pod in every step, as {"start", "step", "pods"}. It asks for one day at a time.
+    """The highest CPU and memory of each pod in every step, and of all pods of each node together, as {"start", "step", "pods", "nodes"}.
+
+    A step has the time of its end. start is that of the first, in seconds since 1970 UTC. It asks for one day at a time.
 
     With add, an earlier history of the same step, the two become one. New data replaces old for the same time.
     """
     require(type(step) is int and type(scrape) is int and step >= scrape > 0 and days > 0, "bad days, step or scrape")
     end = int(end)//step*step       # So that every run uses the same times.
-    start, found = end-math.ceil(days*86400/step)*step, {}
-    for r, what in ("cpu", CPU.replace("RATE", f"{4*scrape}s")), ("memory", MEMORY):
+    start, found, nodes = end-math.ceil(days*86400/step)*step, {}, {}
+
+    def ask(what, begin, last):
+        return query(f"max_over_time(({what.replace('RATE', f'{4*scrape}s')})[{step}s:{scrape}s])", begin, last, step)
+
+    def note(table, k, r, row):
+        for t, x in row["values"]:
+            if math.isfinite(float(x)):
+                table.setdefault(k, {}).setdefault(int(float(t)), {})[r] = math.ceil(float(x)*1000-1e-6)/1000 if r == "cpu" else math.ceil(float(x))
+    for r, what, whole in ("cpu", CPU, NODE_CPU), ("memory", MEMORY, NODE_MEMORY):
         begin = start+step
         while begin <= end:
             last = min(end, begin+86400//step*step-step) if step < 86400 else begin
-            for row in query(f"max_over_time(({what})[{step}s:{scrape}s])", begin, last, step):
-                pod = row["metric"].get("namespace", "")+"/"+row["metric"].get("pod", "")
-                for t, x in row["values"]:
-                    if math.isfinite(float(x)):
-                        found.setdefault(pod, {}).setdefault(int(float(t)), {})[r] = math.ceil(float(x)*1000-1e-6)/1000 if r == "cpu" else math.ceil(float(x))
+            for row in ask(what, begin, last):
+                note(found, row["metric"].get("namespace", "")+"/"+row["metric"].get("pod", ""), r, row)
+            rows = ask(whole, begin, last)
+            if not any(row["metric"].get("node") for row in rows):
+                rows = ask(JOINED.replace("PODS", what), begin, last)
+            for row in rows:
+                if row["metric"].get("node"):
+                    note(nodes, row["metric"]["node"], r, row)
             begin = last+step
     if add is not None:
         require(type(add) is dict and add.keys() >= {"start", "step", "pods"} and add["step"] == step, f"the earlier history needs the same step of {step} seconds")
-        for v, row in add["pods"].items():
-            for i in range(len(row["cpu"])):
-                old = {r: row[r][i] for r in ("cpu", "memory") if row[r][i] is not None}
-                if old:
-                    at = found.setdefault(v, {})
-                    at[add["start"]+i*step] = old | at.get(add["start"]+i*step, {})
+        for table, rows in (found, add["pods"]), (nodes, add.get("nodes", {})):
+            for v, row in rows.items():
+                for i in range(len(row["cpu"])):
+                    old = {r: row[r][i] for r in ("cpu", "memory") if row[r][i] is not None}
+                    if old:
+                        at = table.setdefault(v, {})
+                        at[add["start"]+i*step] = old | at.get(add["start"]+i*step, {})
     times = {t for row in found.values() for t in row}
     require(times, "Prometheus has no data for these metrics and times")
     line = range(min(times), max(times)+step, step)
-    return dict(start=line[0], step=step, pods={v: {r: [row.get(t, {}).get(r) for t in line] for r in ("cpu", "memory")} for v, row in sorted(found.items())})
+    pods, nodes = ({v: {r: [row.get(t, {}).get(r) for t in line] for r in ("cpu", "memory")} for v, row in sorted(table.items())} for table in (found, nodes))
+    return dict(start=line[0], step=step, pods=pods) | (dict(nodes=nodes) if nodes else {})
 
 
 def rows_of(usage):
     """The pods of a usage file: either a history with its times, or just {pod: lists}."""
     require(type(usage) is dict, "usage is a table by pod")
-    return usage["pods"] if usage.keys() == {"start", "step", "pods"} else usage
+    return usage["pods"] if {"start", "step", "pods"} <= usage.keys() <= {"start", "step", "pods", "nodes"} else usage
 
 
 class Cluster:
@@ -214,8 +237,12 @@ class Cluster:
             require(type(hosts) is dict and all(type(h) is str for h in hosts.values()), "the map of hosts is {node: host}")
             require(self.nodes.keys() <= hosts.keys(), "the map of hosts lacks nodes: "+", ".join(sorted(self.nodes.keys()-hosts.keys())[:5]))
         self.usage, self.steps, self.gaps, self.carried, self.dropped = None, 0, [], 0, []
+        self.clock, self.together = None, {}
         if usage is not None:
-            usage = rows_of(usage)
+            entire, usage = usage, rows_of(usage)
+            if usage is not entire:
+                self.clock = entire["start"], entire["step"]
+                require(all(type(x) is int for x in self.clock) and self.clock[1] > 0, "start and step are whole seconds")
             sizes = {len(row[r]) for row in usage.values() for r in ("cpu", "memory") if r in row}
             require(all({"cpu", "memory"} <= row.keys() <= {"cpu", "memory", "requests"} for row in usage.values()) and len(sizes) == 1 and min(sizes) > 0,
                     "usage is {\"namespace/pod\": {\"cpu\": [cores, ...], \"memory\": [bytes, ...]}}, with lists of the same length")
@@ -229,6 +256,10 @@ class Cluster:
                 return np.ceil(np.round(xs*unit, 6))
             rows = {v: [whole(row["cpu"], 1000), whole(row["memory"], 1)] for v, row in usage.items()}
             require(all(len(xs) == self.steps for row in rows.values() for xs in row), "all lists have the same length")
+            if usage is not entire:
+                for h, row in entire.get("nodes", {}).items():
+                    self.together[h] = {r: whole(row[r], unit) for r, unit in (("cpu", 1000), ("memory", 1))}
+                    require(all(len(xs) == self.steps for xs in self.together[h].values()), "all lists have the same length")
             self.carried, self.dropped = self.inherit(rows)
             # A step without data counts as no use. Say so where that is most of them.
             self.gaps = sorted(v for v, row in rows.items() if v in self.pods and np.isnan(row[0]).sum() > self.steps/2)
@@ -276,6 +307,12 @@ class Cluster:
     @staticmethod
     def boss(x):
         return next((o for o in x["metadata"].get("ownerReferences", ()) if o.get("controller")), None)
+
+    def when(self, t):
+        """The end of a time step in UTC, if the usage says when it starts."""
+        if self.clock is None:
+            return None
+        return datetime.fromtimestamp(self.clock[0]+t*self.clock[1], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
     def healthy(self, v):
         return self.at[v] in self.ready and "deletionTimestamp" not in self.pods[v]["metadata"] and any(
@@ -366,10 +403,11 @@ class Cluster:
             out |= {(u, v) for u in vs for v in vs if u < v}
         return out
 
-    def snapshot(self, gone=(), pods=None, load=None):
+    def snapshot(self, gone=(), pods=None, load=None, fine=()):
         """(Snapshot, pods that it leaves out). Pods on nodes that are gone, and pending ones in `pods`, look for a node.
 
-        load is the share of a node that real use may reach at any time step. A plan then has to get below it everywhere.
+        load is the share of a node that real use may reach at any time step. A plan then has to get below it everywhere but on the nodes in fine,
+        which only have to get no worse.
         """
         nodes, vms, out = sorted(self.ready-set(gone)), {}, {}
         require(nodes, "no node is left")
@@ -403,6 +441,9 @@ class Cluster:
             for h in nodes:
                 for r in known:
                     hosts[h][r] = max(hosts[h][r], sum(x["demand"][r] for x in vms.values() if x["current"] == h))
+                for r in ("cpu used", "memory used") if h in fine else ():
+                    now = max(map(sum, zip(*(x["demand"][r] for x in vms.values() if x["current"] == h))), default=0)
+                    hosts[h][r] = str(max(Fraction(hosts[h][r]), now))
         return dict(hosts=hosts, vms=vms, apart=[list(p) for p in apart], existing_violations="no_worse" if load is None else "forbid"), out
 
     def groups(self):
@@ -432,9 +473,12 @@ def losses(c):
             if c.healthy(v):
                 now[i] += 1
                 kept[c.at[v]][i] += 1
+    same = {}       # Where every node is a host and a zone of its own, say it once.
+    for k, nodes in sorted(c.groups().items()):
+        same.setdefault(frozenset(nodes), []).append(k)
     masters = {h for h in c.ready if any(k in c.nodes[h]["metadata"].get("labels", {}) for k in MASTER)}
-    for (what, name), nodes in sorted(c.groups().items()):
-        row = dict(fails=what, name=name, nodes=sorted(nodes), all_replicas=[], majority=[], budgets=[])
+    for nodes, ((what, name), *more) in sorted(same.items(), key=lambda x: x[1]):
+        row = dict(fails=what, name=name, nodes=sorted(nodes)) | (dict(also=[dict(fails=x, name=y) for x, y in more]) if more else {}) | dict(all_replicas=[], majority=[], budgets=[])
         hits, less = Counter(), Counter()
         for h in nodes:
             hits.update(on[h])
@@ -445,7 +489,7 @@ def losses(c):
                 row["all_replicas"].append(dict(kind=kind, name=team, lost=hit, of=n))
             elif kind in ("StatefulSet", "static") and n > 2 and n-hit < n//2+1:
                 row["majority"].append(dict(kind=kind, name=team, lost=hit, of=n))
-        hit = len(masters & set(nodes))
+        hit = len(masters & nodes)
         if len(masters) > 2 and len(masters)-hit < len(masters)//2+1:
             row["majority"].append(dict(kind="control plane nodes", name="", lost=hit, of=len(masters)))
         for i in sorted(less):
@@ -476,13 +520,78 @@ def blocked(c):
         s = b["status"]
         count.update(vs)
         if vs and s.get("disruptionsAllowed", 0) == 0:
-            never = s.get("expectedPods", 0) <= s.get("desiredHealthy", 0)
+            ready, required = s.get("currentHealthy", 0), s.get("desiredHealthy", 0)
+            never = s.get("expectedPods", 0) <= required
             out.append(dict(name=f"{b['metadata']['namespace']}/{b['metadata']['name']}", pods=len(vs), nodes=sorted({c.at[v] for v in vs if c.at[v]}),
-                            why="it allows no eviction even when every pod is healthy" if never else "too few pods are healthy now", always=never))
+                            ready=ready, required=required, below=ready < required, always=never, why="it allows no eviction even when every pod is ready" if never else
+                            "fewer pods are ready than it requires" if ready < required else "no more pods are ready than it requires") | (
+                                dict(not_ready_can_go=True) if b["spec"].get("unhealthyPodEvictionPolicy") == "AlwaysAllow" else {}))
     return dict(budgets=out, two_budgets=sorted(v for v, n in count.items() if n > 1))
 
 
+def plain(row):
+    """Amounts for a person: {resource: "1.5 CPU"}."""
+    return {r: f"{x/1000:g} CPU" if r == "cpu" else f"{x/2**30:.3g} GiB" if r == "memory" or r.endswith("storage") else f"{x} {r}" for r, x in row.items()}
+
+
+def accepting(b, v):
+    """Nodes that accept a pod but for what it requests, as far as no other pod can change it. Required spread and being near others can change, so they are left out."""
+    ok = b.static(v).copy()
+    for m, key in b.away[v]:
+        ok &= ~b.taken(b.counts[m], key)
+    for t in b.facing[v]:
+        ok &= ~b.taken(b.carried[t], t[1])
+    for x in b.held[v]:
+        ok &= b.ports[x] == 0
+    return ok
+
+
+def misfits(c, lost):
+    """Lost pods that no node has room for even alone: what each requests, the most that is free, and up to four moves of others that make room for it alone."""
+    import numpy as np
+    b, out = c.board, []
+    for v in lost:
+        ok, asks = accepting(b, v), np.flatnonzero(b.need[v])
+        if not ok.any():
+            out.append(dict(pod=v, why="the rules between pods forbid every other node"))
+        elif not (ok & b.room(v)).any():
+            nodes, need = np.flatnonzero(ok), b.need[v][asks]
+            free = np.maximum(b.free[nodes][:, asks], 0)
+            i = int((np.maximum(need-free, 0)/need).max(axis=1).argmin())       # The node that comes closest.
+            short = [k for k in range(len(asks)) if free[i][k] < need[k]]
+            row = dict(pod=v, requests={b.resources[asks[k]]: int(need[k]) for k in short}, most_free={b.resources[asks[k]]: int(free[:, k].max()) for k in short},
+                       closest=b.names[nodes[i]], closest_free={b.resources[asks[k]]: int(free[i][k]) for k in short})
+            if not (b.size[nodes][:, asks] >= need).all(axis=1).any():
+                row["why"] = "it requests more than any other node that accepts it has in all"
+            elif found := shift(c, v):
+                row |= dict(why="other pods have to move first", moves=[dict(pod=u, to=h) for u, h in found[0]], then=found[1])
+            else:
+                row["why"] = "no other node has that much free, and up to four moves of other pods do not make room"
+            out.append(row)
+    return out
+
+
+def sentence(x):
+    """What misfits() found about one pod."""
+    if "requests" not in x:
+        return f"{x['pod']}: {x['why']}"
+    need, free, there = (plain(x[k]) for k in ("requests", "most_free", "closest_free"))
+    return f"{x['pod']} requests {', '.join(need.values())}, and the most free on one node is {', '.join(free.values())}" + (
+        f" (closest is {x['closest']} with {', '.join(there.values())})")+f": {x['why']}"+(f" ({len(x['moves'])})" if "moves" in x else "")
+
+
 def after(c, lost, others, until):
+    """Whether these pods find nodes. Those that fit nowhere are named, and the rest is judged without them."""
+    big = misfits(c, lost)
+    if not big:
+        return together(c, lost, others, until)
+    names = {x["pod"] for x in big}
+    rest = [v for v in lost if v not in names]
+    return dict(verdict="does not fit", too_big=big, reason="; ".join(map(sentence, big[:5]))+(f"; and {len(big)-5} more" if len(big) > 5 else ""),
+                others=together(c, rest, others, until) | dict(pods=len(rest)) if rest else dict(pods=0))
+
+
+def together(c, lost, others, until):
     """Whether these pods, which are off the board, find nodes when the scheduler places one at a time and no other pod moves."""
     from .board import Promise
     b = c.board
@@ -510,17 +619,8 @@ def settle(c, lost, seconds):
     from .solve import propose
     b, vms = c.board, {}
     for v in lost:
-        ok = b.static(v) & b.room(v)
-        for m, key in b.away[v]:
-            ok &= ~b.taken(b.counts[m], key)
-        for t in b.facing[v]:
-            ok &= ~b.taken(b.carried[t], t[1])
-        for x in b.held[v]:
-            ok &= b.ports[x] == 0
+        ok = accepting(b, v) & b.room(v)
         vms[v] = dict(service=v, demand=dict(zip(b.resources, b.need[v].tolist())), eligible=[b.names[i] for i in np.flatnonzero(ok)])
-    nowhere = [v for v in lost if not vms[v]["eligible"]]
-    if nowhere:
-        return dict(verdict="does not fit", reason="no other node accepts "+", ".join(nowhere[:5]))
     if len(lost)*len(b.names) > SMALL:
         return dict(verdict="undecided", reason="no order that was tried works, and this is too large for the solver")
     used = {h for x in vms.values() for h in x["eligible"]}
@@ -548,8 +648,11 @@ def settle(c, lost, seconds):
 
 
 def room_after(c, seconds):
-    """Whether the pods of each failed node or host have room by their requests on the others, if no other pod moves."""
-    out, until = [], monotonic()+seconds
+    """Whether the pods of each failed node or host have room by their requests on the others, if no other pod moves.
+
+    Return (what was found, how many failures were tried, {pod that may only run on the nodes that fail: those nodes}).
+    """
+    out, until, pinned = [], monotonic()+seconds, {}
     todo = [(k, nodes) for k, nodes in sorted(c.groups().items()) if k[0] != "zone" and (k[0] == "host" or c.hosts is None) and set(nodes) & c.ready]
     for (what, name), nodes in todo:
         row = dict(fails=what, name=name)
@@ -560,6 +663,12 @@ def room_after(c, seconds):
         lost = [v for v, _ in gone[0] if c.owner[v][0] not in ("DaemonSet", "static", None)]
         skipped = {v: c.unknown[v] for v in lost if v in c.unknown}
         lost = [v for v in lost if v not in skipped]
+        stay = [v for v in lost if not c.board.static(v).any()]
+        for v in stay:
+            pinned[v] = [h for h, ok in zip(c.board.names, c.board.fixed[c.board.kinds[v]]) if ok]
+        lost = [v for v in lost if v not in stay]
+        if stay:
+            row["pinned"] = stay
         if lost:
             row |= dict(pods=len(lost)) | after(c, lost, list(skipped), min(until, monotonic()+max(5, seconds/4)))
         if skipped:
@@ -567,35 +676,45 @@ def room_after(c, seconds):
         c.board.back(gone)
         if "verdict" in row and (skipped or row.get("order") != "any"):
             out.append(row)
-    return out, len(todo)
+    return out, len(todo), pinned
 
 
 def heat(c, limit, seconds):
     """Nodes whose real use goes over a share of what they have, the pods behind it, and whether moving pods would do."""
+    import numpy as np
+
     from .series import propose_series
-    hot, b = [], c.board
+    hot, b, flagged = [], c.board, set()
     for h in sorted(c.ready):
         vs = sorted(b.on[b.index[h]])
         for r in ("cpu", "memory"):
             rows = {v: c.usage[v][r] for v in vs if v in c.usage}
-            total = sum(rows.values())
-            if rows and total.max() > c.room[h][r]*limit:
+            alone = sum(rows.values()) if rows else None
+            total = alone       # Each pod's own peak in a step added up, or what the node had, where that is known.
+            if h in c.together:
+                total = np.where(np.isnan(c.together[h][r]), 0 if alone is None else alone, c.together[h][r])
+            if total is not None and total.max() > c.room[h][r]*limit:
+                flagged.add(h)
                 t = int(total.argmax())
                 top = int(total[t])
                 over = sorted(((int(xs[t])-c.need[v].get(r, 0), v) for v, xs in rows.items() if xs[t] > c.need[v].get(r, 0)), reverse=True)
-                hot.append(dict(node=h, resource=r, share=round(top/c.room[h][r], 3) if c.room[h][r] else None, time_step=t,
+                hot.append(dict(node=h, resource=r, share=round(top/c.room[h][r], 3) if c.room[h][r] else None, time_step=t, **(dict(time=c.when(t)) if c.clock else {}),
+                                measured="node" if h in c.together and not np.isnan(c.together[h][r][t]) else "pods added up", pods_now=round(int(alone.max())/c.room[h][r], 3) if rows and c.room[h][r] else None,
                                 requested=round(sum(c.need[v].get(r, 0) for v in vs)/c.room[h][r], 3) if c.room[h][r] else None,
                                 over_request=[dict(pod=v, used=int(c.usage[v][r][t]), requested=c.need[v].get(r, 0)) for _, v in over[:5]]))
     out = dict(nodes=hot, limit=float(limit), no_history=sorted(v for v, h in c.at.items() if h in c.ready and v not in c.usage))
     if hot:
-        moves, why = cool(c, limit)
+        fine = c.ready & c.together.keys()-flagged
+        moves, why = cool(c, limit, fine)
+        if moves == []:
+            return out | dict(moving_pods="is not needed", reason="the pods that are there now stay below the limit together. The load was of pods that have gone or moved since")
         if moves is not None:
             return out | dict(moving_pods="is enough", moves=moves)
         if why:
             return out | dict(moving_pods="is not enough", reason=why)
         if len(c.pods)*len(c.nodes) > SMALL:
             return out | dict(moving_pods="undecided", reason="single moves were not enough, and this is too large for the solver")
-        s, _ = c.snapshot(load=limit)
+        s, _ = c.snapshot(load=limit, fine=fine)
         r = propose_series(s, seconds, executable=True)
         out["moving_pods"] = "is enough" if "plan" in r else "is not enough" if r["status"].startswith("infeasible") else "undecided"
         if "plan" in r:
@@ -605,8 +724,11 @@ def heat(c, limit, seconds):
     return out
 
 
-def cool(c, limit):
-    """(Moves one after another that bring every node below the limit, None), or (None, why nothing can or None if that is open)."""
+def cool(c, limit, fine=()):
+    """(Moves one after another that bring every node below the limit, None), or (None, why nothing can or None if that is open).
+
+    It adds up the highest use of each pod in a step, which is on the safe side. Nodes in fine were measured to be below the limit, so they only have to get no worse.
+    """
     import numpy as np
     b, names = c.board, ("cpu", "memory")
 
@@ -618,10 +740,14 @@ def cool(c, limit):
     load = np.zeros((len(b.names), 2, c.steps), dtype=np.int64)
     for v, i in b.at.items():
         load[i] += use[v]
+    top = np.repeat(top, c.steps, axis=2)
+    for h in fine:
+        i = b.index[h]
+        top[i] = np.maximum(top[i], load[i].max(axis=1)[:, None])
     total, most = load[b.open].sum(axis=0), top[b.open].sum(axis=0)
     if (total > most).any():
         r, t = np.argwhere(total > most)[0]
-        return None, f"all nodes together use more {names[r]} than the limit allows at time step {t}"
+        return None, f"all nodes together use more {names[r]} than the limit allows at {c.when(t) or f'time step {t}'}, if the pods peak at the same moment of that step"
     share = (load/np.maximum(top, 1)).max(axis=(1, 2))
     moves, start = [], dict(b.at)
     while True:
@@ -744,15 +870,17 @@ def audit(data, *, hosts=None, usage=None, limit="0.9", seconds=60):
     require(0 < limit <= 1, "bad limit")
     c = Cluster(data, hosts, usage)
     c.rules()
-    lacks, tried = room_after(c, seconds/3)
+    lacks, tried, pinned = room_after(c, seconds/3)
     out = dict(nodes=len(c.nodes), not_ready=sorted(c.nodes.keys()-c.ready), pods=len(c.pods), losses=losses(c), room=[x for x in lacks if x["verdict"] != "fits"],
-               order=[x for x in lacks if x["verdict"] == "fits"], failures_tried=tried,
+               order=[x for x in lacks if x["verdict"] == "fits"], failures_tried=tried, pinned=dict(sorted(pinned.items())),
                maintenance=blocked(c), pending=waiting(c, seconds/3), not_checked=[])
     say = out["not_checked"].append
     if usage is not None:
         out["heat"] = heat(c, limit, seconds/3)
         if out["heat"]["no_history"]:
-            say("Pods without usage history are left out of the load of nodes, and count with their requests when pods are moved")
+            say("Pods without usage history count with their requests when pods are moved"+(", and are left out of the load of nodes" if not c.together else ""))
+        if not c.ready <= c.together.keys() or any((x != x).any() for row in c.together.values() for x in row.values()):
+            say("The usage has no totals for "+("any node" if not c.together else "some nodes or times")+", so the highest use of each pod in a time step is added up. That can be more than the node ever had")
     else:
         say("Real load, as there is no usage history (--usage)")
     if c.gaps:
@@ -782,23 +910,29 @@ def text(r):
 
     def part(title, rows):
         out.append(f"\n{title}\n"+("\n".join("  "+x for x in rows) if rows else "  Nothing found"))
-    part("ONE FAILURE TAKES OUT TOO MUCH", [f"{x['fails']} {x['name']} ({', '.join(x['nodes'])}): "+"; ".join(
+    part("ONE FAILURE TAKES OUT TOO MUCH", [f"{x['fails']} {x['name']}{''.join(f", also {y['fails']}"+(f" {y['name']}" if y['name'] != x['name'] else '') for y in x.get('also', ()) if y['fails'] != 'node')} ({', '.join(x['nodes'])}): "+"; ".join(
         [f"all {y['of']} of {y['kind']} {y['name']}" for y in x["all_replicas"]]+[f"{y['lost']} of {y['of']} of {(y['kind']+' '+y['name']).strip()}, so no majority is left" for y in x["majority"]] +
-        [f"budget {y['name']} needs {y['needs']} and {y['left']} are left" for y in x["budgets"]]) for x in r["losses"]])
+        [f"budget {y['name']} would have {y['left']} ready of the {y['needs']} it requires" for y in x["budgets"]]) for x in r["losses"]])
     part(f"NO ROOM FOR THE PODS OF A LOST HOST OR NODE ({r['failures_tried']} tried, by requests)", [
-        f"{x['fails']} {x['name']}: {x['verdict']}"+(f" ({x['reason']})" if x.get("reason") else "")+(f". Not judged: {', '.join(x['not_judged'])}" if x.get("not_judged") else "") for x in r["room"]])
+        f"{x['fails']} {x['name']}: {x['verdict']}"+(f" ({x['reason']})" if x.get("reason") else "")+(f". The other {x['others']['pods']}: {x['others']['verdict']}"+dict(
+            any=" in any order", depends=", but some get stuck in some orders").get(x['others'].get('order'), "") if x.get("others", {}).get("pods") else "")+(f". Not judged: {', '.join(x['not_judged'])}" if x.get("not_judged") else "") for x in r["room"]])
+    where = {}
+    for v, nodes in r["pinned"].items():
+        where.setdefault(", ".join(nodes), []).append(v)
+    part("PINNED PODS (down for as long as these nodes are, as they may run on no other)", [f"{h}: {', '.join(vs)}" for h, vs in where.items()])
     part("ROOM, BUT THE SCHEDULER MAY MISS IT", [f"{x['fails']} {x['name']}: "+dict(
         any="every pod that can be judged finds a node in any order", depends=f"works with {x.get('works')}, but with {x.get('fails')} some get stuck"+(f": {', '.join(x['stuck'][:3])}" if x.get("stuck") else ""),
         **{"not proven": f"every order that was tried works, but there is no proof for {', '.join(x.get('no_promise', ())[:3])}"})[x["order"]] +
         (f". Not judged: {', '.join(x['not_judged'])}" if x.get("not_judged") else "") for x in r["order"]])
     n = r["failures_tried"]-len(r["room"])-sum(x["order"] != "any" for x in r["order"])
-    out.append(f"  After {n} of the {r['failures_tried']} failures, every lost pod finds a node in any order, whichever the scheduler picks for each")
-    part("MAINTENANCE IS BLOCKED", [f"budget {x['name']} on {', '.join(x['nodes'])}: {x['why']}" for x in r["maintenance"]["budgets"]] +
+    out.append(f"  After {n} of the {r['failures_tried']} failures, every lost pod that is not pinned finds a node in any order, whichever the scheduler picks for each")
+    part("MAINTENANCE IS BLOCKED", [f"budget {x['name']} blocks evictions {'always' if x['always'] else 'now'}: {x['ready']} ready, {x['required']} required, on {', '.join(x['nodes'])}" +
+                                        (". Pods that are not ready can still be evicted" if x.get("not_ready_can_go") else "") for x in r["maintenance"]["budgets"]] +
          [f"pod {v} has two budgets, so it cannot be evicted" for v in r["maintenance"]["two_budgets"]])
     part("PENDING PODS", [f"{x['pod']}: {x['verdict']}"+(f", {len(x['moves'])} moves" if x.get("moves") else "")+(f" ({x['reason']})" if x.get("reason") else "") for x in r["pending"]])
     if "heat" in r:
         h = r["heat"]
-        rows = [f"node {x['node']}: {x['resource']} reaches {x['share']:.0%} at time step {x['time_step']}, with {x['requested']:.0%} requested"+(
+        rows = [f"node {x['node']}: {x['resource']} reaches {x['share']:.0%} at {x.get('time') or 'time step '+str(x['time_step'])}{'' if x['measured'] == 'node' else ' at most'}, with {x['requested']:.0%} requested"+(
             f". Most over: {', '.join(y['pod'] for y in x['over_request'][:3])}" if x["over_request"] else "") for x in h["nodes"] if x["share"] is not None]
         if "moving_pods" in h:
             rows.append(f"Moving pods {h['moving_pods']}"+(f": {len(h['moves'])} moves" if "moves" in h else f" ({h['reason']})" if h.get("reason") else ""))
@@ -815,9 +949,12 @@ def proof(data, nodes, *, usage=None):
     c.rules()
     off, _, _ = c.board.lose(sorted(set(nodes)))
     lost = [v for v, _ in off if c.owner[v][0] not in ("DaemonSet", "static", None)]
-    require(lost, "no pod has to move")
+    pinned = [v for v in lost if not c.board.static(v).any()]
+    lost = [v for v in lost if v not in pinned]
+    require(lost, "no pod has to move"+", but some may run nowhere else"*bool(pinned))
     require(not (bad := [v for v in lost if v in c.unknown]), "pods with rules that are not supported: "+", ".join(bad[:5]))
-    return Promise(c.board, lost).source()
+    source = Promise(c.board, lost).source()
+    return source and "".join(f"-- Not covered, as it may run on no other node: {json.dumps(v)}\n" for v in pinned)+source
 
 
 def main():

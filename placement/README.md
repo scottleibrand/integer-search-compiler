@@ -129,15 +129,22 @@ The two extra files are optional, and the report says what it could not check wi
   It reads the container metrics of cAdvisor and keeps the highest value of each pod in every five minutes, where CPU is an average over four samples, for `--days` and `--step`. `--scrape` is the
   time between samples. Prometheus forgets, so save the file and pass it to the next run with `--add` to look back further.
 * You can also write `usage.json` yourself. It has the real use of each pod: `{"namespace/pod": {"cpu": [0.2, 1.4], "memory": [1e9, 2e9]}}`, in cores and bytes. All lists have the same length and time steps.
-  Use the highest value of each step. An average hides the peaks. `null` stands for no data. A pod can also have `"requests": {"cpu": 0.5, "memory": 1e9}`, which
-  replace those in `cluster.json`.
+  Use the highest value of each step. An average hides the peaks. `null` stands for no data.
+* A pod can also have `"requests": {"cpu": 0.5, "memory": 1e9}`. They override what the audit works out from `cluster.json`, one resource at a time, so give what the scheduler
+  reserves in all: the sum over the containers, or the most that init containers need if that is more, plus sidecars and the pod's `overhead`. The audit works out just that, so leave
+  `requests` out unless you know better. `kube_pod_container_resource_requests` leaves out init containers and overhead, and the sum of it would be too low for some pods.
+* The export has the form `{"start": 1767225600, "step": 300, "pods": {...}, "nodes": {"node-1": {"cpu": [...], "memory": [...]}}}`. `start` is the end of the first step in seconds since 1970 UTC, and
+  lets the report give dates. `nodes` has the highest use of all pods of a node together. A step hides when in it each pod had its peak, so adding up the pods can say too much.
+  Without `nodes` the audit has to do that, and says "at most". System processes outside of pods are in neither. If you write the file yourself, use the queries at `NODE_CPU` and
+  `NODE_MEMORY` in `isc_placement/kubernetes.py`. The totals about double the time of an export.
 
 | Part | What it finds |
 |---|---|
-| One failure takes out too much | a node, physical host or zone with all replicas of a workload, most members of a StatefulSet, static pod or the control plane, or more than a disruption budget allows |
-| No room for the pods of a lost host | whether they have room elsewhere by their requests, if all others stay |
+| One failure takes out too much | a node, physical host or zone with all replicas of a workload, most members of a StatefulSet, static pod or the control plane, or more than a disruption budget allows. Where a node is also a host or zone of its own, it is listed once |
+| No room for the pods of a lost host | whether they have room elsewhere by their requests, if all others stay. A pod that fits nowhere even alone is named, with its request, the most that is free on a node, and whether moving up to four others would help. The rest is judged without it |
+| Pinned pods | those that may run on no node but the ones that fail, such as a storage daemon with a `nodeSelector` for its node. They are listed once, and the rest is judged without them |
 | Room, but the scheduler may miss it | an order in which some lost pods get stuck, or pods for which there is no proof that this cannot happen |
-| Maintenance is blocked | budgets that never allow an eviction, or not now, and pods with two budgets |
+| Maintenance is blocked | budgets that never allow an eviction, or not now, with the ready and required pods, and pods with two budgets. A pod can be not ready on purpose, such as at its limit of connections, so this need not be an outage |
 | Pending pods | whether one fits now, after moving others, or not at all |
 | Real load over `--limit` of a node | the pods that use more than they request, and whether moving pods is enough or the cluster is too small |
 
@@ -150,7 +157,7 @@ Without a proof, the audit tries a few orders and names one that fails, if there
 The rules are requests, node labels, taints, volumes, host ports, required affinity and anti-affinity in any domain, and spread that is `DoNotSchedule`. A lost node stays registered
 until someone deletes it, and a required spread then counts it as an empty place. Pods can wait for that reason alone, and the audit says so. `nodeTaintsPolicy: Honor` avoids it.
 
-"Does not fit" is proven. "Is not enough" and "full" hold with the pods under `kept_in_place` where they are: those with a required spread, rules about zones or being near others, or
+"Does not fit" is proven. Whether moving pods cools a node is judged with the highest use of each pod in a step added up, so "is not enough" may be too strict. "Is not enough" and "full" hold with the pods under `kept_in_place` where they are: those with a required spread, rules about zones or being near others, or
 claims for devices. Pods without a controller, static pods and those of a DaemonSet stay too. To move a pod is to restart it, and the report does not check whether budgets allow that.
 Preferences, priorities and preemption are ignored.
 

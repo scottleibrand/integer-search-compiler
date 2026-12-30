@@ -135,8 +135,12 @@ class Audit(unittest.TestCase):
                 q = {k: x[0] for k, x in parse_qs(urlsplit(self.path).query).items()}
                 asked.append(q)
                 start, end, step = (int(q[k]) for k in ("start", "end", "step"))
-                rows = [dict(metric=dict(namespace="d", pod=p), values=[[t, str(x if "cpu" in q["query"] else GI)] for t in range(start, end+1, step) if t >= since])
-                        for p, x, since in (("x", 2.5, 0), ("y", 2, 86400*9), ("old", 1, 0))]
+                if "by (node)" in q["query"]:
+                    labelled = "kube_pod_info" in q["query"]        # As if the container metrics had no node.
+                    rows = [dict(metric=dict(node="a") if labelled else {}, values=[[t, "4"] for t in range(start, end+1, step)])]
+                else:
+                    rows = [dict(metric=dict(namespace="d", pod=p), values=[[t, str(x if "cpu" in q["query"] else GI)] for t in range(start, end+1, step) if t >= since])
+                            for p, x, since in (("x", 2.5, 0), ("y", 2, 86400*9), ("old", 1, 0))]
                 body = json.dumps(dict(status="success", data=dict(resultType="matrix", result=rows))).encode()
                 self.send_response(200)
                 self.end_headers()
@@ -158,12 +162,87 @@ class Audit(unittest.TestCase):
         self.assertEqual((two["start"], len(two["pods"]["d/x"]["cpu"])), (one["start"], 96))
         self.assertEqual(two["pods"]["d/x"]["cpu"].count(None), 12)     # Neither run asked for these.
         self.assertEqual((two["pods"]["d/y"]["cpu"][-25:]), [2.0]*25)
+        self.assertEqual((two["nodes"]["a"]["cpu"].count(4.0), two["nodes"]["a"]["cpu"].count(None)), (84, 12))
         with self.assertRaisesRegex(ValueError, "same step"):
             k8s.history(query, 86400*10, step=1800, add=one)
         r = k8s.audit(cluster([node("a"), node("b")], [pod("x", "a"), pod("y", "a")]), usage=two)
-        self.assertEqual([(x["node"], x["share"]) for x in r["heat"]["nodes"]], [("a", 1.125)])
+        self.assertEqual([(x["node"], x["share"]) for x in r["heat"]["nodes"]], [("a", 1.0)])
         self.assertEqual(r["short_history"], ["d/y"])
         self.assertTrue(any("1 pods in the usage history are gone" in x for x in r["not_checked"]))
+
+    def test_node_totals(self):
+        """x and y peak in the same step but not at the same minute. The node has the real sum, and the time is that of the step's end."""
+        data = cluster([node("a"), node("b")], [pod("x", "a"), pod("y", "a"), pod("z", "b")])
+        row = lambda *xs: dict(cpu=list(xs), memory=[GI]*len(xs))
+        use = dict(start=1767225600, step=300, pods={"d/x": row(.1, 2), "d/y": row(.1, 1.9), "d/z": row(3.7, .1)}, nodes=dict(a=row(.2, 3.5), b=row(3.7, .1)))
+        r = k8s.audit(data, usage=use)
+        hot, = r["heat"]["nodes"]           # a had 3.5 of 4, and only its pods added up go over 90%.
+        self.assertEqual((hot["node"], hot["share"], hot["time_step"], hot["time"], hot["measured"]), ("b", .925, 0, "2026-01-01 00:00 UTC", "node"))
+        self.assertIn("node b: cpu reaches 92% at 2026-01-01 00:00 UTC,", k8s.text(r))
+        self.assertFalse(any("no totals" in x for x in r["not_checked"]))
+        use["nodes"]["a"] = row(.2, 3.8)
+        hot = {x["node"]: x for x in k8s.audit(data, usage=use)["heat"]["nodes"]}
+        self.assertEqual((hot["a"]["share"], hot["a"]["pods_now"], hot["a"]["time"]), (.95, .975, "2026-01-01 00:05 UTC"))
+        del use["nodes"]["a"]
+        r = k8s.audit(data, usage=use)
+        self.assertEqual({x["node"]: x["measured"] for x in r["heat"]["nodes"]}, dict(a="pods added up", b="node"))
+        self.assertTrue(any("no totals for some nodes or times" in x for x in r["not_checked"]))
+        # An older part of the history without totals.
+        use["nodes"] = dict(a=dict(cpu=[None, .2], memory=[None, 1]), b=row(.1, .1))
+        use["pods"]["d/x"] = row(2, .1)
+        use["pods"]["d/y"] = row(1.9, .1)
+        r = k8s.audit(data, usage=use)
+        self.assertEqual([(x["node"], x["share"], x["measured"]) for x in r["heat"]["nodes"]], [("a", .975, "pods added up")])
+        self.assertTrue(any("no totals for some nodes or times" in x for x in r["not_checked"]))
+        # The load was of pods that are gone.
+        use["nodes"] = dict(a=row(.1, .1), b=row(3.9, .1))
+        use["pods"] = {"d/x": row(.1, .1), "d/y": row(.1, .1), "d/z": row(.1, .1)}
+        self.assertEqual(k8s.audit(data, usage=use)["heat"]["moving_pods"], "is not needed")
+
+    def test_measured_nodes_need_no_moves(self):
+        """a is below the limit as measured, though its pods added up are not. So only b has to cool, also for the solver."""
+        data = cluster([node("a"), node("b"), node("c")], [pod("x", "a"), pod("y", "a"), pod("z", "b"), pod("w", "b")])
+        row = lambda x: dict(cpu=[x], memory=[GI])
+        use = dict(start=0, step=60, pods={"d/x": row(1.9), "d/y": row(1.9), "d/z": row(2), "d/w": row(1.8)}, nodes=dict(a=row(3), b=row(3.8), c=row(0)))
+        h = k8s.audit(data, usage=use)["heat"]
+        self.assertEqual((h["moving_pods"], len(h["moves"]), h["moves"][0]["pod"] in ("d/z", "d/w")), ("is enough", 1, True))
+        c = k8s.Cluster(data, usage=use)
+        c.rules()
+        s, _ = c.snapshot(load=Fraction(9, 10), fine={"a"})
+        self.assertEqual((s["hosts"]["a"]["cpu used"], s["hosts"]["b"]["cpu used"]), ("3800", "3600"))
+
+    def test_pinned_and_too_big(self):
+        """A pod for one node only does not hide that another fits nowhere, nor that the rest is fine."""
+        data = cluster([node(h) for h in "abc"], [pod("osd", "a", nodeSelector={k8s.HOSTNAME: "a"}), pod("big", "a", cpu="3"), pod("small", "a", cpu="100m"),
+                                                  pod("u", "b", cpu="1500m"), pod("v", "c", cpu="1200m"), pod("t", "c", cpu="1")])
+        r = k8s.audit(data)
+        self.assertEqual(r["pinned"], {"d/osd": ["a"]})
+        row, = [x for x in r["room"] if x["name"] == "a"]
+        big, = row["too_big"]
+        self.assertEqual((big["pod"], big["requests"], big["most_free"], big["closest"]), ("d/big", dict(cpu=3000), dict(cpu=2500), "b"))
+        self.assertEqual((big["why"], len(big["moves"]), big["then"]), ("other pods have to move first", 1, "b"))
+        self.assertEqual((row["pinned"], row["others"]["verdict"], row["others"]["order"], row["others"]["pods"]), (["d/osd"], "fits", "any", 1))
+        t = k8s.text(r)
+        self.assertIn("d/big requests 3 CPU, and the most free on one node is 2.5 CPU (closest is b with 2.5 CPU): other pods have to move first (1)). The other 1: fits in any order", t)
+        self.assertIn("a: d/osd", t)
+        data["pods"][1]["spec"]["containers"][0]["resources"]["requests"]["cpu"] = "3900m"
+        data["nodes"][1]["status"]["allocatable"]["cpu"] = data["nodes"][2]["status"]["allocatable"]["cpu"] = "3500m"
+        self.assertIn("more than any other node", [x for x in k8s.audit(data)["room"] if x["name"] == "a"][0]["too_big"][0]["why"])
+
+    def test_same_failure_once(self):
+        zone = lambda h: {"topology.kubernetes.io/zone": h}
+        data = cluster([node(h, labels=zone(h)) for h in "ab"], [pod("x", "a"), pod("y", "a")])
+        r = k8s.audit(data, hosts=dict(a="a", b="b"))
+        row, = r["losses"]
+        self.assertEqual((row["fails"], row["also"]), ("host", [dict(fails="node", name="a"), dict(fails="zone", name="a")]))
+        self.assertIn("host a, also zone (a): all 2", k8s.text(r))
+
+    def test_budget_below_its_minimum(self):
+        x = dict(app="x")
+        data = cluster([node("a")], [pod("x1", "a", labels=x), pod("x2", "a", labels=x, ready=False)], [budget("b", x, 1, 2, 3)])
+        b, = k8s.audit(data)["maintenance"]["budgets"]
+        self.assertEqual((b["ready"], b["required"], b["below"], b["always"]), (1, 2, True, False))
+        self.assertIn("budget d/b blocks evictions now: 1 ready, 2 required, on a", k8s.text(k8s.audit(data)))
 
     def test_requests_from_the_usage_file(self):
         data = cluster([node("a"), node("b")], [pod("x", "a"), pod("new", None, cpu="3800m")])
@@ -204,6 +283,12 @@ class Audit(unittest.TestCase):
             for k in set(hosts.values()):
                 left = [h for h in hs if hosts[h] != k]
                 lost = [p for p in pods if hosts[p["spec"]["nodeName"]] == k and p["metadata"]["ownerReferences"][0]["kind"] != "DaemonSet"]
+                pins = {"d/"+p["metadata"]["name"] for p in lost if "disk" in p["spec"].get("nodeSelector", {}) and
+                        not any(nodes[hs.index(h)]["metadata"]["labels"]["disk"] == p["spec"]["nodeSelector"]["disk"] for h in left)}
+                if left:
+                    self.assertEqual({v for v, at in r["pinned"].items() if set(at) <= {h for h in hs if hosts[h] == k}}, pins)
+                    lost = [p for p in lost if "d/"+p["metadata"]["name"] not in pins]
+                    seen["pinned"] += len(pins)
                 want = "fits" if not lost and left else "does not fit" if left else "no node is left"
                 for to in itertools.product(left, repeat=len(lost)) if lost else ():
                     on = {h: [p for p in pods if p["spec"]["nodeName"] == h]+[p for p, x in zip(lost, to) if x == h] for h in left}
@@ -215,6 +300,7 @@ class Audit(unittest.TestCase):
                 self.assertEqual(got.get(k, "fits"), want, (k, hosts, r["room"]))
                 seen[want] += 1
         self.assertGreater(min(seen["fits"], seen["does not fit"]), 30, seen)
+        self.assertGreater(seen["pinned"], 20, seen)
 
     def test_command(self):
         with tempfile.TemporaryDirectory() as d:
