@@ -27,7 +27,7 @@ class Quick:
             return
         self.at = {h: i for i, h in enumerate(self.hosts)}
         steps = {name: r for r, name in tape.names.items()} if tape else {}
-        self.rows, self.unit = [], {}
+        self.rows, self.unit, self.brims = [], {}, []
         for name in m.resources:
             if name in steps:
                 r = steps[name]
@@ -49,6 +49,7 @@ class Quick:
                 self.ok = False
                 return
             over = load.max(1) > cap
+            self.brims.append(np.minimum(cap, brim))        # On the way. An end limit counts only once the plan is done.
             self.rows.append((name, use, free, load, np.minimum(np.minimum(cap, end), brim), cap, use.max(1) > 0, over))
             self.unit[name] = unit
         self.allowed = np.zeros((len(self.vms), len(self.hosts)), dtype=bool)
@@ -150,6 +151,155 @@ class Quick:
             node["come"].append(come)
         return node
 
+    def first(self):
+        """[(VM, host)] for every move that breaks no limit at once, end limits aside. Without one, no VM can ever move, except in a swap in one step.
+
+        The numbers are exact, as they are whole and below 2**53.
+        """
+        np, fits = self.np, self.allowed.copy()
+        for (_, use, _, load, _, _, any_, over), brim in zip(self.rows, self.brims):
+            for h in range(len(self.hosts)):
+                fits[:, h] &= ~any_ | ((load[h]+use).max(1) <= brim[h]) & ~over[h]
+        state = State(self.m)
+        return [(self.vms[i], self.hosts[h]) for i, h in np.argwhere(fits) if state.problem(self.vms[i], self.hosts[h]) is None]
+
+    def exchanges(self, node, h, g, steps):
+        """Score of trading a VM of host h, which goes first, for one of g. (VMs of h, VMs of g, scores with prices, the same with a part that favors even hosts).
+
+        It looks at some time steps only, so a score can be too good, and a limit can be broken elsewhere.
+        """
+        np = self.np
+        I, J = (np.array([i for i in np.flatnonzero(self.home == x) if i not in node["moved"]], dtype=int) for x in (h, g))
+        I, J = I[self.allowed[I, g]], J[self.allowed[J, h]]
+        fits, high = np.ones((len(I), len(J)), dtype=bool), []
+        if not fits.size:
+            return I, J, fits.astype(float), fits.astype(float)
+        for k, (_, use, free, _, top, _, any_, over) in enumerate(self.rows):
+            at = steps[k]
+            ui, fi, uj, fj = use[I][:, at], free[I][:, at], use[J][:, at], free[J][:, at]
+            a = (node["load"][k][h][at]-fi[:, None]+uj[None, :]).max(2)
+            b = (node["load"][k][g][at]+ui[:, None]-fj[None, :]).max(2)
+            fits &= (~any_[J] | (a <= top[h]) & ~over[h])[:] & (~any_[I][:, None] | (b <= top[g]) & (node["come"][k][I, g] <= self.brims[k][g])[:, None] & ~over[g])
+            high.append((a, b))
+        total, extra = node["paid"]+self.price[I][:, None]+self.price[J][None, :], 0.
+        for aim, need, most in self.aims:
+            now = self.tops(aim, need, most, node["high"], lambda x: x)
+            a, b = (self.tops(aim, need, most, [x[n] for x in high], lambda x: x[y]) for n, y in enumerate((h, g)))
+            w = float(aim.weight)
+            if aim.guest:
+                lost = now.sum()-now[h]-now[g]+a+b
+                total = total+w*lost
+                if aim.keep:
+                    total = total+float(aim.keep_weight)*np.maximum(0, aim.keep-(most.sum()-lost))
+                continue
+            rest = np.delete(now, [h, g])
+            total = total+w*np.maximum(np.maximum(a, b), rest.max(initial=0.))
+            if aim.target is not None:
+                t = float(aim.target)
+                total = total+w*(np.maximum(0, rest-t).sum()+np.maximum(0, a-t)+np.maximum(0, b-t))
+            extra = extra+w*((rest**4).sum()+a**4+b**4)
+        return I, J, np.where(fits, total, np.inf), np.where(fits, total+1e-4*extra, np.inf)
+
+    def busy(self, node):
+        """For each resource, time steps that are likely to decide: the busiest of every host."""
+        np, out = self.np, []
+        for load in node["load"]:
+            rows = np.stack([load[h] for h in range(len(self.hosts))])
+            n = rows.shape[1]
+            out.append(np.arange(n) if n <= 200 else np.unique(np.concatenate([np.argpartition(rows, n-8, axis=1)[:, n-8:].ravel(), np.arange(0, n, n//64)])))
+        return out
+
+    def descend(self, most, until, start=(), patience=4):
+        """Like run() with one plan, but each step is the best of a single move and an exchange of two VMs. start is a plan's steps."""
+        np, m = self.np, self.m
+        most = min(most, len(self.vms), m.max_moves if m.max_moves is not None else most)
+        node, state, order = self.root(), State(m), []
+
+        def go(i, g):
+            state.put(self.vms[i], self.hosts[g])
+            order.append((i, g))
+            return self.grow(node, i, g)
+        at = {v: i for i, v in enumerate(self.vms)}
+        for step in start:
+            if monotonic() >= until:
+                return
+            node = go(at[step["vm"]], self.at[step["to"]])
+        count = Counter(m.service[self.vms[i]] for i in node["moved"])
+        steps, table, stale, idle, best = self.busy(node), {}, set(range(len(self.hosts))), 0, float("inf")
+        while len(order) < most and idle < patience:
+            options = []
+            for h in range(len(self.hosts)):
+                for g in range(len(self.hosts)):
+                    if h != g and (h in stale or g in stale):
+                        if monotonic() >= until:
+                            return
+                        I, J, _, guide = self.exchanges(node, h, g, steps)
+                        # The rest of the fleet changes too, so keep only what this pair is good for, and score it again below.
+                        some = np.argsort(guide, axis=None, kind="stable")[:12]
+                        table[h, g] = [(I[a], J[b]) for a, b in zip(*np.unravel_index(some, guide.shape)) if guide[a, b] < np.inf] if guide.size else []
+            for (h, g), pairs in table.items():
+                if pairs and len(order)+2 <= most:
+                    options += [(self.worth(node, [(i, g), (j, h)]), (i, g), (j, h)) for i, j in pairs[:3]]
+            _, guide = self.scores(node)
+            guide = np.where(node["fits"], guide, np.inf)
+            for x in np.argsort(guide, axis=None, kind="stable")[:20]:
+                i, g = np.unravel_index(x, guide.shape)
+                if guide[i, g] < np.inf:
+                    options.append((self.worth(node, [(i, g)]), (int(i), int(g))))
+            for (guide_, value), *legs in sorted(options, key=lambda x: (x[0][0], len(x), x[1:])):
+                if guide_ == float("inf"):
+                    return
+                done, more = [], Counter(m.service[self.vms[i]] for i, _ in legs)
+                if any(count[s]+n > m.move_caps.get(s, EXACT) for s, n in more.items()):
+                    continue
+                for i, g in legs:
+                    if state.problem(self.vms[i], self.hosts[g]):
+                        break
+                    done.append((i, state.at[self.vms[i]]))
+                    state.put(self.vms[i], self.hosts[g])
+                for i, h in reversed(done):
+                    state.undo(self.vms[i], h)
+                if len(done) == len(legs):
+                    break
+            else:
+                return
+            stale = {x for i, g in legs for x in (int(self.home[i]), int(g))}
+            for i, g in legs:
+                node = go(int(i), int(g))
+            count += more
+            yield value, dict(assign={v: h for v, h in m.current.items() if h is not None} | {self.vms[i]: self.hosts[g] for i, g in order},
+                              retired=[], steps=[dict(vm=self.vms[i], to=self.hosts[g]) for i, g in order])
+            best, idle = (value, 0) if value < best-1e-12 else (best, idle+1)
+
+    def worth(self, node, legs):
+        """(Score with prices and a part that favors even hosts, score with prices) after these moves, at every time step. Infinite if a limit breaks."""
+        np, high = self.np, []
+        homes = [int(self.home[i]) for i, _ in legs]
+        for k, (_, use, free, _, top, _, any_, over) in enumerate(self.rows):
+            now, load = node["high"][k].copy(), {}
+            for (i, g), h in zip(legs, homes):
+                for x in (g, h):
+                    if x not in load:
+                        load[x] = node["load"][k][x].copy()
+                load[h] -= free[i]
+                load[g] += use[i]
+                if any_[i] and (over[g] or load[g].max() > self.brims[k][g]):
+                    return float("inf"), float("inf")
+            for x, row in load.items():
+                now[x] = row.max()
+                if now[x] > top[x] and any(any_[i] for i, g in legs if g == x):
+                    return float("inf"), float("inf")
+            high.append(now)
+        total, extra = node["paid"]+float(sum(self.price[i] for i, _ in legs)), 0.
+        for aim, need, most in self.aims:
+            x, w = self.tops(aim, need, most, high, lambda y: y), float(aim.weight)
+            if aim.guest:
+                total += w*float(x.sum())+(float(aim.keep_weight)*max(0, aim.keep-float(most.sum()-x.sum())) if aim.keep else 0)
+                continue
+            total += w*float(x.max()+(np.maximum(0, x-float(aim.target)).sum() if aim.target is not None else 0))
+            extra += w*float((x**4).sum())
+        return total+1e-4*extra, total
+
     def run(self, most, until, width=8):
         """Yield the best plan found with 1, 2, ... moves, up to `most`, as (score with prices, plan with steps)."""
         np, m = self.np, self.m
@@ -198,8 +348,33 @@ class Quick:
                 beam.append(self.grow(*found[k][2:]))
 
 
-def quick(m, until, tape=None, most=60, patience=8, width=60):
-    """Plans with ever more moves, as (score with prices, plan), best first. First one move at a time, then with more plans kept.
+def standstill(snapshot, m, tape=None):
+    """(Quick, how many hosts can take any VM now, and a result if none can). That result is for plans in steps: then the first move is impossible, so no plan has any.
+
+    A swap in one step could still work, but no search here uses one.
+    """
+    if not m.balance or m.failure or tape is not None and not tape.supported:
+        return None, {}, None
+    q = Quick(m, tape)
+    if not q.ok or None in m.current.values():
+        return q, {}, None
+    moves = q.first()
+    takers = dict(takers=dict(hosts=len({h for _, h in moves}), of=len(q.hosts), vms=len({v for v, _ in moves})))
+    if moves:
+        return q, takers, None
+    from . import check, digest
+    from .series import check_series
+    plan = dict(assign=dict(m.current), retired=[], steps=[])
+    out = dict(snapshot_sha256=digest(snapshot), reason="no VM can move to any other host without breaking a limit there at once, so no plan of single moves exists") | takers
+    try:
+        receipt = (check_series if tape is not None else check)(snapshot, plan)
+    except ValueError as e:
+        return q, takers, out | dict(status="infeasible", reason=out["reason"]+f". And the current placement breaks a rule: {e}")
+    return q, takers, out | dict(status="feasible", proven_optimal=True, plan=plan, receipt=receipt)
+
+
+def quick(m, until, tape=None, most=60, patience=8, width=60, q=None):
+    """Plans with ever more moves, as (score with prices, plan), best first. First one move at a time, then with exchanges, then with more plans kept.
 
     It stops when `patience` more moves in a row buy nothing that pays for them.
     """
@@ -209,15 +384,21 @@ def quick(m, until, tape=None, most=60, patience=8, width=60):
     import numpy  # noqa: F401
     # The first import can take longer than all the rest, so it does not count.
     until = monotonic()+left
-    q = Quick(m, tape)
+    q = q or Quick(m, tape)
     if not q.ok:
         return []
     out = []
-    for size in 1, width:
+
+    def add(plans):
         best, idle = float("inf"), 0
-        for value, plan in q.run(most, until, size):
+        for value, plan in plans:
             out.append((value, plan))
             best, idle = (value, 0) if value < best-1e-12 else (best, idle+1)
             if idle >= patience:
                 break
+    add(q.run(most, until, 1))
+    add(q.descend(most, monotonic()+(until-monotonic())*.4))
+    add(q.run(most, until, width))
+    if out:
+        add(q.descend(most, until, min(out, key=lambda x: (x[0], len(x[1]["steps"])))[1]["steps"]))
     return sorted(out, key=lambda x: (x[0], len(x[1]["steps"])))

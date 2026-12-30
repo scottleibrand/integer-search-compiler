@@ -360,8 +360,8 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
     none fits them all, and a best plan for them that passes everywhere is best.
     The result has the time_steps_used, and overcounted if VMs add up to more than host_load.
     """
-    from .advice import by_step
-    from .quick import quick
+    from .advice import by_step, where_stuck
+    from .quick import quick, standstill
     from .solve import Search, plainly, propose
     require(options.get("_cuts") is None, "unsupported option")
     until, series = monotonic()+seconds, timed(snapshot)
@@ -382,6 +382,19 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
     more = overcounted(snapshot, tape)
     if more:
         extra["overcounted"] = more
+    fast = None
+    if not _start:
+        fast, takers, still = standstill(snapshot, m, tape)
+        extra |= takers
+        if still and (options.get("executable") or options.get("extra_moves") or options.get("accept") or m.brim):
+            part = {k: x for k, x in snapshot.items() if k != "arrival_limits"}
+            other = propose_series(part, min(3, seconds/20), workers=options.get("workers", 1)) if "plan" in still else {}
+            if any(h != m.current[v] for v, h in other.get("plan", dict(assign={}))["assign"].items()):
+                seen = used | set(other["time_steps_used"])
+                still["fits_without_order"] = dict(assign=other["plan"]["assign"], retired=[], unplaced=[], **where_stuck(
+                    Model(at_steps(snapshot, seen)), whole(snapshot, other["plan"])))
+                still = by_step(still, {label(r, t, n): (r, t) for r in series for t in seen})
+            return still | extra | dict(seconds=dict(total=round(monotonic()-entered, 3)))
 
     noted = None        # What the search last said about a layout without an order.
     best, good, weight, checked, late, done = None, None, Search(m, 1).weight, 0, False, False
@@ -455,7 +468,7 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
         try:
             best = good and started(good)
             half = monotonic()+(until-monotonic())/2
-            for _, plan in clock("quick", quick, m, monotonic()+(until-monotonic())/6, tape) if not _start else ():
+            for _, plan in clock("quick", quick, m, monotonic()+(until-monotonic())/6, tape, q=fast) if not _start else ():
                 if monotonic() >= half:
                     break
                 try:

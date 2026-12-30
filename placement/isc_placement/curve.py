@@ -54,13 +54,16 @@ def propose_curve(snapshot, seconds=60, moves=10, **options):
     judged, free = None, snapshot | dict(objective=goal | dict(min_gain=0))
     accept = options.get("accept")
     # Good plans for every number of moves at once, to begin with.
-    from .quick import quick
+    from .quick import quick, standstill
     if series:
         from .series import busiest, settle
         from .tape import Tape
         tape = Tape(free)
         judged = busiest(tape)
-    for _, plan in quick(tape.m if series else Model(free), monotonic()+(until-monotonic())/6, tape if series else None, max(counts, default=0)):
+    fast, takers, still = standstill(free, tape.m if series else Model(free), tape if series else None)
+    if still and (options.get("executable") or options.get("extra_moves") or accept or m.brim):
+        counts = []
+    for _, plan in quick(tape.m if series else Model(free), monotonic()+(until-monotonic())/6, tape if series else None, max(counts, default=0), q=fast) if counts else ():
         if monotonic() >= until-seconds/2:
             break
         if len(plan["steps"]) in found and len(plan["steps"]) in quickly:
@@ -120,11 +123,15 @@ def propose_curve(snapshot, seconds=60, moves=10, **options):
         rows.append(row)
         now = key
     out = dict(status="feasible" if rows else "unknown", snapshot_sha256=digest(snapshot), curve=rows, tried=tried,
-               seconds=round(seconds-(until-monotonic()), 3))
+               seconds=round(seconds-(until-monotonic()), 3)) | takers
     if tried != counts:
         out["stopped"] = "time limit"
     if rows:
         out["best"] = min(rows, key=lambda x: (sum(weight[v] for v in x.get("unplaced", ())), Fraction(x["score"])+gain*x["cost"], x["cost"]))["moves"]
     elif reason:
         out.update(status=last["status"], reason=reason)
+    if still and not counts:
+        out.update(reason=still["reason"], status=still["status"])
+        for row in rows:
+            row["proven_optimal"] = True
     return out

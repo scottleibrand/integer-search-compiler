@@ -81,11 +81,11 @@ proofs, none of which need Mathlib.
 | [Fewest](placement/isc_placement/Fewest.lean) | Raising fewer limits than stated, however far, never allows a plan | One refutation per set of lifted limits and case |
 | [Detour](placement/isc_placement/Detour.lean) | No order of single moves carries out this layout without an extra move | A few VMs that block each other |
 | [Failure](placement/isc_placement/Failure.lean) | If any one of the listed hosts fails after the plan, every VM that has to start again has a place, and all rules and limits hold with the load that others take over | Where VMs start again after each failure |
-| [AnyOrder](placement/isc_placement/AnyOrder.lean) | Pods that look for a node one at a time: whatever nodes the others got, in any order, some node still takes this one by its requests, its rules to be apart and its spread rules | Kubernetes `prove`. Free amounts, requests, zones and the nodes that suit each pod by labels, taints and volumes are input. The audit itself does the same test in Python, and does not run Lean |
 | [Balance](placement/isc_placement/Balance.lean) | The highest share of each host, or the guests it has no room for, before and after a plan that passes every rule, and the balance scores that follow | The shares, as exact fractions |
 | [Nights](placement/isc_placement/Nights.lean) | Each night fits its window and arrival limits. Every stop breaks no rule further than the start did and has less left to do than the last stop. No order fits into fewer nights, if time alone rules that out | The steps of each night, the stops and one load per stop |
 | [Bounds](placement/isc_placement/Bounds.lean) | A threshold bounds the weight of any set of retired hosts from below | Resident and forced weights supplied by Python |
 | [Packing](placement/isc_placement/Packing.lean) | Item prices bound the number of identical hosts from below | Prices and normalized demands |
+| [AnyOrder](placement/isc_placement/AnyOrder.lean) | Pods that look for a node one at a time: whatever nodes the others got, in any order, some node still takes this one by its requests, its rules to be apart and its spread rules | Kubernetes `prove`. Free amounts, requests, zones and the nodes that suit each pod by labels, taints and volumes are input. The audit itself does the same test in Python, and does not run Lean |
 | [Components](placement/Components.lean) | Independent groups of moves can be ordered separately | None. The Python partition is trusted |
 
 The first nine share one numbered statement of the snapshot. Python is trusted to
@@ -93,7 +93,7 @@ write it from the JSON, including defaults and priority weights. Not covered by 
 where the search finds no script (for one, some peaks over changed hosts when a pool shares in two
 ways and a member declares no demand), the effect of soft limits on claims about all plans, swaps when no direct
 order exists, that two or more extra moves are the fewest, that as few nights as possible need another after them, or the fewest nights where
-time alone does not decide it, that no plan has a better balance, that a snapshot describes a Proxmox or OpenStack cluster faithfully, anything in the Kubernetes audit, the relative-increase tie break of `--explain`, callbacks, and the
+time alone does not decide it, that no plan has a better balance, that a snapshot describes a Proxmox or OpenStack cluster faithfully, anything in the Kubernetes audit but what `prove` prints, that no VM can move at all (`takers`), how much load `--headroom` says has to go, the relative-increase tie break of `--explain`, callbacks, and the
 destination elimination in [certify](placement/isc_placement/certify.py). For [time series](placement/README.md#loads-that-vary-over-time),
 Python also turns each time step into a resource and `host_load` into load that stays, and one Lean file covers only its
 own time steps. Those rely on CP-SAT or Python

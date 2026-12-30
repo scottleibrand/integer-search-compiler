@@ -530,12 +530,39 @@ returns a row for each number of moves that buys something: its plan, the score,
 `min_gain` does not limit the rows. It only decides which number of moves is `best`.
 
 A search with a balance starts from the best plan of a quick one: the best single move again and again, and then the same with many plans kept
-side by side, at every time step. So it does not end worse than that, by the score you set, if the quick search had time to finish. To compare with a method of your own, compare
+side by side, at every time step. It also tries exchanges of two VMs, where the first arrives before the other leaves. Between the two, the end limit of that host does not count, but its
+capacity and arrival limit do. So it does not end worse than that, by the score you set, if the quick search had time to finish. To compare with a method of your own, compare
 `value` in the receipt, as a plan with a lower busiest host can have a worse score. For the busiest host and nothing else, name one resource without a `target`.
 
 `--lean` proves the shares of every host before and after the plan, the scores, and that the plan pays for its moves
 if it does. With time series each file has the shares at its own steps, and shows that they are at or below the
 highest ones overall. `--optimal` cannot prove yet that no plan has a better balance.
+
+### When nearly every host is full
+
+`takers` in a result with a balance says how many `hosts`, of how many, can take any VM right now, and how many `vms` have such a host. End limits are left out, as they count only once the
+plan is done. If no host can, no plan of single moves exists. A search for a plan in steps then stops at once and returns the placement as it is, `proven_optimal`, with that reason.
+It spends at most 3 seconds more on a better layout that would need a swap in one step or more room on the way, and lists what blocks it under `fits_without_order`. `--curve` leaves that out.
+This test is exact and looks at every time step, but Lean does not check it.
+
+If there are few takers, room on the way decides. On made-up sites where every host was above its target, a capacity one point above the current peak, with an
+end limit at that peak, was enough for exchanges. Without that point nothing could move.
+
+How much has to go before every host is at or below a limit:
+
+```sh
+python -m isc_placement snapshot.json --headroom headroom.json --seconds 60
+```
+
+`headroom.json` is `{"limits": {"cpu": 70}, "host": {"capacity": {"cpu": 100, "ram": 512}, "limits": {"cpu": 70}}}`. Both parts are optional. An amount can also be `{host: amount}`.
+Without `limits`, the targets of the balance count, as a share of the `capacity` in the snapshot. So if you lowered or raised a capacity to steer the search, give `limits`.
+
+* `must_leave` is the load of all hosts together less all limits together, at the worst time step. No plan can do with less.
+* `if_nothing_moves` adds up how far each host is over at its own worst step. If that much leaves the right hosts, none of the others has to move.
+* With `host`, `new_hosts` is how many of those are enough, with the plan. `at_least` is a proven lower bound, and `proven` says whether the two are equal. The moves have to keep every limit on the way.
+  VMs that may go to more than one host may use the new ones.
+
+In Python it is `headroom(snapshot, limits, host)` in `isc_placement.several`.
 
 ### Exchanges that cool busy hosts
 

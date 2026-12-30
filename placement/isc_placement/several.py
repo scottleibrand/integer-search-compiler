@@ -1,4 +1,5 @@
 """How many VMs of one kind fit, and how many new hosts a list of VMs needs."""
+from fractions import Fraction
 from time import monotonic
 
 from . import Model, digest, require
@@ -192,7 +193,7 @@ def new_hosts(snapshot, requests, host, most=20, seconds=60, **options):
     def part(n):
         return grown(snapshot, requests, host, n)
     m, run, short = _ready(snapshot, [{k: x for k, x in vm.items() if k != "eligible"} for vm in vms.values()])
-    low, blocked, best, high, hard = 0, None, None, None, []
+    low, blocked = 0, None
     while low <= most:
         cert = short(part(low))
         if not cert:
@@ -201,7 +202,23 @@ def new_hosts(snapshot, requests, host, most=20, seconds=60, **options):
     if blocked:
         from .advice import shortfall
         blocked["reason"] = shortfall(blocked["shortage"])
-    n = low
+    low, high, best, blocked = _fewest(run, part, low, most, until, blocked, options)
+    out = dict(snapshot_sha256=digest(snapshot), at_least=low, proven=high == low)
+    if high is None:
+        out |= dict(status="infeasible" if low > most else "unknown", reason=f"more than {most} new hosts would be needed" if low > most else "time ran out")
+        if low > most:
+            _limit(out, blocked)
+            out["reason"] = f"{most} new hosts are not enough: "+out["reason"]
+        return out | dict(seconds=round(monotonic()-began, 3))
+    out |= dict(status="feasible", hosts=high, new=_names(snapshot["hosts"], "new", high)) | best
+    if low == high and blocked:
+        _limit(out, blocked)
+    return out | dict(seconds=round(monotonic()-began, 3))
+
+
+def _fewest(run, part, low, most, until, blocked, options):
+    """The fewest new hosts, from `low` on: (at least, enough or None, its row, why one less is not enough)."""
+    n, high, best, hard = low, None, None, []
     while n <= most and monotonic() < until and high is None:
         found = run(part(n), (until-monotonic())/3, executable=True, **options)
         if "plan" in found:
@@ -219,17 +236,7 @@ def new_hosts(snapshot, requests, host, most=20, seconds=60, **options):
         elif found["status"].startswith("infeasible"):
             low, blocked = n+1, found
             break
-    out = dict(snapshot_sha256=digest(snapshot), at_least=low, proven=high == low)
-    if high is None:
-        out |= dict(status="infeasible" if low > most else "unknown", reason=f"more than {most} new hosts would be needed" if low > most else "time ran out")
-        if low > most:
-            _limit(out, blocked)
-            out["reason"] = f"{most} new hosts are not enough: "+out["reason"]
-        return out | dict(seconds=round(monotonic()-began, 3))
-    out |= dict(status="feasible", hosts=high, new=_names(snapshot["hosts"], "new", high)) | best
-    if low == high and blocked:
-        _limit(out, blocked)
-    return out | dict(seconds=round(monotonic()-began, 3))
+    return low, high, best, blocked
 
 
 def _files(works, plan, fails, result):
@@ -266,3 +273,83 @@ def host_sources(snapshot, requests, host, result):
         return []
     return _files(grown(snapshot, requests, host, n), result["plan"],
                   grown(snapshot, requests, host, n-1) if result["proven"] and n else None, result)
+
+
+def headroom(snapshot, limits=None, host=None, most=20, seconds=60, **options):
+    """How much load has to go, or how much room has to come, before every host can end at or below a limit.
+
+    limits is {resource: amount, or {host: amount}}. Without it, the targets of the balance count. For each resource, `resources` has the load of all hosts
+    at the time step where it is worst, and what `must_leave` at least, however well the rest is spread. `if_nothing_moves` is how far each host is over at
+    its own worst step, added up. The truth is between the two. With the `capacity` of a new host, and what it can hold at most in `limits`, the search
+    also finds how many new hosts are enough, and the moves. VMs that may go to more than one host may go to the new ones too.
+    """
+    from math import ceil
+
+    from . import number
+    from .series import propose_series, timed
+    from .solve import propose
+    from .tape import Tape
+    began = monotonic()
+    until = began+seconds
+    series = timed(snapshot)
+    tape = Tape(snapshot) if series else None
+    m = tape.m if series else Model(snapshot)
+    require(not m.retire and not m.pools and all(h is not None for h in m.current.values()), "headroom supports no retire, pools or VMs without a host")
+    names = {r: tape.names[r] for r in series} if series else {}
+    if limits is None:
+        limits = {r: {h: aim.target*m.capacity[h][names.get(r, r)] for h in m.hosts}
+                  for r in {k: 0 for k in [*names, *m.resources] if k not in names.values()} for aim in m.balance.values()
+                  if aim.target is not None and names.get(r, r) in aim.of}
+        require(limits, "no limits, and the balance has no target")
+    else:
+        require(type(limits) is dict and limits and all(r in names or r in m.resources for r in limits), "limits is {resource: amount, or {host: amount}}")
+        limits = {r: {h: number(x[h] if type(x) is dict else x) for h in m.hosts} for r, x in limits.items()}
+    rows, low = {}, 0
+    for r, most_ in limits.items():
+        load = {h: [Fraction(x, tape.unit[r]) for x in tape.start[h, r]] if r in names else [m.start[h][r]] for h in m.hosts}
+        total, limit = [sum(xs) for xs in zip(*load.values())], sum(most_.values())
+        t = max(range(len(total)), key=total.__getitem__)
+        over = {h: max(xs)-most_[h] for h, xs in load.items() if max(xs) > most_[h]}
+        rows[r] = dict(load=str(total[t]), limit=str(limit), must_leave=str(max(0, total[t]-limit)), if_nothing_moves=str(sum(over.values(), Fraction(0))), hosts_over=len(over)) | (
+            dict(time_step=t) if r in names else {})
+    out = dict(snapshot_sha256=digest(snapshot), hosts=len(m.hosts), resources=rows)
+    if host is None:
+        return out | dict(seconds=round(monotonic()-began, 3))
+    require(type(host) is dict and host.keys() == {"capacity", "limits"} and type(host["limits"]) is dict and host["limits"].keys() == limits.keys(), "host takes capacity, and limits for the same resources")
+    own = {r: number(x) for r, x in host["limits"].items()}
+    require(all(x > 0 for x in own.values()), "a new host needs a limit above 0")
+    low = max(ceil(Fraction(row["must_leave"])/own[r]) for r, row in rows.items())
+    out["at_least_by_total"] = low
+
+    def part(n):
+        return _roomier(snapshot, m, tape, limits, host, n)
+    low, high, best, _ = _fewest(propose_series if series else propose, part, low, most, until, None, options)
+    out |= dict(at_least=low, proven=high == low, status="feasible" if high is not None else "infeasible" if low > most else "unknown")
+    if high is None:
+        out["reason"] = f"{most} new hosts are not enough" if low > most else "time ran out"
+    return out | (dict(new_hosts=high) | best if high is not None else {}) | dict(seconds=round(monotonic()-began, 3))
+
+
+def _roomier(snapshot, m, tape, limits, host, n):
+    """The snapshot with n new hosts, where every host has to end within the limits."""
+    from .solve import decimal
+    names = tape.names if tape else {}
+    new = _names(snapshot["hosts"], "new", n)
+    goal = {k: x for k, x in snapshot.get("objective", {}).items() if k not in ("balance", "min_gain")}
+    out = {k: x for k, x in snapshot.items() if k != "objective"} | (dict(objective=goal) if goal else {})
+    out["vms"] = {v: x | dict(eligible=[*x["eligible"], *new]) if len(x.get("eligible", ())) > 1 else x for v, x in snapshot["vms"].items()}
+    hosts = {}
+    for h, row in snapshot["hosts"].items():        # A host may be over its capacity now. That only has to end.
+        hosts[h] = dict(row)
+        for r in row if h in m.start else ():
+            top = Fraction(max(tape.start[h, r]), tape.unit[r]) if r in names else m.start[h][r]
+            if top > m.capacity[h][names.get(r, r)]:
+                hosts[h][r] = decimal(top)
+    ends = {h: dict(snapshot.get("end_limits", {}).get(h, {})) for h in m.hosts}
+    for r, row in limits.items():
+        for h, x in row.items():
+            ends[h][r] = decimal(min(x, m.ends.get(h, {}).get(names.get(r, r), x)))
+    out["hosts"] = hosts | {h: host["capacity"] for h in new}
+    out["end_limits"] = ends | {h: host["limits"] for h in new}
+    return out
+

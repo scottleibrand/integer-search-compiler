@@ -12,7 +12,7 @@ from .failures import Aftermath, NoRoom, after
 from .detours import _detour
 from .advice import explained, shortfall, where_stuck, why_none
 from .balance import Descent, fitting, roof
-from .quick import quick
+from .quick import quick, standstill
 from .limited import limited
 
 BIG = 2**61
@@ -1511,6 +1511,15 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
     cert = shortage(snapshot)
     if cert:
         return dict(result, status="infeasible", shortage=cert, reason=shortfall(cert))
+    fast, takers, still = standstill(whole, m) if not _start else (None, {}, None)
+    if still and executable:
+        # A better layout may exist, for which a swap in one step or more room on the way would help.
+        part = {k: x for k, x in whole.items() if k != "arrival_limits"}
+        other = propose(part, min(3, seconds/20), workers=workers, _brief=True).get("plan") if not m.soft and "plan" in still else None
+        if other and any(h != m.current[v] for v, h in other["assign"].items()):
+            still["fits_without_order"] = dict(assign=other["assign"], retired=[], unplaced=[], **where_stuck(m, other))
+        return still
+    result.update(takers)
     can_stay = (seconds > 0 and bool(m.optional or m.balance) and not m.retire and not m.pools and
                 all(h is not None or v in m.optional for v, h in m.current.items()))
     if monotonic() >= deadline and not can_stay and _start is None:
@@ -1804,7 +1813,7 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
         begin = {k: _start[k] for k in ("assign", "retired", "steps") if k in _start} if _start else dict(
             assign={v: h for v, h in m.current.items() if h is not None}, retired=[])
         # A few of the best quick plans, as host failures or accept may rule some out.
-        first = quick(m, monotonic()+(deadline-monotonic())/6) if m.balance and not _start else []
+        first = quick(m, monotonic()+(deadline-monotonic())/6, q=fast) if m.balance and not _start else []
         for begin in [*(plan for _, plan in first[:8]), begin]:
             steps = begin.pop("steps", None)
             try:

@@ -60,6 +60,7 @@ def main():
     p.add_argument("--nights", metavar="SPEC", help="split the plan into nights, given a JSON file with minutes and window")
     p.add_argument("--fit", metavar="REQUESTS", help="judge whether each VM of a JSON file {name: VM} fits, on its own")
     p.add_argument("--new-hosts", metavar="FILE", help="find the fewest new hosts for a JSON file with host and requests")
+    p.add_argument("--headroom", metavar="FILE", help="how much load has to go before every host is below a limit, and how many new hosts do it, for a JSON file with limits and host, either of which can be left out")
     p.add_argument("--spare", action="store_true", help="find the most hosts that can be emptied, and the moves for it")
     p.add_argument("--curve", type=int, metavar="N", help="find the best balance for each number of moves up to N")
     p.add_argument("--lean", help="write a new Lean replay file")
@@ -78,10 +79,20 @@ def main():
         p.error("--spare takes no plan, --explain, --nights, --optimal, --fit or --curve")
     if args.new_hosts and (args.plan or args.explain or args.nights or args.optimal or args.fit or args.spare or args.curve is not None):
         p.error("--new-hosts takes no plan, --explain, --nights, --optimal, --fit, --spare or --curve")
+    if args.headroom and (args.plan or args.explain or args.nights or args.optimal or args.fit or args.spare or args.new_hosts or args.lean or args.curve is not None):
+        p.error("--headroom takes only --seconds, --workers, --peak-scale and --extra-moves")
     if args.fit and (args.plan or args.explain or args.nights or args.optimal or args.curve is not None):
         p.error("--fit takes no plan, --explain, --nights, --optimal or --curve")
     try:
         snapshot = read(args.snapshot)
+        if args.headroom:
+            solver_needed(p)
+            from .several import headroom
+            spec = read(args.headroom)
+            if type(spec) is not dict or spec.keys()-{"limits", "host"}:
+                p.error("--headroom needs a file with limits, host, both or neither")
+            print(json.dumps(headroom(snapshot, **spec, seconds=args.seconds, workers=args.workers, peak_scale=args.peak_scale, extra_moves=args.extra_moves), sort_keys=True))
+            return
         if args.spare or args.new_hosts:
             solver_needed(p)
             options = dict(workers=args.workers, peak_scale=args.peak_scale, extra_moves=args.extra_moves)
