@@ -377,7 +377,9 @@ class Cluster:
             if "namespaces" not in self.data and any(t.get("namespaceSelector") for k in ("podAffinity", "podAntiAffinity")
                                                      for t in (kinds.get(k) or {}).get("requiredDuringSchedulingIgnoredDuringExecution") or ()):
                 self.unknown[v] = "a rule about namespaces by label, which this file does not have. Collect it again"
-        self.sharing = sorted({v for vs in users.values() if len(vs) > 1 for v in vs})
+        # Where such pods run on several nodes now, that rule does not bind them.
+        self.apart_now = sorted({v for vs in users.values() if len({self.at[v] for v in vs}-{None}) > 1 for v in vs})
+        self.sharing = sorted({v for vs in users.values() if len(vs) > 1 for v in vs}-set(self.apart_now))
         b = self.board = Board(self)
         ids, n = b.domain(HOSTNAME)
         unique = n == len(self.nodes)
@@ -629,25 +631,47 @@ def tries(least):
     return max(4, min(least+2, 20))
 
 
-def search_on(c, row, gone, until):
-    """Let the solver look for moves for the pods that single moves made no room for, one pod at a time."""
-    todo = [x for x in row.get("too_big", ()) if x["why"] == OPEN and x["pod"] not in c.odd]
-    for k, x in enumerate(todo):
-        if monotonic() >= until:
-            break
-        r = make_room(c, x["pod"], gone, (until-monotonic())/(len(todo)-k))
-        x["moves_at_least"] = max(x["moves_at_least"], math.ceil(Fraction(r.get("cost_at_least", 0))))
-        if "steps" in r:
-            x |= dict(why="other pods have to move first", moves=r["steps"], then=r["then"])
-            if r["lowest_cost"]:
-                x["moves_at_least"] = len(r["steps"])
-        elif r["verdict"] == "full":
-            x["why"] = "no other node has that much free, and no moves of other pods make room"+(", with those under kept_in_place where they are" if c.odd else "")
-            del x["moves_at_least"]
-        elif r["verdict"] == "no_order":
-            x["why"] = "no other node has that much free. Moving others would make room, but in no order of single moves"
-    if todo:
+def search_on(c, room, until):
+    """Let the solver look for moves for the pods that single moves made no room for, or for fewer moves, one pod at a time.
+
+    What one does not use goes to the others. Those that are still open get another turn, as long as that gives them more time than before.
+    """
+    if len(c.pods)*len(c.nodes) > SMALL:
+        return
+    groups = c.groups()
+
+    def open_(x):
+        return x["pod"] not in c.odd and (x["why"] == OPEN or "moves" in x and x["moves_at_least"] < len(x["moves"]))
+    todo, had, turned = [(row, x) for row in room for x in row.get("too_big", ()) if open_(x)], {}, True
+    while turned:
+        turned = False
+        now = [(row, x) for row, x in todo if open_(x)]
+        for k, (row, x) in enumerate(now):
+            share = (until-monotonic())/(len(now)-k)
+            if share <= max(.05, 1.5*had.get(id(x), 0)):
+                continue
+            had[id(x)], turned = share, True
+            look(c, x, groups[row["fails"], row["name"]], share)
+    for row in {id(row): row for row, _ in todo}.values():
         row["reason"] = reasons(row["too_big"])
+
+
+def look(c, x, gone, seconds):
+    """What the solver says about moves that make room for one pod. It never makes the answer worse."""
+    r = make_room(c, x["pod"], gone, seconds)
+    x["moves_at_least"] = max(x["moves_at_least"], math.ceil(Fraction(r.get("cost_at_least", 0))))
+    if "steps" in r:
+        if "moves" not in x or len(r["steps"]) < len(x["moves"]):
+            x |= dict(why="other pods have to move first", moves=r["steps"], then=r["then"])
+        if r["lowest_cost"]:
+            x["moves_at_least"] = len(r["steps"])
+    elif "moves" in x:
+        pass
+    elif r["verdict"] == "full":
+        x["why"] = "no other node has that much free, and no moves of other pods make room"+(", with those under kept_in_place where they are" if c.odd else "")
+        del x["moves_at_least"]
+    elif r["verdict"] == "no_order":
+        x["why"] = "no other node has that much free. Moving others would make room, but in no order of single moves"
 
 
 def reasons(big):
@@ -737,7 +761,7 @@ def room_after(c, seconds):
 
     Return (what was found, how many failures were tried, {pod that may only run on the nodes that fail: those nodes}).
     """
-    out, until, pinned, later = [], monotonic()+seconds, {}, []
+    out, until, pinned = [], monotonic()+seconds, {}
     todo = [(k, nodes) for k, nodes in sorted(c.groups().items()) if k[0] != "zone" and (k[0] == "host" or c.hosts is None) and set(nodes) & c.ready]
     for (what, name), nodes in todo:
         row = dict(fails=what, name=name)
@@ -761,10 +785,6 @@ def room_after(c, seconds):
         c.board.back(gone)
         if "verdict" in row and (skipped or row.get("order") != "any"):
             out.append(row)
-            later += [(row, nodes)]*("too_big" in row)
-    if len(c.pods)*len(c.nodes) <= SMALL:       # In the time that is left.
-        for k, (row, nodes) in enumerate(later):
-            search_on(c, row, nodes, monotonic()+(until-monotonic())/(len(later)-k))
     return out, len(todo), pinned
 
 
@@ -950,6 +970,7 @@ def audit(data, *, hosts=None, usage=None, limit="0.9", seconds=60):
     """The whole report. hosts is {node: physical host}, and usage {"namespace/pod": {"cpu": [cores], "memory": [bytes]}}."""
     limit = Fraction(str(limit))
     require(0 < limit <= 1, "bad limit")
+    until = monotonic()+seconds
     c = Cluster(data, hosts, usage)
     c.rules()
     lacks, tried, pinned = room_after(c, seconds/3)
@@ -959,7 +980,7 @@ def audit(data, *, hosts=None, usage=None, limit="0.9", seconds=60):
     say = out["not_checked"].append
     if usage is not None:
         say("System processes outside of pods. The load of nodes here covers pods only, so what a node reports itself is higher")
-        out["heat"] = heat(c, limit, seconds/3)
+        out["heat"] = heat(c, limit, max(1, min(seconds/3, until-monotonic())))
         if out["heat"]["no_history"]:
             say("Pods without usage history count with their requests when pods are moved"+(", and are left out of the load of nodes" if not c.together else ""))
         if not c.ready <= c.together.keys() or any((x != x).any() for row in c.together.values() for x in row.values()):
@@ -987,7 +1008,10 @@ def audit(data, *, hosts=None, usage=None, limit="0.9", seconds=60):
         if vs:
             say(f"{what}. This is about {len(vs)} pods: {listed(sorted(vs), 10)}. All are under volumes_not_checked")
     if c.stored:
-        out["volumes_not_checked"] = dict(attach_limits=sorted(c.stored), access_modes=sorted(c.modeless), shared=c.sharing)
+        out["volumes_not_checked"] = dict(attach_limits=sorted(c.stored), access_modes=sorted(c.modeless), shared=c.sharing, shared_on_several_nodes=c.apart_now)
+        if c.apart_now:
+            say(f"{len(c.apart_now)} pods share a volume for one node at a time, but run on several nodes already. So that rule does not seem to bind them: {listed(c.apart_now)}")
+    search_on(c, out["room"], until)       # In all the time that is left.
     say("Priorities and preemption, new pods that arrive in the meantime, autoscalers, and other scheduler plugins")
     say("The control plane's software, storage and networks")
     return out

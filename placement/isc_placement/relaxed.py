@@ -5,7 +5,7 @@ the load of hosts at some time steps. Whatever they are, Prices.bound() is right
 """
 import json
 from fractions import Fraction
-from math import floor, lcm
+from math import ceil, floor, lcm
 from time import monotonic
 
 FINE = 2**40        # Prices are multiples of 1/FINE.
@@ -16,11 +16,40 @@ class Prices:
 
     `share` has (aim, row of q, host, step) -> price, for the score: a host's share is at least any of its loads by its capacity.
     `limit` has (row of q, host, step) -> price, for the limits at the end: what a plan keeps free there is at least 0.
+    `cut` has (aim, row of q, host, step) -> price, for the whole guests that a host has no room for: how many fit by one resource at one step.
     """
 
     def __init__(self, q, most):
         self.q, self.most = q, most
-        self.share, self.limit = {}, {}
+        self.share, self.limit, self.cut, self.extra, self.known = {}, {}, {}, {}, {}
+        self.aims = list(q.m.balance.values())
+
+    def guests(self, k, i, h):
+        """What a guest needs of a resource, what the host may hold, what one unit of load is in both, and how many fit on the host if it is empty."""
+        key = k, i, h
+        if key not in self.known:
+            from .balance import fitting, roof
+            m, aim, host = self.q.m, self.aims[k], self.q.hosts[h]
+            r = self.q.rows[i][0]
+            size, top = aim.guest[r]*self.q.unit[r], roof(m, host, r)*self.q.unit[r]
+            d = lcm(size.denominator, Fraction(top).denominator)
+            self.known[key] = int(size*d), int(top*d), d, int(fitting(m, aim, host, dict.fromkeys(aim.guest, 0)))
+        return self.known[key]
+
+    def steps(self, k, i, h, ts, vs=None):
+        """(size-left, guests that fit now, and by how much each VM lowers that when it comes and raises it when it goes, times size-left). See Cut in Relaxed.lean."""
+        import numpy as np
+        size, top, d, _ = self.guests(k, i, h)
+        _, use, free, load, *_ = self.q.rows[i]
+        start = load[h, ts].astype(np.int64)*d
+        spare = np.maximum(top-start, 0)
+        left = spare % size
+
+        def step(t):
+            return (size-left)*(t//size)+np.maximum(0, t % size-left)
+        vs = slice(None) if vs is None else vs
+        come, go = (x[vs][:, ts].astype(np.int64)*d for x in (use, free))
+        return size-left, spare//size, step(come)*(start <= top), -step(-go)
 
     def trimmed(self):
         """Lower the prices as far as a bound needs: those of an aim are worth no more than its weight for the fullest host, plus as much for each host above the target."""
@@ -36,7 +65,21 @@ class Prices:
             if need > 1:
                 for key, p in mine.items():
                     self.share[key] = floor(p/need)
+            if aim.guest:       # Each guest is worth its weight, and that of those that are short of `keep` on top.
+                worth = {}
+                for key, p in self.cut.items():
+                    if key[0] == k:
+                        worth[key[2]] = worth.get(key[2], 0)+p*self.one(key)[0]
+                most = (aim.weight+aim.keep_weight*bool(aim.keep))*FINE
+                for key in [key for key in self.cut if key[0] == k and worth[key[2]] > most]:
+                    self.cut[key] = floor(self.cut[key]*most/worth[key[2]])
+                self.extra[k] = max(0, ceil(max(min(x, most) for x in worth.values())-aim.weight*FINE)) if worth else 0
         return self
+
+    def one(self, key):
+        k, i, h, t = key
+        size, fit, come, go = self.steps(k, i, h, [t])
+        return int(size[0]), int(fit[0]), come[:, 0], go[:, 0]
 
     def bound(self):
         """The score that no plan with up to `most` moves gets below."""
@@ -47,7 +90,19 @@ class Prices:
         for key, p in [*self.share.items(), *self.limit.items()]:
             i, h, t = key[-3:]
             base += Fraction(p*(int(q.rows[i][3][h, t])-(int(self.top(i, h)) if len(key) == 3 else 0)), FINE)
+        for key, p in self.cut.items():
+            size, fit, _, _ = self.one(key)
+            base += Fraction(p*size*(self.guests(*key[:3])[3]-fit), FINE)
+        for k, x in self.extra.items():
+            if x:
+                base -= Fraction(x, FINE)*(sum(self.full(k))-self.aims[k].keep)
         return base+sum(x for x in sorted(self.wins())[:self.most] if x < 0)
+
+    def full(self, k):
+        """How many guests fit on each host if it is empty."""
+        from .balance import fitting
+        aim = self.aims[k]
+        return [int(fitting(self.q.m, aim, h, dict.fromkeys(aim.guest, 0))) for h in self.q.hosts]
 
     def wins(self):
         """What a move of each VM changes at best, for those that may move. Below 0 it is a gain."""
@@ -60,6 +115,11 @@ class Prices:
             there[:, h] += p*use[:, t].astype(np.int64).astype(object)
             at = np.flatnonzero(q.home == h)
             here[at] += p*free[at, t].astype(np.int64).astype(object)
+        for key, p in self.cut.items():
+            _, _, come, go = self.one(key)
+            there[:, key[2]] += p*come.astype(object)
+            at = np.flatnonzero(q.home == key[2])
+            here[at] += p*go[at].astype(object)
         return [Fraction(int(min(there[i][q.allowed[i]])-here[i]), FINE)+q.m.min_gain*q.m.cost[q.vms[i]] for i in np.flatnonzero(q.allowed.any(1))]
 
     def source(self):
@@ -71,7 +131,8 @@ class Prices:
         used = {k for k, *_ in self.share}
         caps = [int(q.rows[i][5][h]) for _, i, h, _ in self.share]
         K = lcm(1, *caps, *(aims[k].target.denominator for k in used if aims[k].target is not None))
-        G = lcm(1, *(aims[k].weight.denominator for k in used), *((K*m.min_gain*m.cost[q.vms[i]]).denominator for i in vms))
+        roomy = sorted({k for k, *_ in self.cut})
+        G = lcm(1, *(x.denominator for k in {*used, *roomy} for x in (aims[k].weight, aims[k].keep_weight)), *((K*m.min_gain*m.cost[q.vms[i]]).denominator for i in vms))
         unit, defs, packs = FINE*K*G, [], {}
 
         def packed(xs):
@@ -102,22 +163,34 @@ class Prices:
                     more = min(left, spent[k][h]-first[h])
                     first[h], left = first[h]+more, left-more
             goals.append(f"({k}, ⟨{int(aim.weight*G)}, {'none' if aim.target is None else f'some {int(aim.target*K)}'}, {packed(first)}, {packed(y-x for x, y in zip(first, spent[k]))}⟩)")
+        cuts, guests = [[] for _ in range(H)], []
+        for key, p in sorted(self.cut.items()):
+            k, i, h, t = key
+            size, top, d, _ = self.guests(k, i, h)
+            _, use, free, load, *_ = q.rows[i]
+            cuts[h].append(f"⟨{k}, {size}, {int(load[h, t])*d}, {packed(x*d for x in use[vms, t].astype(int).tolist())}, {packed(x*d for x in free[vms, t].astype(int).tolist())}, {top}, {p*K*G}⟩")
+        for k in roomy:
+            aim = aims[k]
+            guests.append(f"({k}, ⟨{int(aim.weight*K*G)}, {aim.keep}, {int(aim.keep_weight*K*G)}, {packed(self.full(k))}, {self.extra[k]*K*G}⟩)")
         wins = sorted(x*unit for x in self.wins())
         least = int(max(0, -wins[self.most])) if len(wins) > self.most else 0
         may = packed(sum(1 << h for h in range(H) if q.allowed[i, h]) for i in vms)
         homes, costs = packed(q.home[vms]), packed(m.min_gain*m.cost[q.vms[i]]*K*G for i in vms)
         value = self.bound()*unit
         most = min(self.most, len(vms))
-        rows = ",\n  ".join("["+", ".join(xs)+"]" for xs in lists)
+        rows, cuts = (",\n  ".join("["+", ".join(xs)+"]" for xs in table) for table in (lists, cuts))
         return library("Relaxed")+f"""
 namespace Site
 open Relaxed
+set_option maxRecDepth 100000
+set_option maxHeartbeats 0
 -- Hosts: {', '.join(map(json.dumps, q.hosts))}
 -- VMs that may move: {', '.join(json.dumps(q.vms[i]) for i in vms)}
 /-- The number at place v, where each takes w bits. -/
 def get (w x v : Nat) : Nat := (x >>> (w * v)) % 2 ^ w
 {chr(10).join(defs)}
 def rows : List (List Row) := [{rows}]
+def cuts : List (List Cut) := [{cuts}]
 def problem : Problem where
   hosts := {H}
   vms := List.range {len(vms)}
@@ -127,6 +200,8 @@ def problem : Problem where
   most := {most}
   rows h := rows.getD h []
   goals := [{', '.join(goals)}]
+  cuts h := cuts.getD h []
+  guests := [{', '.join(guests)}]
   scale := {FINE}
   least := {least}
 
@@ -152,7 +227,7 @@ def relaxed(m, until, tape=None, goal=None):
         return None
     import numpy as np
     q = Quick(m, tape)
-    if not q.ok or all(aim.guest for aim in m.balance.values()):
+    if not q.ok:
         return None
     most = sum(q.allowed.any(1)) if m.max_moves is None else m.max_moves
     prices, best = Prices(q, int(most)), None
@@ -180,9 +255,19 @@ def relaxed(m, until, tape=None, goal=None):
     goals.SetMinimization()
     for x, (v, _) in zip(going, where.tolist()):
         goals.SetCoefficient(x, float(m.min_gain*m.cost[q.vms[v]]))
-    share, aims = {}, list(m.balance.values())
+    share, lost, aims = {}, {}, prices.aims
     for k, aim in enumerate(aims):
-        if aim.guest:
+        if aim.guest:       # How many whole guests each host has no room for.
+            for h in range(len(q.hosts)):
+                lost[k, h] = lp.NumVar(0, big, "")
+                goals.SetCoefficient(lost[k, h], float(aim.weight))
+            if aim.keep:
+                short = lp.NumVar(0, big, "")
+                goals.SetCoefficient(short, float(aim.keep_weight))
+                row = lp.Constraint(aim.keep-sum(prices.full(k)), big)
+                row.SetCoefficient(short, 1)
+                for h in range(len(q.hosts)):
+                    row.SetCoefficient(lost[k, h], -1)
             continue
         w, high = float(aim.weight), lp.NumVar(0, big, "")
         goals.SetCoefficient(high, w)
@@ -197,7 +282,17 @@ def relaxed(m, until, tape=None, goal=None):
                 row = lp.Constraint(-float(aim.target), big)
                 row.SetCoefficient(over, 1)
                 row.SetCoefficient(s, -1)
-    rows = {}
+    rows, tight = {}, {}
+
+    def cut(key):
+        k, i, h, _ = key
+        size, fit, come_, go = prices.one(key)
+        row = tight[key] = lp.Constraint(-big, fit-prices.guests(k, i, h)[3])
+        row.SetCoefficient(lost[k, h], -1)
+        for j in come.get(h, ()):
+            row.SetCoefficient(going[j], come_[where[j][0]]/size)
+        for j in leave.get(h, ()):
+            row.SetCoefficient(going[j], -go[where[j][0]]/size)
 
     def add(key):
         """That load on the host, as a part of its capacity, is at most its share, or its limit."""
@@ -215,8 +310,21 @@ def relaxed(m, until, tape=None, goal=None):
     # Hosts that start over a limit may stay so. An unlimited host needs no row.
     capped = {(i, h) for i, row in enumerate(q.rows) for h in range(len(q.hosts)) if prices.top(i, h) < EXACT and row[3][h].max() <= prices.top(i, h)}
     counts = {(k, i) for k, aim in enumerate(aims) if not aim.guest for i, r in enumerate(names) if r in aim.of}
+    needs = [(k, i) for k, aim in enumerate(aims) for i, r in enumerate(names) if r in aim.guest]
     x = np.zeros(len(where))
     while True:
+        more = []
+        for k, i in needs:
+            for h in range(len(q.hosts)):
+                most_ = prices.guests(k, i, h)[3]
+                if not most_:
+                    continue
+                ins, outs = ([j for j in table.get(h, ()) if x[j] > 1e-9] for table in (come, leave))
+                size, fit, inn, out = prices.steps(k, i, h, slice(None), [where[j][0] for j in ins+outs])
+                now = most_-fit+(x[ins]@inn[:len(ins)]-x[outs]@out[len(ins):])/size
+                t = int(now.argmax())
+                if (k, i, h, t) not in tight and now[t] > (lost[k, h].solution_value() if rows or tight else 0)+1e-7:
+                    more.append((k, i, h, t))
         moved = np.zeros((len(q.vms), len(q.hosts)))
         moved[where[:, 0], where[:, 1]] = x
         gone, new = moved.sum(1), []
@@ -231,10 +339,12 @@ def relaxed(m, until, tape=None, goal=None):
                     c = q.rows[i][5][h]
                     if c > 0 and (k, i, h, t) not in rows and now[h, t]/c > (share[k, h].solution_value() if rows else -1)+1e-7:
                         new.append((k, i, h, t))
-        if not new or monotonic() >= until:
+        if not new and not more or monotonic() >= until:
             return best
         for key in new:
             add(key)
+        for key in more:
+            cut(key)
         lp.SetTimeLimit(max(1, int(1000*min(until-monotonic(), 10**6))))
         if lp.Solve() != pywraplp.Solver.OPTIMAL:
             return best
@@ -245,6 +355,10 @@ def relaxed(m, until, tape=None, goal=None):
             p = floor(max(0., -row.dual_value())/size*FINE)
             if p:
                 (prices.share if len(key) == 4 else prices.limit)[key] = p
+        for key, row in tight.items():
+            p = floor(max(0., -row.dual_value())/prices.one(key)[0]*FINE)
+            if p:
+                prices.cut[key] = p
         now = prices.trimmed().bound()
         if best is None or now > best[0]:
             best = now, prices
@@ -262,7 +376,15 @@ def lower(snapshot, seconds=30):
     tape = Tape(snapshot) if timed(snapshot) else None
     m = tape.m if tape else Model(snapshot)
     require(m.balance, "a bound needs a balance objective")
-    found, other = relaxed(m, until, tape), least(m, tape)
-    known = [x for x in (found and found[0], other) if x is not None]
-    out = dict(snapshot_sha256=digest(snapshot), at_least=str(max(known)) if known else None)
+    gain = m.min_gain
+    def best(m, until):
+        found = relaxed(m, until, tape)
+        known = [x for x in (found and found[0], least(m, tape)) if x is not None]
+        return found, str(max(known)) if known else None
+    found, low = best(m, monotonic()+seconds/2 if m.min_gain else until)
+    out = dict(snapshot_sha256=digest(snapshot), at_least=low, without_move_cost=low)
+    if m.min_gain:      # As in a curve.
+        m.min_gain = Fraction(0)
+        out["without_move_cost"] = best(m, until)[1]
+        m.min_gain = gain
     return out | (dict(max_moves=m.max_moves) if m.max_moves is not None else {}) | dict(seconds=round(seconds-(until-monotonic()), 3)), found and found[1]

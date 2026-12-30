@@ -37,6 +37,11 @@ def small(g):
     goal = dict(cpu=dict(target=g.choice(["0.3", "0.5", "0.7"]), weight=g.choice([1, 2, "0.3"])))
     if g.random() < .5:
         goal["ram"] = {}
+    for k in range(g.choice([0, 0, 1, 2])):      # Room for whole guests.
+        need = dict(cpu=g.choice([3, "4.5", 7])) | (dict(ram=g.choice([2, "2.5"])) if g.random() < .5 else {})
+        goal[f"guest{k}"] = dict(guest=need, weight=g.choice(["0.1", "0.35"])) | (dict(keep=g.randint(1, 9), keep_weight=g.choice(["0.2", 1])) if g.random() < .5 else {})
+    if len(goal) > 2 and g.random() < .5:
+        del goal["cpu"]
     s = dict(hosts={h: dict(cpu=g.choice([20, 30, "40.5"]), ram=g.choice([10, 15, 25])) for h in hs}, vms=vms, existing_violations="no_worse",
              objective=dict(balance=goal, min_gain=g.choice(["0", "0.01", "0.1"])))
     if g.random() < .4:
@@ -57,7 +62,9 @@ class Relaxed(unittest.TestCase):
             tape = Tape(s) if steps else None
             low, prices = relaxed(tape.m if tape else Model(s), float("inf"), tape)
             self.assertEqual(low, prices.bound())
-            for row in prices.share, prices.limit:
+            seen["guests"] += bool(prices.cut)
+            seen["keep"] += any(prices.extra.values())
+            for row in prices.share, prices.limit, prices.cut:
                 for k in row:
                     row[k] = g.choice([row[k], g.randrange(FINE//10)])
             wild = prices.trimmed().bound()
@@ -74,6 +81,22 @@ class Relaxed(unittest.TestCase):
                 seen["tight"] += best-low < Fraction(1, 10**6)
                 seen["all"] += 1
         self.assertGreater(seen["tight"], seen["all"]/5, seen)
+        self.assertGreater(min(seen["guests"], seen["keep"]), 15, seen)
+
+    def test_warning(self):
+        """Steps at which most hosts jump at once are named. One host alone, or a load that rises everywhere for long, is not."""
+        from isc_placement.series import jumps
+        g = Random(6)
+        s = dict(hosts={f"h{i}": dict(cpu=100) for i in range(6)}, vms={f"v{i}": dict(service=f"v{i}", demand=dict(cpu=[20+g.randint(0, 3)+10*(t > 60) for t in range(120)]), current=f"h{i}") for i in range(6)},
+                 objective=dict(balance=dict(cpu=dict(target="0.7")), min_gain=0))
+        self.assertEqual(jumps(Tape(s)), [])
+        s["vms"]["v0"]["demand"]["cpu"][30] = 90
+        self.assertEqual(jumps(Tape(s)), [])
+        for i in range(4):
+            s["vms"][f"v{i}"]["demand"]["cpu"][40] = 80
+        self.assertEqual(jumps(Tape(s)), [dict(resource="cpu", time_step=40, hosts=4)])
+        r = propose_series(s, 1)
+        self.assertEqual((r["many_hosts_jump"]["of"], r["many_hosts_jump"]["steps"][0]["time_step"]), (6, 40))
 
     def test_tighter_for_many_moves(self):
         from isc_placement.balance import least
@@ -108,16 +131,20 @@ class Relaxed(unittest.TestCase):
     def test_lean(self):
         """The proofs hold, and altered ones do not."""
         from isc_placement.relaxed import relaxed
-        g, texts = Random(4), []
+        g, texts, kinds = Random(4), [], Counter()
         head = library("Relaxed")
-        for i in range(14):
-            if i % 3:
-                s, steps = small(g)
-            else:
-                s, steps = site(g, hosts=5, each=3) | dict(max_moves=g.choice([2, 6])), 1
-            tape = Tape(s) if steps else None
-            _, prices = relaxed(tape.m if tape else Model(s), float("inf"), tape)
+        for i in range(20):
+            while True:
+                if i % 3:
+                    s, steps = small(g)
+                else:
+                    s, steps = site(g, hosts=5, each=3) | dict(max_moves=g.choice([2, 6])), 1
+                tape = Tape(s) if steps else None
+                _, prices = relaxed(tape.m if tape else Model(s), float("inf"), tape)
+                if i % 3 != 1 or any(prices.extra.values()):
+                    break
             text = prices.source()
+            kinds.update(guests=bool(prices.cut), keep=any(prices.extra.values()))
             self.assertTrue(text.startswith(head))
             texts.append(text[len(head):].replace("Site", f"Site{i}"))
 
@@ -129,10 +156,13 @@ class Relaxed(unittest.TestCase):
         r = lean(head+"".join(texts))
         self.assertEqual(r.returncode, 0, r.stdout[:800])
         self.assertNotIn("sorry", r.stdout)
+        self.assertGreater(min(kinds["guests"], kinds["keep"]), 3, kinds)
         first = texts[0]
         value = re.search(r"Plan problem a\) : (\d+) ≤", first)[1]
         most = re.search(r"  most := (\d+)", first)[1]
-        for bad in first.replace(value, str(int(value)+1)), first.replace(f"most := {most}", f"most := {int(most)+1}"), re.sub(r"scale := \d+", "scale := 1", first):
+        roomy = next(t for t in texts if re.search(r"⟨\d+, \d+, \d+, get [^⟩]*, [1-9]\d*⟩", t) and not re.search(r"≤ 0", t))
+        low = re.search(r"Plan problem a\) : (-?\d+) ≤", roomy)[1]
+        for bad in roomy.replace(low, str(int(low)+1)), re.sub(r"(⟨\d+), \d+(, \d+, get)", r"\1, 0\2", roomy, count=1), first.replace(value, str(int(value)+1)), first.replace(f"most := {most}", f"most := {int(most)+1}"), re.sub(r"scale := \d+", "scale := 1", first):
             self.assertNotEqual(bad, first)
             r = lean(head+bad)
             self.assertTrue(r.returncode and "decide" in r.stdout, r.stdout[:400])
@@ -146,6 +176,7 @@ class Relaxed(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             out = json.loads(r.stdout)
             self.assertLessEqual(Fraction(out["proved"]), Fraction(out["at_least"]))
+            self.assertLessEqual(Fraction(out["without_move_cost"]), Fraction(out["at_least"]))
             self.assertIn("theorem no_better", (Path(d)/"x.lean").read_text())
         with patch("isc_placement.relaxed.monotonic", return_value=float("inf")):
             from isc_placement.relaxed import relaxed

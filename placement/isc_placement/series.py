@@ -226,6 +226,37 @@ def check_series(snapshot, plan):
     return _receipt(snapshot, plan, Tape(snapshot))
 
 
+def jumps(tape, near=12, most=10):
+    """Time steps at which half of the hosts or more, and at least 3, are far above what they have around that time.
+
+    That is rare for real load, unless something runs everywhere at once. Missing samples can look like that. "Far" is a tenth of the
+    capacity, and six times what the host usually strays.
+    """
+    try:
+        import numpy as np
+    except ImportError:
+        return []
+    hosts, out = [h for h in tape.m.hosts], []
+    if tape.n < 2*near+1 or len(hosts) < 3:
+        return []
+    for r in tape.series:
+        load = np.array([tape.start[h, r] for h in hosts], dtype=float)
+        size = np.array([float(tape.cap[h, r]) for h in hosts])
+        wide = np.lib.stride_tricks.sliding_window_view(np.pad(load, ((0, 0), (near, near)), mode="reflect"), 2*near+1, axis=1)
+        usual = np.median(wide, axis=2)
+        stray = np.median(abs(load-usual), axis=1)
+        high = load-usual > np.maximum(size/10, 6*stray)[:, None]
+        count = high.sum(axis=0)
+        out += [dict(resource=r, time_step=int(t), hosts=int(count[t])) for t in np.flatnonzero(count >= max(3, len(hosts)/2))]
+    return sorted(out, key=lambda x: (-x["hosts"], x["time_step"]))[:most]
+
+
+def suspect(tape):
+    """That warning, for a result, or nothing."""
+    found = jumps(tape)
+    return dict(many_hosts_jump=dict(of=len(tape.m.hosts), steps=found, note="At these time steps many hosts are far above their load around that time at once. Check that no samples are missing there. They can decide the result")) if found else {}
+
+
 def busiest(tape):
     """The busiest time of every host, to begin with."""
     return {max(range(tape.n), key=tape.start[h, r].__getitem__) for h in tape.m.hosts for r in tape.series}
@@ -382,6 +413,7 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
     more = overcounted(snapshot, tape)
     if more:
         extra["overcounted"] = more
+    extra |= suspect(tape)
     fast = None
     if not _start:
         fast, takers, still = standstill(snapshot, m, tape)

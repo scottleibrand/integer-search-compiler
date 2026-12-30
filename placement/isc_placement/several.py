@@ -292,7 +292,7 @@ def headroom(snapshot, limits=None, host=None, most=20, seconds=60, **options):
     from math import ceil
 
     from . import number
-    from .series import propose_series, timed
+    from .series import propose_series, suspect, timed
     from .solve import propose
     from .tape import Tape
     began = monotonic()
@@ -329,7 +329,7 @@ def headroom(snapshot, limits=None, host=None, most=20, seconds=60, **options):
         over = {h: max(xs)-most_[h] for h, xs in load.items() if max(xs) > most_[h]}
         rows[r] = dict(load=str(total[t]), limit=str(limit), must_leave=str(max(0, total[t]-limit)), if_nothing_moves=str(sum(over.values(), Fraction(0))), hosts_over=len(over)) | (
             dict(time_step=t) if r in names else {})
-    out = dict(snapshot_sha256=digest(snapshot), hosts=len(m.hosts), resources=rows) | (dict(cannot_reach=held) if held else {})
+    out = dict(snapshot_sha256=digest(snapshot), hosts=len(m.hosts), resources=rows) | (dict(cannot_reach=held) if held else {}) | (suspect(tape) if tape else {})
     if host is None:
         return out | dict(seconds=round(monotonic()-began, 3))
     require(type(host) is dict and host.keys() == {"capacity", "limits"} and type(host["limits"]) is dict and host["limits"].keys() == limits.keys(), "host takes capacity, and limits for the same resources")

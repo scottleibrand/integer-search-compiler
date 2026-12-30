@@ -86,7 +86,7 @@ proofs, none of which need Mathlib.
 | [Bounds](placement/isc_placement/Bounds.lean) | A threshold bounds the weight of any set of retired hosts from below | Resident and forced weights supplied by Python |
 | [Packing](placement/isc_placement/Packing.lean) | Item prices bound the number of identical hosts from below | Prices and normalized demands |
 | [AnyOrder](placement/isc_placement/AnyOrder.lean) | Pods that look for a node one at a time: whatever nodes the others got, in any order, some node still takes this one by its requests, its rules to be apart and its spread rules | Kubernetes `prove`. Free amounts, requests, zones and the nodes that suit each pod by labels, taints and volumes are input. The audit itself does the same test in Python, and does not run Lean |
-| [Relaxed](placement/isc_placement/Relaxed.lean) | No plan with up to so many moves has a balance score, prices of moves included, below a bound | `--bound --lean`. Loads, limits and capacities at the priced time steps are input. Leaving out other steps, rules and hosts' limits can only lower the bound. Aims with a guest count as 0 |
+| [Relaxed](placement/isc_placement/Relaxed.lean) | No plan with up to so many moves has a balance score, prices of moves included, below a bound | `--bound --lean`. Loads, limits and capacities at the priced time steps are input. Leaving out other steps, rules and hosts' limits can only lower the bound. Room for guests counts by whole guests, as in the score |
 | [Components](placement/Components.lean) | Independent groups of moves can be ordered separately | None. The Python partition is trusted |
 
 The first nine share one numbered statement of the snapshot. Python is trusted to

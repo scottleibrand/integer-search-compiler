@@ -505,8 +505,11 @@ after every move, end limits and `host_failure`. A lower share on one host never
   more about the fullest hosts, give one resource several entries, such as `"cpu70": {"of": ["cpu"], "target": "0.7"}`
   next to `"cpu50": {"of": ["cpu"], "target": "0.5"}`. Then what is above 70% counts twice.
 * `objectives` lists `balance` where it otherwise has `peak`. Its bound `at_least` says how much better any plan could be. If the search itself has no good bound, it comes from a
-  relaxation in which VMs can be split. That gets looser with more moves, so a gap need not mean that a better plan exists. `--bound` gives that bound alone, and with `--lean` a file that proves it for the loads at the time steps it uses.
-  Checking that took 20 s for 34 hosts with 476 VMs. `accept` is only asked about plans that hold at every time step.
+  relaxation in which VMs can be split. That gets looser with more moves, so a gap need not mean that a better plan exists. `--bound` gives that bound alone. Its `at_least` counts the `min_gain` of the moves, as `value` does,
+  and `without_move_cost` does not, as the `score` in a `--curve`. With `--lean` it writes a file that proves it for the loads at the time steps it uses.
+  Checking that took 20 to 60 s for 34 hosts with 476 VMs. `accept` is only asked about plans that hold at every time step.
+* `many_hosts_jump` warns of time steps at which at least half of the hosts are far above their load at the 12 steps before and after. Something that runs everywhere at once looks like that, but so do missing samples: CPU as 1 minus the idle
+  rate gets too high without them. Such a step can decide the whole result, so check it. The same warning is in the results of `--curve` and `--headroom`.
   A search of a large fleet rarely proves its plan best.
 * If time runs out before the search finds anything better than no moves, the status is `unknown`. "feasible"
   with no moves and `proven_optimal` means that no plan is worth its moves.

@@ -10,6 +10,7 @@ from collections import Counter
 from fractions import Fraction
 from pathlib import Path
 from random import Random
+from unittest.mock import patch
 
 from isc_placement import kubernetes as k8s
 
@@ -291,18 +292,44 @@ class Audit(unittest.TestCase):
         big, = [x for x in k8s.audit(data)["room"] if x["name"] == "a"][0]["too_big"]
         self.assertIn("not even without all the pods that can move", big["why"])
 
+    def test_time_goes_on(self):
+        """What one question does not use goes to the next, a plan with more moves than needed is looked at again, and a worse answer is dropped."""
+        plan = lambda n, sure: dict(verdict="fits_after_moves", steps=[dict(pod=f"d/p{i}", to="b") for i in range(n)], then="c", lowest_cost=sure)
+        c = k8s.Cluster(cluster([node(h) for h in "abc"], [pod("x", "a"), pod("y", "b")]))
+        c.rules()
+        row = lambda v, h: dict(fails="node", name=h, too_big=[dict(pod=v, requests=dict(cpu=1), most_free=dict(cpu=0), closest="c", closest_free=dict(cpu=0), why=k8s.OPEN, moves_at_least=2)])
+        clock, asked = [0.], []
+
+        def answer(c, v, gone, seconds):
+            asked.append((v, round(seconds)))
+            if v == "d/x":
+                clock[0] += 1
+                return plan(2, True)
+            clock[0] += seconds
+            return plan(9, False) if len(asked) == 2 else plan(3, False)
+        rows = [row("d/x", "a"), row("d/y", "b")]
+        with patch("isc_placement.kubernetes.make_room", side_effect=answer), patch("isc_placement.kubernetes.monotonic", side_effect=lambda: clock[0]):
+            k8s.search_on(c, rows, 60)
+        self.assertEqual(asked, [("d/x", 30), ("d/y", 59)])
+        self.assertIn("(2, and no fewer do)", rows[0]["reason"])
+        self.assertEqual((len(rows[1]["too_big"][0]["moves"]), rows[1]["too_big"][0]["moves_at_least"]), (9, 2))
+        with patch("isc_placement.kubernetes.make_room", return_value=plan(12, False)):
+            k8s.look(c, rows[1]["too_big"][0], ["b"], 1)
+        self.assertEqual(len(rows[1]["too_big"][0]["moves"]), 9)
+
     def test_volumes(self):
         """What the audit does not know about volumes is said, with the pods."""
         claim = lambda name: [dict(name="v", persistentVolumeClaim=dict(claimName=name))]
-        pods = [pod(f"p{i}", "ab"[i % 2]) for i in range(5)]
-        for p, name in zip(pods, ("one", "one", "many", "old")):
+        pods = [pod(f"p{i}", "ab"[i % 2]) for i in range(6)]
+        for p, name in zip(pods, ("one", "one", "two", "old", "two", "many")):
             p["spec"]["volumes"] = claim(name)
-        modes = dict(one=["ReadWriteOnce"], many=["ReadWriteMany"], old=None)
+        modes = dict(one=["ReadWriteOnce"], two=["ReadWriteOnce"], many=["ReadWriteMany"], old=None)
         data = cluster([node(h) for h in "ab"], pods, persistentvolumeclaims=[dict(metadata=dict(namespace="d", name=k), spec=dict(volumeName="pv-"+k)) for k in modes],
                        persistentvolumes=[dict(metadata=dict(name="pv-"+k), spec=dict(accessModes=x) if x else {}) for k, x in modes.items()])
         r = k8s.audit(data)
-        self.assertEqual(r["volumes_not_checked"], dict(attach_limits=["d/p0", "d/p1", "d/p2", "d/p3"], access_modes=["d/p3"], shared=["d/p0", "d/p1"]))
+        self.assertEqual(r["volumes_not_checked"], dict(attach_limits=[f"d/p{i}" for i in range(6)], access_modes=["d/p3"], shared=["d/p2", "d/p4"], shared_on_several_nodes=["d/p0", "d/p1"]))
         self.assertEqual(sum("volumes_not_checked" in x for x in r["not_checked"]), 3)
+        self.assertTrue(any("run on several nodes already" in x for x in r["not_checked"]))
         self.assertNotIn("volumes_not_checked", k8s.audit(cluster([node("a"), node("b")], [pod("x", "a")])))
         kept = k8s.slim("volumes", dict(metadata=dict(name="x"), spec=dict(accessModes=["ReadWriteOnce"], csi=dict(driver="d"))))
         self.assertEqual(kept["spec"], dict(accessModes=["ReadWriteOnce"]))
