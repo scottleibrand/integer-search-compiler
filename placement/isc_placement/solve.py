@@ -1990,7 +1990,9 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
     result["seconds"] = {k: round(x, 3) for k, x in result["seconds"].items()}
     if not _brief and m.balance and "receipt" in result:
         from .balance import bounded
-        result = bounded(m, result, None)
+        from .relaxed import relaxed
+        low = None if result.get("proven_optimal") else relaxed(m, monotonic()+min(2, seconds/20))
+        result = bounded(m, result, low and low[0])
     return result if _brief else plainly(whole, result)
 
 

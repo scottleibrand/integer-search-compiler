@@ -86,6 +86,7 @@ proofs, none of which need Mathlib.
 | [Bounds](placement/isc_placement/Bounds.lean) | A threshold bounds the weight of any set of retired hosts from below | Resident and forced weights supplied by Python |
 | [Packing](placement/isc_placement/Packing.lean) | Item prices bound the number of identical hosts from below | Prices and normalized demands |
 | [AnyOrder](placement/isc_placement/AnyOrder.lean) | Pods that look for a node one at a time: whatever nodes the others got, in any order, some node still takes this one by its requests, its rules to be apart and its spread rules | Kubernetes `prove`. Free amounts, requests, zones and the nodes that suit each pod by labels, taints and volumes are input. The audit itself does the same test in Python, and does not run Lean |
+| [Relaxed](placement/isc_placement/Relaxed.lean) | No plan with up to so many moves has a balance score, prices of moves included, below a bound | `--bound --lean`. Loads, limits and capacities at the priced time steps are input. Leaving out other steps, rules and hosts' limits can only lower the bound. Aims with a guest count as 0 |
 | [Components](placement/Components.lean) | Independent groups of moves can be ordered separately | None. The Python partition is trusted |
 
 The first nine share one numbered statement of the snapshot. Python is trusted to
@@ -93,7 +94,7 @@ write it from the JSON, including defaults and priority weights. Not covered by 
 where the search finds no script (for one, some peaks over changed hosts when a pool shares in two
 ways and a member declares no demand), the effect of soft limits on claims about all plans, swaps when no direct
 order exists, that two or more extra moves are the fewest, that as few nights as possible need another after them, or the fewest nights where
-time alone does not decide it, that no plan has a better balance (nor the bound `at_least` on it), that a snapshot describes a Proxmox or OpenStack cluster faithfully, anything in the Kubernetes audit but what `prove` prints, that no VM can move at all (`takers`), how much load `--headroom` says has to go and its bound on new hosts, the relative-increase tie break of `--explain`, callbacks, and the
+time alone does not decide it, that no plan has a better balance beyond what `--bound` proves, that a snapshot describes a Proxmox or OpenStack cluster faithfully, anything in the Kubernetes audit but what `prove` prints, that no VM can move at all (`takers`), how much load `--headroom` says has to go and its bound on new hosts, the relative-increase tie break of `--explain`, callbacks, and the
 destination elimination in [certify](placement/isc_placement/certify.py). For [time series](placement/README.md#loads-that-vary-over-time),
 Python also turns each time step into a resource and `host_load` into load that stays, and one Lean file covers only its
 own time steps. Those rely on CP-SAT or Python

@@ -284,10 +284,28 @@ class Audit(unittest.TestCase):
         self.assertEqual((len(big["moves"]), big["moves_at_least"], big["then"]), (6, 6, "b"))
         self.assertIn("(6, and no fewer do)", k8s.text(r))
         self.assertIn("room for that one pod", k8s.text(r))
+        self.assertIn("cordon the node", k8s.text(r))
+        self.assertIn("For d/big on b (node a lost): d/p", k8s.text(r))
         for p in data["pods"][1:8]:
             p["metadata"]["ownerReferences"] = [dict(kind="DaemonSet", name="q", controller=True)]
         big, = [x for x in k8s.audit(data)["room"] if x["name"] == "a"][0]["too_big"]
         self.assertIn("not even without all the pods that can move", big["why"])
+
+    def test_volumes(self):
+        """What the audit does not know about volumes is said, with the pods."""
+        claim = lambda name: [dict(name="v", persistentVolumeClaim=dict(claimName=name))]
+        pods = [pod(f"p{i}", "ab"[i % 2]) for i in range(5)]
+        for p, name in zip(pods, ("one", "one", "many", "old")):
+            p["spec"]["volumes"] = claim(name)
+        modes = dict(one=["ReadWriteOnce"], many=["ReadWriteMany"], old=None)
+        data = cluster([node(h) for h in "ab"], pods, persistentvolumeclaims=[dict(metadata=dict(namespace="d", name=k), spec=dict(volumeName="pv-"+k)) for k in modes],
+                       persistentvolumes=[dict(metadata=dict(name="pv-"+k), spec=dict(accessModes=x) if x else {}) for k, x in modes.items()])
+        r = k8s.audit(data)
+        self.assertEqual(r["volumes_not_checked"], dict(attach_limits=["d/p0", "d/p1", "d/p2", "d/p3"], access_modes=["d/p3"], shared=["d/p0", "d/p1"]))
+        self.assertEqual(sum("volumes_not_checked" in x for x in r["not_checked"]), 3)
+        self.assertNotIn("volumes_not_checked", k8s.audit(cluster([node("a"), node("b")], [pod("x", "a")])))
+        kept = k8s.slim("volumes", dict(metadata=dict(name="x"), spec=dict(accessModes=["ReadWriteOnce"], csi=dict(driver="d"))))
+        self.assertEqual(kept["spec"], dict(accessModes=["ReadWriteOnce"]))
 
     def test_budget_lines(self):
         x = dict(app="x")

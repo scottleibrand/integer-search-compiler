@@ -64,8 +64,8 @@ def slim(kind, x):
         return out | dict(spec=pick(spec, "selector", "minAvailable", "maxUnavailable", "unhealthyPodEvictionPolicy"),
                           status=pick(status, "currentHealthy", "desiredHealthy", "disruptionsAllowed", "expectedPods"))
     if kind == "claims":
-        return out | dict(spec=pick(spec, "volumeName"))
-    return out | dict(spec=pick(spec, "nodeAffinity")) if kind == "volumes" else out
+        return out | dict(spec=pick(spec, "volumeName", "accessModes"))
+    return out | dict(spec=pick(spec, "nodeAffinity", "accessModes")) if kind == "volumes" else out
 
 
 def collect(get=kubectl):
@@ -353,6 +353,7 @@ class Cluster:
         from .board import Board
         claims = {(x["metadata"]["namespace"], x["metadata"]["name"]): x["spec"].get("volumeName") for x in self.data["claims"]}
         volumes = {x["metadata"]["name"]: x["spec"] for x in self.data["volumes"]}
+        self.stored, self.modeless, users = set(), set(), {}     # Pods with volumes, those with no known access mode, and who uses each volume that one node at a time can have.
         self.binds, self.unknown, self.odd, self.apart = {v: [] for v in self.pods}, {}, {}, set()
         for v, p in self.pods.items():
             ns, spec = p["metadata"]["namespace"], p["spec"]
@@ -361,7 +362,14 @@ class Cluster:
                 volume = volumes.get(claims.get((ns, claim)))
                 if volume is None:
                     self.unknown[v] = "a volume that is not there yet"
-                elif volume.get("nodeAffinity", {}).get("required"):
+                    continue
+                self.stored.add(v)
+                modes = volume.get("accessModes")
+                if not modes:
+                    self.modeless.add(v)
+                elif not {"ReadWriteMany", "ReadOnlyMany"} & set(modes):
+                    users.setdefault((ns, claim), set()).add(v)
+                if volume.get("nodeAffinity", {}).get("required"):
                     self.binds[v].append(volume["nodeAffinity"]["required"])
             if spec.get("resourceClaims"):
                 self.unknown[v] = "a claim for devices"
@@ -369,6 +377,7 @@ class Cluster:
             if "namespaces" not in self.data and any(t.get("namespaceSelector") for k in ("podAffinity", "podAntiAffinity")
                                                      for t in (kinds.get(k) or {}).get("requiredDuringSchedulingIgnoredDuringExecution") or ()):
                 self.unknown[v] = "a rule about namespaces by label, which this file does not have. Collect it again"
+        self.sharing = sorted({v for vs in users.values() if len(vs) > 1 for v in vs})
         b = self.board = Board(self)
         ids, n = b.domain(HOSTNAME)
         unique = n == len(self.nodes)
@@ -973,6 +982,12 @@ def audit(data, *, hosts=None, usage=None, limit="0.9", seconds=60):
         say("Pods under kept_in_place have a rule that the solver has no form for. Its answers \"is not enough\" and \"full\" hold with them where they are")
     if c.unknown:
         say("Pods with volumes that are not there yet or claims for devices: "+", ".join(sorted(c.unknown)[:10]))
+    for what, vs in {"How many volumes a node can attach": c.stored, "Whether volumes can be used on two nodes at once, as the file has no access modes for them. Collect it again": c.modeless,
+                     "That pods which share a volume for one node at a time stay together": c.sharing}.items():
+        if vs:
+            say(f"{what}. This is about {len(vs)} pods: {listed(sorted(vs), 10)}. All are under volumes_not_checked")
+    if c.stored:
+        out["volumes_not_checked"] = dict(attach_limits=sorted(c.stored), access_modes=sorted(c.modeless), shared=c.sharing)
     say("Priorities and preemption, new pods that arrive in the meantime, autoscalers, and other scheduler plugins")
     say("The control plane's software, storage and networks")
     return out
@@ -1001,6 +1016,11 @@ def text(r):
             any=" in any order", depends=", but some get stuck in some orders", **{"not proven": f" in every order that was tried, without a proof for {len(x['others'].get('no_promise', ()))}"}).get(x['others'].get('order'), "") if x.get("others", {}).get("pods") else "")+(f". Not judged: {', '.join(x['not_judged'])}" if x.get("not_judged") else "") for x in r["room"]])
     if any("moves" in y for x in r["room"] for y in x.get("too_big", ())):
         out.append("  Moves make room for that one pod, before the other lost pods are placed. Those may take the room first")
+        out.append("  To move a pod is to evict it, and the scheduler picks where it goes. So cordon the node that is to get the large pod, evict, and uncordon it for that pod")
+        for x in r["room"]:
+            for y in x.get("too_big", ()):
+                if "moves" in y:
+                    out.append(f"  For {y['pod']} on {y['then']} ({x['fails']} {x['name']} lost): "+", ".join(f"{z['pod']} to {z['to']}" for z in y["moves"]))
     where = {}
     for v, nodes in r["pinned"].items():
         where.setdefault(", ".join(nodes), []).append(v)

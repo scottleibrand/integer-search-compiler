@@ -50,7 +50,7 @@ def propose_curve(snapshot, seconds=60, moves=10, **options):
         pass
     if not found or None in m.current.values():
         counts.insert(0, 0)     # New VMs may fit without a move.
-    last, tried, reason = None, [], None
+    last, tried, reason, lows = None, [], None, {}
     judged, free = None, snapshot | dict(objective=goal | dict(min_gain=0))
     accept = options.get("accept")
     # Good plans for every number of moves at once, to begin with.
@@ -68,14 +68,15 @@ def propose_curve(snapshot, seconds=60, moves=10, **options):
             break
         if len(plan["steps"]) in found and len(plan["steps"]) in quickly:
             continue        # They come best first.
-        if accept and not accepted(accept, snapshot, plan, judged):
-            continue
         try:
             plan = settle(snapshot, bare(snapshot, plan), tape, until) if series else plan
-            note(plan, judge(snapshot, plan))
-            quickly.add(len(plan["steps"]))
+            receipt = judge(snapshot, plan)
         except (ValueError, TimeoutError):
             continue
+        if accept and not accepted(accept, snapshot, plan, judged):
+            continue
+        note(plan, receipt)
+        quickly.add(len(plan["steps"]))
     for i, n in enumerate(counts):
         left = until-monotonic()
         if left <= 0:
@@ -85,6 +86,9 @@ def propose_curve(snapshot, seconds=60, moves=10, **options):
         run = propose_series if series else propose
         last = run(part, left/(len(counts)-i), _start=begin and {k: begin[k] for k in ("assign", "retired", "steps") if k in begin}, **options)
         tried.append(n)
+        aim = next(iter(last.get("objectives", ())), {})
+        if aim.get("name") == "balance" and aim["at_least"] is not None:
+            lows[n] = Fraction(aim["at_least"])
         if "plan" in last:
             note(last["plan"], judge(snapshot, last["plan"]), n if last["proven_optimal"] else None)
         elif last["status"].startswith("infeasible"):
@@ -102,12 +106,12 @@ def propose_curve(snapshot, seconds=60, moves=10, **options):
             else:
                 at[step["vm"]] = step["to"]
             short = dict(assign={v: h for v, h in at.items() if h is not None}, retired=plan["retired"], steps=steps[:k])
-            if accept and not accepted(accept, snapshot, short, judged):
-                continue
             try:
-                note(short, judge(snapshot, short))
+                receipt = judge(snapshot, short)
             except ValueError:
                 continue
+            if not accept or accepted(accept, snapshot, short, judged):
+                note(short, receipt)
     rows, now = [], None
     for n in sorted(found):
         key, plan, receipt, proven = found[n]
@@ -116,6 +120,9 @@ def propose_curve(snapshot, seconds=60, moves=10, **options):
         row = dict(moves=n, cost=key[2], score=str(key[1]), balance=receipt["balance"]["resources"], plan=plan, receipt=receipt,
                    # Best for its number of moves only if no plan with as many could be better.
                    proven_optimal=proven is not None and proven >= n)
+        low = max((x for k, x in lows.items() if k >= n), default=None)
+        if low is not None:
+            row["at_least"] = str(min(low, key[1]))
         if "unplaced" in receipt:
             row["unplaced"] = receipt["unplaced"]
         if now is not None and key[0] == now[0]:

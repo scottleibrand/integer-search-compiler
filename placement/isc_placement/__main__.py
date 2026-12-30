@@ -63,6 +63,7 @@ def main():
     p.add_argument("--headroom", metavar="FILE", help="how much load has to go before every host is below a limit, and how many new hosts do it, for a JSON file with limits and host, either of which can be left out")
     p.add_argument("--spare", action="store_true", help="find the most hosts that can be emptied, and the moves for it")
     p.add_argument("--curve", type=int, metavar="N", help="find the best balance for each number of moves up to N")
+    p.add_argument("--bound", action="store_true", help="find a balance score that no plan with up to max_moves moves gets below, within --seconds. With --lean, also write its proof")
     p.add_argument("--lean", help="write a new Lean replay file")
     p.add_argument("--optimal", action="store_true",
                    help="with --lean, also prove as many objectives best as the search can")
@@ -79,12 +80,26 @@ def main():
         p.error("--spare takes no plan, --explain, --nights, --optimal, --fit or --curve")
     if args.new_hosts and (args.plan or args.explain or args.nights or args.optimal or args.fit or args.spare or args.curve is not None):
         p.error("--new-hosts takes no plan, --explain, --nights, --optimal, --fit, --spare or --curve")
+    if args.bound and (args.plan or args.explain or args.nights or args.optimal or args.fit or args.spare or args.new_hosts or args.headroom or args.executable or args.extra_moves or args.curve is not None):
+        p.error("--bound takes only --seconds and --lean")
     if args.headroom and (args.plan or args.explain or args.nights or args.optimal or args.fit or args.spare or args.new_hosts or args.lean or args.curve is not None):
         p.error("--headroom takes only --seconds, --workers, --peak-scale and --extra-moves")
     if args.fit and (args.plan or args.explain or args.nights or args.optimal or args.curve is not None):
         p.error("--fit takes no plan, --explain, --nights, --optimal or --curve")
     try:
         snapshot = read(args.snapshot)
+        if args.bound:
+            solver_needed(p)
+            from .relaxed import lower
+            result, prices = lower(snapshot, args.seconds)
+            if args.lean:
+                if prices is None:
+                    p.error("no bound to prove. Try more --seconds")
+                result["proved"] = str(prices.bound())
+                with open(args.lean, "x", encoding="utf-8") as f:
+                    f.write(prices.source())
+            print(json.dumps(result, sort_keys=True))
+            return
         if args.headroom:
             solver_needed(p)
             from .several import headroom

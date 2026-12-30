@@ -459,6 +459,11 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
         slow["solver_overruns"] += found.pop("solver_overruns", 0)
         return found
     ordered = options.get("executable") or options.get("extra_moves")
+    asked = options.get("accept")
+    if callable(asked) and tape.supported and not m.failure:
+        def first(plan, receipt):       # A plan that fails at a time step the search does not see is not worth asking about. The next round has that step.
+            return True if exceeded(tape, whole(snapshot, bare(snapshot, plan)))[0] else asked(plan, receipt)
+        options = options | dict(accept=first)
 
     def started(plan, until=until):
         """A result for a plan that was not searched for here, or None if it needs steps and has none."""
@@ -470,7 +475,7 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
             plan = {k: x for k, x in plan.items() if k != "steps"}
         return dict(status="feasible", snapshot_sha256=digest(snapshot), proven_optimal=False, plan=plan,
                     receipt=clock("receipt", _receipt, snapshot, plan, tape, until, True))
-    accept = options.get("accept")
+    accept = asked
     if m.balance and not late:
         try:
             best = good and started(good)
@@ -491,6 +496,11 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
                 break
         except TimeoutError:
             pass
+    if m.balance and not late:
+        from .relaxed import relaxed
+        goal = best and Fraction(best["receipt"]["balance"]["value"])
+        low = clock("bound", relaxed, m, monotonic()+min(20, (until-monotonic())/8), tape, goal)
+        floor = low and low[0]
     found = None
     while not late:
         left = until-monotonic()-3*spare-last

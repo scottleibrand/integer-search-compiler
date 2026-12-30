@@ -504,7 +504,9 @@ after every move, end limits and `host_failure`. A lower share on one host never
 * A target is a goal, not a limit: the search returns the best plan it finds even if some hosts stay above it. To care
   more about the fullest hosts, give one resource several entries, such as `"cpu70": {"of": ["cpu"], "target": "0.7"}`
   next to `"cpu50": {"of": ["cpu"], "target": "0.5"}`. Then what is above 70% counts twice.
-* `objectives` lists `balance` where it otherwise has `peak`. Its bound `at_least` says how much better any plan could be.
+* `objectives` lists `balance` where it otherwise has `peak`. Its bound `at_least` says how much better any plan could be. If the search itself has no good bound, it comes from a
+  relaxation in which VMs can be split. That gets looser with more moves, so a gap need not mean that a better plan exists. `--bound` gives that bound alone, and with `--lean` a file that proves it for the loads at the time steps it uses.
+  Checking that took 20 s for 34 hosts with 476 VMs. `accept` is only asked about plans that hold at every time step.
   A search of a large fleet rarely proves its plan best.
 * If time runs out before the search finds anything better than no moves, the status is `unknown`. "feasible"
   with no moves and `proven_optimal` means that no plan is worth its moves.
