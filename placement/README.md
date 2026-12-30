@@ -75,6 +75,8 @@ It says nothing about other possible plans. Use `read(path)` to reject duplicate
   capacity, that a step may exceed only to relieve a hotter host. See
   [below](#soft-limits).
 * `"end_limits": {"b": {"cpu": 82}}` sets the most that a host may carry once the plan is done.
+* `"end_percentiles"` sets end limits that some time steps may exceed, such as a 95th percentile over business hours. `"targets"` lists hosts that should meet their end limits if they can, and
+  `"existing_end_violations": "no_worse"` lets hosts stay over them. See [below](#percentiles-and-targets).
 * `"arrival_limits": {"b": {"ram": 126}}` sets the most that a host may carry right after a VM moves to it, so capacity minus 2 keeps 2 free after any arrival or exchange. See
   [room for moves](#room-for-moves).
 * `"host_failure": {"takeover": {"gw": ["nic"]}}` requires that any one host may fail once the plan is done. See
@@ -233,7 +235,7 @@ during the moves:
 "end_limits": {"a": {"cpu": 82}}
 ```
 
-A lower end limit requires relief. The limit has no exceptions. Under `no_worse`, a host that starts
+A lower end limit requires relief. The only exceptions are those [below](#percentiles-and-targets). Under `existing_violations`, `no_worse`, a host that starts
 above its end limit has to finish at or below it. With partial `departure_credit`, what a
 VM leaves behind at a temporary stop counts. Utilization and the peak objective still
 divide by capacity. `explain` can raise an end limit and reports it as `end_limit`.
@@ -241,6 +243,23 @@ Lean replay and the proofs that no plan is possible cover these limits too.
 
 If a plan is split into nights, no stopping point before the last leaves a host above both its end limit and
 its starting load. A plan that is cut off within a night can still leave a host over its end limit, up to its capacity.
+
+### Percentiles and targets
+
+```json
+"end_percentiles": {"a": {"cpu": {"limit": 35, "percentile": 95, "steps": [54, 55, 56, 57]}}},
+"targets": ["a", "b"],
+"existing_end_violations": "no_worse"
+```
+
+* `end_percentiles` needs a time series. `steps` are the time steps that count, from 0, such as those in business hours. Without it all count. The percentile goes by nearest rank: with 200 steps, the 95th is
+  the 190th from the lowest, so 10 may be over the limit. Give `may_exceed`, the number of steps that may be over, instead of `percentile` to choose that yourself. Prometheus and others interpolate between two ranks,
+  which can be a little higher, so take one step less to be safe. It counts once the plan is done, not during the moves. The receipt has the percentile before and after.
+  The search knows these limits exactly, so `infeasible_unverified` means that the solver found no plan to exist, and not only that a stricter limit fails.
+* `targets` are hosts whose end limits and percentiles are a goal and not a must. As many as possible are met, and only then the usual goal counts: the fewest moves, or the balance with its price of moves. One that
+  is missed ends no worse than it starts. The receipt has `met` and `unmet`. The objective `targets` counts the missed ones, and `at_least` is how many every plan misses. `at_least` often stays low, so more time can help.
+* `existing_end_violations` set to `no_worse` lets every host that starts over an end limit or percentile stay there, but not get worse. Without it, each host has to meet its limits, also one that no move touches.
+* `targets` do not work with optional VMs, `retire`, pools or soft limits, and `end_percentiles` not with the last three or `departure_credit`. `--fit`, `--new-hosts` and `how_many()` leave targets as they are.
 
 ### Room for moves
 
@@ -541,7 +560,7 @@ The last slots for a large VM can count for more than the others: `"keep": 1, "k
 less than 1 on all hosts together. The receipt lists how many are `short`. This is a goal too, not a limit.
 
 `--curve N`, or `propose_curve` in `isc_placement.curve`, shares the time over searches with a limit of 1, 2, ... N moves and
-returns a row for each number of moves that buys something: its plan, the score, and the `gain` over the row before.
+returns a row for each number of moves that buys something. If a host starts over a limit, so that few moves are not enough, it says in `reason` how many moves a plan takes, if it finds one. A row has its plan, the score, and the `gain` over the row before.
 `min_gain` does not limit the rows. It only decides which number of moves is `best`.
 
 A search with a balance starts from the best plan of a quick one: the best single move again and again, and then the same with many plans kept

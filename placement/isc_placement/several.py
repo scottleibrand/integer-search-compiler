@@ -3,7 +3,7 @@ from fractions import Fraction
 from time import monotonic
 
 from . import Model, digest, require
-from .fit import NAME
+from .fit import NAME, lenient
 
 
 def _names(taken, base, n):
@@ -15,7 +15,7 @@ def _names(taken, base, n):
 def _with(snapshot, vms):
     """The snapshot with these VMs, which all have to get a place, and no goal but few moves and then a low peak."""
     goal = {k: x for k, x in snapshot.get("objective", {}).items() if k not in ("balance", "min_gain")}
-    out = {k: x for k, x in snapshot.items() if k != "objective"} | dict(vms=snapshot["vms"] | vms)
+    out = {k: x for k, x in lenient(snapshot).items() if k != "objective"} | dict(vms=snapshot["vms"] | vms)
     return out | (dict(objective=goal) if goal else {})
 
 
@@ -390,7 +390,7 @@ def _roomier(snapshot, m, tape, limits, host, n):
     names = tape.names if tape else {}
     new = _names(snapshot["hosts"], "new", n)
     goal = {k: x for k, x in snapshot.get("objective", {}).items() if k not in ("balance", "min_gain")}
-    out = {k: x for k, x in snapshot.items() if k != "objective"} | (dict(objective=goal) if goal else {})
+    out = {k: x for k, x in snapshot.items() if k not in ("objective", "targets", "existing_end_violations")} | (dict(objective=goal) if goal else {})
     out["vms"] = {v: x | dict(eligible=[*x["eligible"], *new]) if len(x.get("eligible", ())) > 1 else x for v, x in snapshot["vms"].items()}
     hosts = {}
     for h, row in snapshot["hosts"].items():        # A host may be over its capacity now. That only has to end.
@@ -402,7 +402,7 @@ def _roomier(snapshot, m, tape, limits, host, n):
     ends = {h: dict(snapshot.get("end_limits", {}).get(h, {})) for h in m.hosts}
     for r, row in limits.items():
         for h, x in row.items():
-            ends[h][r] = decimal(min(x, m.ends.get(h, {}).get(names.get(r, r), x)))
+            ends[h][r] = decimal(min(x, m.asked_ends.get(h, {}).get(names.get(r, r), x)))
     out["hosts"] = hosts | {h: host["capacity"] for h in new}
     out["end_limits"] = ends | {h: host["limits"] for h in new}
     return out

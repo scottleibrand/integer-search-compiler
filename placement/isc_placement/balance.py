@@ -46,7 +46,7 @@ def read_aims(rows, resources):
 
 def roof(m, h, r):
     """What h may hold of r at the end of a plan."""
-    return min(m.capacity[h][r], m.ends.get(h, {}).get(r, m.capacity[h][r]))
+    return min(m.capacity[h][r], m.asked_ends.get(h, {}).get(r, m.capacity[h][r]))
 
 
 def fitting(m, aim, h, load):

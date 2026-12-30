@@ -29,7 +29,13 @@ def run_series(args, p, snapshot, spec):
             sources = replays(snapshot, plan)
         else:       # No plan at some time steps means none at all.
             part = at_steps(snapshot, result["time_steps_used"])
-            sources = [args.executable and unordered(part) or replay(part)]
+            try:
+                sources = [args.executable and unordered(part) or replay(part)]
+            except ValueError:
+                if "end_percentiles" not in snapshot:
+                    raise
+                sources = []        # Only the percentiles rule plans out, and Lean cannot prove that yet.
+                result["not_proved"] = "there is no Lean proof that no plan exists, as that takes the end_percentiles"
         result["lean_files"] = []
         for i, source in enumerate(sources):
             path = Path(args.lean)

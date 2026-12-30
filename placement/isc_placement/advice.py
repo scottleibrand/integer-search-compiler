@@ -13,8 +13,10 @@ def shortfall(cert):
     if cert["kind"] == "no_destination":
         return f"{len(cert['vms'])} VMs may only go to {where}, and all of these hosts retire"
     what = cert["resource"] if cert["kind"] == "capacity" else f"places for service {cert['service']}"
-    return (f"{where} can end with {cert['available']} {what} at most, and the {len(cert['vms'])} VMs that may go nowhere else "
-            f"need {cert['need']}")
+    still = [v for v in cert["vms"] if v.endswith(" (other load)")]      # Not VMs, but what no VM explains. See series.other().
+    n = len(cert["vms"])-len(still)
+    who = " and ".join([f"the {n} VMs that may go nowhere else"]*bool(n)+[f"the load that no VM explains on {len(still)} hosts"]*bool(still))
+    return f"{where} can end with {cert['available']} {what} at most, and {who} need {cert['need']}"
 
 
 def wording(changes):
@@ -42,12 +44,15 @@ def start_over(snapshot):
     for h in m.hosts:
         for name in m.resources:
             r = back.get(name)
-            for kind, limit in ("capacity", None if m.no_worse else m.capacity[h][name]), ("end_limits", m.ends.get(h, {}).get(name)):
+            for kind, limit in ("capacity", None if m.no_worse else m.capacity[h][name]), ("end_limits", None if m.excused(h) else m.asked_ends.get(h, {}).get(name)):
                 if limit is None:
                     continue
                 load, t = (Fraction(max(tape.start[h, r]), tape.unit[r]), tape.start[h, r].index(max(tape.start[h, r]))) if r else (m.start[h][name], None)
                 if load > limit:
                     rows.append(dict(host=h, resource=r or name, kind=kind, load=str(load), limit=str(limit)) | ({} if t is None else dict(time_step=t)))
+    for x in tape.rules if tape else ():
+        if not m.excused(x.host) and x.over(x.start, x.limit) > x.most:
+            rows.append(dict(host=x.host, resource=x.resource, kind="end_percentiles", load=str(Fraction(x.value(x.start), x.unit)), limit=str(Fraction(x.limit, x.unit))))
     return rows
 
 
@@ -64,9 +69,11 @@ def explained(search):
         if "over a limit already" in result.get("reason", ""):
             return result | dict(starts_over=rows)
         first = "; ".join(f"{x['host']}: {x['resource']} {float(Fraction(x['load'])):g} of {float(Fraction(x['limit'])):g}" +
-                          (f" at time step {x['time_step']}" if "time_step" in x else "")+(" (end limit)" if x["kind"] == "end_limits" else "") for x in rows[:3])
+                          (f" at time step {x['time_step']}" if "time_step" in x else "")+dict(end_limits=" (end limit)", end_percentiles=" (end percentile)").get(x["kind"], "") for x in rows[:3])
+        ends = any(x["kind"] != "capacity" for x in rows)
         return result | dict(starts_over=rows, reason=(result.get("reason", "")+". " if result.get("reason") else "") +
-                             f"The current placement is over a limit already: {first}"+(f", and {len(rows)-3} more" if len(rows) > 3 else ""))
+                             f"The current placement is over a limit already: {first}"+(f", and {len(rows)-3} more" if len(rows) > 3 else "")) | (
+            dict(hint="to meet as many end limits as possible, list those hosts in targets. To let hosts stay over them, set existing_end_violations to no_worse") if ends else {})
     return run
 
 

@@ -7,7 +7,7 @@ from fractions import Fraction
 from math import lcm
 from operator import add, sub
 
-from . import Model, State, number
+from . import Model, State, number, require
 
 
 class Tape:
@@ -26,7 +26,7 @@ class Tape:
         self.cap, self.end, self.brim, self.fail = {}, {}, {}, {}
         measured = snapshot.get("host_load", {})
         vms = {v: vm for v, vm in snapshot["vms"].items()}
-        limits = [(self.cap, m.capacity), (self.end, m.ends), (self.brim, m.brim)] + (
+        limits = [(self.cap, m.capacity), (self.end, m.asked_ends), (self.brim, m.brim)] + (
             [(self.fail, m.failure.limits)] if m.failure else [])
         for r, name in self.names.items():
             rows = {v: numbers(vm["demand"][r], n) for v, vm in vms.items()}
@@ -53,6 +53,49 @@ class Tape:
                     late = [t for t, x in enumerate(self.start[h, r]) if x > self.cap[h, r]]
                     if late:
                         self.over[h, r] = late
+
+        self.rules, self.hit = [], {}       # hit: the time steps at which the last plan judged was over, by number of the rule.
+        if "end_percentiles" in snapshot:
+            from .percentiles import read_rules
+            require(self.supported, "end_percentiles support no pools or soft_limits")
+            self.rules = read_rules(self, snapshot["end_percentiles"])
+
+    def busy(self):
+        """Time steps of each rule to begin with: those that are busiest now."""
+        return {i: set(sorted(x.steps, key=lambda t: (-self.start[x.host, x.resource][t], t))[:3*x.most+16]) for i, x in enumerate(self.rules)}
+
+    def cut(self, ticks=None):
+        """The rules at these time steps, or at all."""
+        return self.rules if ticks is None else [x.at(ticks[i]) for i, x in enumerate(self.rules)]
+
+    def unmet(self, load):
+        """{target that is not met: {resource: its worst time step over the end limit}} with these final loads. Rules that are missed go to `hit`."""
+        out = {}
+        for h in self.m.targets:
+            for r in self.names:
+                if (h, r) in self.end and max(load[h, r]) > self.end[h, r]:
+                    out.setdefault(h, {})[r] = load[h, r].index(max(load[h, r]))
+            for name, x in self.m.asked_ends.get(h, {}).items():
+                if name not in self.names.values() and self.fixed[h][name] > x:
+                    out.setdefault(h, {})[name] = None
+        self.hit = {}
+        for i, x in enumerate(self.rules):
+            if x.host in self.m.targets:
+                late = [t for t in x.steps if load[x.host, x.resource][t] > x.limit]
+                if len(late) > x.most:
+                    self.hit[i] = sorted(late, key=lambda t: -load[x.host, x.resource][t])
+                    out.setdefault(x.host, {}).setdefault(x.resource, self.hit[i][0])
+        return out
+
+    def widen(self, ticks):
+        """Add time steps of the rules in `hit` until the search has to see that they are broken. True if there are any."""
+        grown = False
+        for i, late in self.hit.items():
+            known = len(ticks[i] & set(late))
+            if known <= self.rules[i].most:
+                ticks[i] |= set([t for t in late if t not in ticks[i]][:self.rules[i].most+10-known])
+                grown = True
+        return grown
 
     def name(self, r, t):
         from .series import label
@@ -147,7 +190,20 @@ class Tape:
             else:
                 worst(load[h, r], cap, h+": {} capacity", r)
             if (h, r) in self.end:
-                worst(load[h, r], self.end[h, r], h+": {} end limit", r)
+                end, first = self.end[h, r], self.start[h, r]
+                if m.excused(h) and max(first) > end:
+                    t = next((t for t in range(self.n) if load[h, r][t] > max(end, first[t])), None)
+                    if t is not None:
+                        bad.setdefault(t, f"{h}: {self.name(r, t)} end limit")
+                else:
+                    worst(load[h, r], end, h+": {} end limit", r)
+        self.hit, self.fixed = {}, state.load
+        for i, x in enumerate(self.rules):
+            now, most = load[x.host, x.resource], x.raised if m.excused(x.host) else x.limit
+            late = sorted((t for t in x.steps if now[t] > most), key=lambda t: -now[t])
+            if len(late) > x.most:
+                self.hit[i] = late
+                bad.setdefault(late[0], f"{x.host}: {x.resource} end percentile: {len(late)} time steps over the limit, {x.most} may be")
         out = {h: {r: {k: dict(load=_exact(x)) | step for k, (x, step) in row.items()} for r, row in rows.items()}
                for h, rows in sorted(peaks.items())}
         return bad, load, out

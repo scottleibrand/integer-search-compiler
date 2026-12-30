@@ -10,7 +10,7 @@ STD = ['kernels/Family','kernels/Bounds','finite/Coverage','finite/Incremental',
        'finite/Elimination','finite/Dependencies','finite/Grouping','finite/Packed','finite/Ranges','finite/Cnf',
        'loops/Reciprocal','loops/Variable','finite/Pairs','finite/RankTail','finite/Word','finite/Weighted','isc/Statistics','isc/Sweep','isc/SparseRanks','isc/Multisets','isc/Bridge','pilot/Carry',
        'isc/Emit','isc/Runtime','placement/Components','placement/isc_placement/Bounds','placement/isc_placement/Packing',
-       'placement/isc_placement/Placement','placement/isc_placement/AnyOrder','placement/isc_placement/Relaxed']
+       'placement/isc_placement/Placement','placement/isc_placement/AnyOrder','placement/isc_placement/Relaxed','placement/isc_placement/Percentile']
 # Files that continue another one. Certificates paste them together the same way.
 SEARCH = ['placement/isc_placement/'+n for n in ('Placement','Snapshot','Refute','Cover')]
 JOINED = [(*SEARCH,'placement/isc_placement/'+n) for n in ('Optimal','Fewest')] + [(*SEARCH,'placement/isc_placement/Optimal','placement/isc_placement/Detour')] + [(*SEARCH[:2],'placement/isc_placement/'+n) for n in ('Nights','Failure','Balance')]

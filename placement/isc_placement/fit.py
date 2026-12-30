@@ -7,6 +7,13 @@ from . import Model, check, digest, require
 NAME = "request"
 
 
+def lenient(snapshot):
+    """The snapshot for a question that is not about its targets. Hosts over their end limits may stay so."""
+    if "targets" not in snapshot:
+        return snapshot
+    return {k: x for k, x in snapshot.items() if k != "targets"} | dict(existing_end_violations="no_worse")
+
+
 def asked(snapshot, vm):
     """The snapshot with the VM added, which has to get a place."""
     require(type(vm) is dict and not vm.keys() & {"current", "optional", "move_cost"}, "a request takes no current, optional or move_cost")
@@ -14,7 +21,7 @@ def asked(snapshot, vm):
     while name in snapshot["vms"]:
         name += "_"
     goal = {k: x for k, x in snapshot.get("objective", {}).items() if k not in ("balance", "min_gain")}
-    out = {k: x for k, x in snapshot.items() if k != "objective"} | dict(vms=snapshot["vms"] | {name: vm})
+    out = {k: x for k, x in lenient(snapshot).items() if k != "objective"} | dict(vms=snapshot["vms"] | {name: vm})
     return out | (dict(objective=goal) if goal else {}), name
 
 
@@ -38,7 +45,7 @@ def fit(snapshot, vm, seconds=20, *, direct=False, **options):
     require(all(h is not None for v, h in m.current.items() if v != name), "every VM but the request must have a current host")
     here = {v: h for v, h in m.current.items() if v != name}
     try:
-        judge({k: x for k, x in snapshot.items() if k != "objective"}, dict(assign=here, retired=[]))
+        judge({k: x for k, x in lenient(snapshot).items() if k != "objective"}, dict(assign=here, retired=[]))
     except ValueError as e:
         raise ValueError(f"the current placement breaks a rule already ({e}). Fix that first, or set existing_violations to no_worse") from None
     out, hosts, best = dict(snapshot_sha256=digest(snapshot), vm=name), [], None

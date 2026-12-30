@@ -66,7 +66,7 @@ class Model:
                                            "existing_violations", "forbidden_assignments", "max_moves",
                                            "objective", "pools", "departure_credit",
                                            "max_moves_by_service", "soft_limits", "hard_limits",
-                                           "domains", "domain_caps", "end_limits", "arrival_limits",
+                                           "domains", "domain_caps", "end_limits", "arrival_limits", "targets", "existing_end_violations", "end_rules",
                                            "host_failure"])
         self.snapshot = snapshot
         hosts, vms = snapshot["hosts"], snapshot["vms"]
@@ -139,7 +139,18 @@ class Model:
             require(all(self.soft[h][r] <= x <= self.capacity[h][r] for r, x in self.hard[h].items()),
                     "hard_limits must lie between soft limits and capacity")
         # The most a host may carry once the plan is done. Steps may go over it.
-        self.ends = self.table("end_limits")
+        self.ends = self.asked_ends = self.table("end_limits")
+        # Hosts that should meet their end limits if they can. As many as possible do. The others end no worse than they start.
+        self.targets = snapshot.get("targets", [])
+        require(names(self.targets, hosts), "invalid targets")
+        self.targets = [h for h in self.targets if h in self.hosts]
+        policy = snapshot.get("existing_end_violations", "forbid")
+        require(policy in ("forbid", "no_worse"), "invalid existing_end_violations")
+        self.ends_no_worse = policy == "no_worse"
+        self.rules = snapshot.get("end_rules", [])      # Those of end_percentiles. Only at_steps() makes them.
+        require(type(self.rules) is list and all(type(x).__name__ == "Rule" for x in self.rules), "invalid end_rules")
+        require(not self.targets or not (self.optional or self.retire or snapshot.get("pools") or self.soft), "targets support no optional VMs, retire, pools or soft_limits")
+        require(not self.rules or not (self.retire or snapshot.get("pools") or self.soft), "end_percentiles support no retire, pools or soft_limits")
         # The most a host may carry right after a VM moved to it. New VMs may fill the rest.
         self.brim = self.table("arrival_limits")
         self.forbidden = snapshot.get("forbidden_assignments", [])
@@ -308,6 +319,7 @@ class Model:
         if self.no_worse:
             self.tolerate()
         self.policy = {h: dict(row) for h, row in self.limit.items()}   # Without end limits.
+        self.ends = {h: {r: max(x, self.start[h][r]) if self.excused(h) else x for r, x in row.items()} for h, row in self.ends.items()}
         for h, row in self.ends.items():
             for r, x in row.items():
                 self.limit[h][r] = min(self.limit[h][r], x)
@@ -337,6 +349,30 @@ class Model:
             self.allowed[v] = [h for h in hosts if h == self.current[v] or not (
                 (h, self.service[v]) in self.over_service or
                 any(x and (h, r) in self.over for r, x in self.demand[v].items()))]
+
+    def excused(self, h):
+        """Whether h may stay over an end limit that it starts over, if it gets no worse."""
+        return self.ends_no_worse or h in self.targets
+
+    def moved(self, assign):
+        return [(v, self.current[v], h) for v, h in assign.items() if h != self.current[v]]
+
+    def unmet(self, assign, loads=None):
+        """The targets that this plan does not meet."""
+        if not self.targets:
+            return []
+        moved, out = self.moved(assign), []
+        if loads is None:
+            loads = {h: dict(self.start[h]) for h in self.targets}
+            for v, src, dst in moved:
+                for h, sign in (src, -1), (dst, 1):
+                    for r, x in self.demand[v].items() if h in loads else ():
+                        loads[h][r] += x if sign > 0 else -x*(1-self.keep[r])
+        for h in self.targets:
+            if any(loads[h][r] > x for r, x in self.asked_ends.get(h, {}).items()) or any(
+                    x.host == h and x.over(x.loads(moved), x.limit) > x.most for x in self.rules):
+                out.append(h)
+        return out
 
     def slots(self, h, service):
         """Most VMs of a capped service that may end on this host."""
@@ -402,6 +438,10 @@ def check(snapshot, plan):
                 require(x <= m.policy[h][r], f"{h}: {r} capacity" + f" with {way} shares"*bool(m.proportional))
                 require(x <= m.limit[h][r], f"{h}: {r} end limit" + f" with {way} shares"*bool(m.proportional))
     loads = tables[min(tables)]
+    gone = m.moved(a) if m.rules else []
+    for x in m.rules:
+        n = x.over(x.loads(gone), x.raised if m.excused(x.host) else x.limit)
+        require(n <= x.most, f"{x.host}: {x.resource} end percentile: {n} time steps over the limit, {x.most} may be")
     for v, u in m.apart:
         require(v not in a or u not in a or a[v] != a[u] or not m.conflict(v, u, a[v]), f"{v} and {u} must be apart")
     for row in m.forbidden:
@@ -434,6 +474,9 @@ def check(snapshot, plan):
     if m.balance:
         from .balance import report, tops
         result["balance"] = report(m, tops(m, m.start), tops(m, loads), spent if "steps" in plan else cost)
+    if m.targets:
+        missed = m.unmet(a, loads)
+        result["targets"] = dict(met=[h for h in m.targets if h not in missed], unmet=missed)
     if m.optional:
         result["unplaced"] = [v for v in sorted(m.optional, key=lambda v: (-m.optional[v], v)) if v not in a]
     if m.soft:

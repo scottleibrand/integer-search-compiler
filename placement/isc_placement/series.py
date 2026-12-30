@@ -63,8 +63,11 @@ def located(read):
 
 
 @located
-def at_steps(snapshot, steps=None):
-    """The ordinary snapshot in which each of these time steps of a resource is a resource of its own."""
+def at_steps(snapshot, steps=None, rules=()):
+    """The ordinary snapshot in which each of these time steps of a resource is a resource of its own.
+
+    It has those of the rules in end_percentiles that are given, from Tape.cut().
+    """
     series = timed(snapshot)
     require(series, "no time series")
     n = next(iter(series.values()))
@@ -107,7 +110,7 @@ def at_steps(snapshot, steps=None):
                 known = sum(number(vms[v]["demand"][label(r, t, n)]) for v in homes.get(h, ()))
                 rest[label(r, t, n)] = exact(max(0, number(xs[t])-known))
         vms[other(h)] = dict(service=other(h), current=h, eligible=[h], demand=rest)
-    out = {k: x for k, x in snapshot.items() if k != "host_load"} | dict(hosts={h: spread(row) for h, row in hosts.items()}, vms=vms)
+    out = {k: x for k, x in snapshot.items() if k not in ("host_load", "end_percentiles")} | (dict(end_rules=list(rules)) if rules else {}) | dict(hosts={h: spread(row) for h, row in hosts.items()}, vms=vms)
     for k in ("soft_limits", "hard_limits", "end_limits", "arrival_limits"):
         if k in snapshot:
             out[k] = {h: spread(row) for h, row in snapshot[k].items()}
@@ -360,6 +363,12 @@ def _receipt(snapshot, given, tape, until=float("inf"), brief=False):
                 receipt["host_failures"][f]["tightest"] = row
         if m.balance:
             receipt["balance"], _ = tape.balance(load, receipt["loads"], receipt.get("sequence_cost", receipt.get("cost", receipt["moves"])))
+        if m.targets:
+            missed = tape.unmet(load)
+            receipt["targets"] = dict(met=[h for h in m.targets if h not in missed], unmet=[h for h in m.targets if h in missed])
+        for x in tape.rules:
+            from .percentiles import report
+            receipt.setdefault("end_percentiles", {}).setdefault(x.host, {})[x.resource] = report(x, [load[x.host, x.resource][t] for t in x.steps])
     receipt.pop("loads")
     receipt.pop("loads_by_split", None)
     n = tape.n
@@ -460,6 +469,7 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
     m = tape.m
     used = busiest(tape)
     extra = dict(time_steps=n)
+    ticks = tape.busy()     # The time steps of each rule in end_percentiles that the search sees.
     more = overcounted(snapshot, tape)
     if more:
         extra["overcounted"] = more
@@ -487,12 +497,24 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
             stay = bare(snapshot, _start or dict(assign={v: h for v, h in m.current.items() if h is not None}, retired=[]))
             try:
                 stay = clock("checking", settle, snapshot, stay, tape, until)
-                clock("checking", _receipt, snapshot, stay, tape, until, True)
+                now = clock("checking", _receipt, snapshot, stay, tape, until, True)
                 good = stay
             except ValueError:
                 pass
     except TimeoutError:
         late = True
+    if not _start and not late and (m.targets or not good and (m.ends or tape.rules)):
+        from .quick import Quick
+        fast = fast or Quick(m, tape)
+        plan = clock("quick", fast.relieve) if fast.ok else None
+        if plan and plan["steps"] and (not options.get("accept") or accepted(options["accept"], snapshot, bare(snapshot, plan), used)):
+            try:
+                plan = clock("checking", settle, snapshot, bare(snapshot, plan), tape, until)
+                first = clock("checking", _receipt, snapshot, plan, tape, until, True)
+                if not good or len(first["targets"]["unmet"]) < len(now["targets"]["unmet"]):
+                    good = plan
+            except (ValueError, TimeoutError):
+                pass
     # Time to check a plan at every time step, and for one last check with every host failure.
     spare, last = spent["checking"], 0
     if m.failure and m.failure.hosts and good:
@@ -505,6 +527,8 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
 
     def score(found):
         x = found["receipt"]
+        if m.targets:
+            return len(x["targets"]["unmet"]), *((Fraction(x["balance"]["value"]), x.get("cost", x["moves"])) if m.balance else (x.get("cost", x["moves"]), Fraction(x["peak"])))
         if m.balance:
             return sum(weight[v] for v in x.get("unplaced", ())), Fraction(x["balance"]["value"]), x.get("cost", x["moves"])
         return sum(weight[v] for v in x.get("unplaced", ())), x.get("cost", x["moves"]), Fraction(x["peak"])
@@ -530,7 +554,7 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
 
     def search(share):
         nonlocal noted, floor
-        found = propose(at_steps(snapshot, used), max(0, share), _start=whole(snapshot, good) if good else None, _brief=True, **options)
+        found = propose(at_steps(snapshot, used, tape.cut(ticks)), max(0, share), _start=whole(snapshot, good) if good else None, _brief=True, **options)
         for k, x in found.pop("seconds", {}).items():
             if k != "total":
                 spent[k] += x
@@ -589,7 +613,7 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
         if left <= 0 and (found is not None or good) or best and left < seconds/20:
             break
         # Later rounds may need more time steps, or improve on this plan.
-        found = search(left if left < seconds/8 else left*2/3)
+        found = search(left if left < seconds/8 else left/4 if m.targets else left*2/3)
         if found["status"] != "feasible":
             if found["status"].startswith("infeasible"):
                 return finish(found)
@@ -602,8 +626,10 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
             bad = clock("checking", exceeded, tape, entire)[0] if tape.supported else clock(
                 "checking", one_by_one, snapshot, entire, until)
             if bad:
-                require(not bad.keys() <= used, "a plan failed at a time step that it was made for")
-                used |= bad.keys()
+                wider = tape.widen(ticks)
+                rules = {late[0] for late in tape.hit.values()}
+                require(wider or not bad.keys()-rules <= used, "a plan failed at a time step that it was made for")
+                used |= bad.keys()-rules
                 continue
             receipt = clock("checking", _receipt, snapshot, plan, tape, until, True)
         except TimeoutError:
@@ -615,6 +641,18 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
             return x["balance"]["value"] if m.balance else x["peak"]
         peak, proven = height(found["receipt"]), found.get("proven_optimal")
         now = found | dict(plan=plan, receipt=receipt, snapshot_sha256=digest(snapshot))
+        if m.targets and receipt["targets"] != found["receipt"]["targets"]:
+            # A target is missed at time steps that the search did not see.
+            missed = tape.unmet(tape.follow(entire)[1])
+            wider = tape.widen(ticks)
+            more = {t for h, row in missed.items() if h not in found["receipt"]["targets"]["unmet"] for r, t in row.items() if t is not None and not any(
+                (tape.rules[i].host, tape.rules[i].resource) == (h, r) for i in tape.hit)}
+            require(wider or not more <= used, "a target was missed at a time step that the plan was made for")
+            used |= more
+            unproved(now)
+            if not best or score(now) < score(best):
+                best, good = now, plan
+            continue
         if m.balance:
             if proven and height(receipt) == peak:
                 return finish(now)      # The best at these time steps, and no worse at the others.
@@ -658,7 +696,9 @@ def unproved(result):
             row.update(value=result["receipt"]["peak"], proven=False)
         elif row["name"] == "balance":
             row.update(value=result["receipt"]["balance"]["value"], proven=False)
-        elif row["name"] == "cost" and "balance" in result["receipt"]:
+        elif row["name"] == "targets":
+            row.update(value=str(len(result["receipt"]["targets"]["unmet"])), proven=False)
+        elif row["name"] == "cost" and ("balance" in result["receipt"] or "targets" in result["receipt"]):
             row.update(at_least=None, proven=False)
 
 
@@ -671,6 +711,12 @@ def replays(snapshot, plan, size=CHUNK):
         tape = Tape(snapshot)
         end = check(at_steps(snapshot, {0}), entire)["loads"]
         shares = tape.shares(tape.follow(entire)[1], end)[0]
+    if "end_percentiles" in snapshot:
+        from .percentiles import source
+        tape = Tape(snapshot)
+        extra = source(snapshot, bare(snapshot, plan), tape)
+        if extra:
+            yield extra
     for steps in chunks(snapshot, size):
         yield replay(at_steps(snapshot, steps), entire, shares=shares)
 
@@ -678,6 +724,6 @@ def replays(snapshot, plan, size=CHUNK):
 def nightly_series(snapshot, plan, spec, seconds=10):
     """nightly() with every limit and stop judged at every time step."""
     from .nights import nightly
-    result = nightly(at_steps(snapshot), whole(snapshot, plan), spec, seconds)
+    result = nightly(at_steps(snapshot, None, Tape(snapshot).rules), whole(snapshot, plan), spec, seconds)
     result.pop("plan", None)
     return result | dict(snapshot_sha256=digest(snapshot))

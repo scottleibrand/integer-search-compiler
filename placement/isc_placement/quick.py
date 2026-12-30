@@ -27,7 +27,7 @@ class Quick:
             return
         self.at = {h: i for i, h in enumerate(self.hosts)}
         steps = {name: r for r, name in tape.names.items()} if tape else {}
-        self.rows, self.unit, self.brims, self.ends = [], {}, [], []
+        self.rows, self.unit, self.brims, self.ends, self.full = [], {}, [], [], []
         for name in m.resources:
             if name in steps:
                 r = steps[name]
@@ -39,7 +39,7 @@ class Quick:
             else:
                 tables = [m.demand[v][name] for v in self.vms]
                 gone = [x*(1-m.keep[name]) for x in tables]
-                tops = [m.capacity[h][name] for h in self.hosts], [m.ends.get(h, {}).get(name) for h in self.hosts], [
+                tops = [m.capacity[h][name] for h in self.hosts], [m.asked_ends.get(h, {}).get(name) for h in self.hosts], [
                     m.brim.get(h, {}).get(name) for h in self.hosts]
                 loads = [m.start[h][name] for h in self.hosts]
                 unit = lcm(*(x.denominator for xs in (tables, gone, loads, *tops) for x in xs if x is not None))
@@ -49,10 +49,19 @@ class Quick:
                 self.ok = False
                 return
             over = load.max(1) > cap
+            self.full.append(over)
+            # A host that may stay over its end limit takes nothing in, so that it gets no worse.
+            over = over | (load.max(1) > end) & np.array([m.excused(h) for h in self.hosts])
+            for x in tape.rules if tape else ():
+                if name in steps and x.resource == steps[name] and x.over(x.start, x.limit) > x.most and m.excused(x.host):
+                    over[self.at[x.host]] = True
             self.ends.append(end)
             self.brims.append(np.minimum(cap, brim))        # On the way. An end limit counts only once the plan is done.
             self.rows.append((name, use, free, load, np.minimum(np.minimum(cap, end), brim), cap, use.max(1) > 0, over))
             self.unit[name] = unit
+        # (row, host, time steps, limit, how many may be over, whether VMs may come as long as it holds).
+        self.rules = [(next(k for k, row in enumerate(self.rows) if steps.get(row[0]) == x.resource), self.at[x.host], np.array(x.steps), float(x.limit), x.most,
+                       not (m.excused(x.host) and x.over(x.start, x.limit) > x.most)) for x in tape.rules] if tape else []
         self.allowed = np.zeros((len(self.vms), len(self.hosts)), dtype=bool)
         for i, v in enumerate(self.vms):
             for h in m.reach[v]:
@@ -115,6 +124,14 @@ class Quick:
             extra = extra+w*(-(now[src]**4)[:, None]-(now**4)[None, :]+(left**4)[:, None]+come**4+(now**4).sum())
         return total, total+1e-4*extra
 
+    def held(self, k, g, loads):
+        """Which of these loads of a host keep its rules."""
+        out = self.np.ones(len(loads), dtype=bool)
+        for j, h, steps, limit, most, strict in self.rules:
+            if (j, h) == (k, g) and strict:
+                out &= (loads[:, steps] > limit).sum(1) <= most
+        return out
+
     def grow(self, node, i, g):
         """The node after VM number i moves to host number g."""
         np, h = self.np, self.home[i]
@@ -128,10 +145,11 @@ class Quick:
             high, leave, come = node["high"][k].copy(), node["leave"][k].copy(), node["come"][k].copy()
             for x in (h, g):
                 high[x] = load[x].max()
-                come[:, x] = (load[x]+use).max(1)
+                after = load[x]+use
+                come[:, x] = after.max(1)
                 here = self.home == x
                 leave[here] = (load[x]-free[here]).max(1)
-                new["fits"][:, x] &= ~any_ | (come[:, x] <= top[x]) & ~over[x]
+                new["fits"][:, x] &= ~any_ | (come[:, x] <= top[x]) & ~over[x] & self.held(k, x, after)
             new["load"].append(load)
             new["high"].append(high)
             new["leave"].append(leave)
@@ -146,6 +164,8 @@ class Quick:
         for _, use, free, load, top, _, any_, over in self.rows:
             come = np.stack([(load[h]+use).max(1) for h in range(len(self.hosts))], axis=1)
             node["fits"] &= ~any_[:, None] | (come <= top) & ~over
+            for g in {g for j, g, *_ in self.rules if j == len(node["load"])}:
+                node["fits"][:, g] &= ~any_ | self.held(len(node["load"]), g, load[g]+use)
             node["load"].append(dict(enumerate(load)))
             node["high"].append(load.max(1))
             node["leave"].append(np.concatenate([(load[self.home[i]]-free[i]).max(keepdims=True) for i in range(len(self.vms))]))
@@ -158,35 +178,80 @@ class Quick:
         The numbers are exact, as they are whole and below 2**53.
         """
         np, fits = self.np, self.allowed.copy()
-        for (_, use, _, load, _, _, any_, over), brim in zip(self.rows, self.brims):
+        for (_, use, _, load, _, _, any_, _), brim, over in zip(self.rows, self.brims, self.full):
             for h in range(len(self.hosts)):
                 fits[:, h] &= ~any_ | ((load[h]+use).max(1) <= brim[h]) & ~over[h]
         state = State(self.m)
         return [(self.vms[i], self.hosts[h]) for i, h in np.argwhere(fits) if state.problem(self.vms[i], self.hosts[h]) is None]
 
+    def excess(self, highs, loads, own):
+        """How far each row is over the end limits of its host, relative to them. highs and loads are per resource, own is the host of each row."""
+        np, out = self.np, 0.
+        for high, end in zip(highs, self.ends):
+            out = out+np.maximum(0, high-end[own])/np.maximum(end[own], 1)
+        for k, g, steps, limit, most, _ in self.rules:
+            at = np.flatnonzero(own == g)
+            if len(at):
+                xs = loads(k, g, at)[:, steps]
+                part = np.partition(xs, xs.shape[1]-1-most, axis=1)[:, xs.shape[1]-1-most]
+                out[at] += np.maximum(0, part-limit)/max(limit, 1)
+        return out
+
     def relieve(self, last=()):
-        """A plan of single moves after which every host is within its end limits, or None. It is quick, and may use more of the hosts in `last` than needed."""
-        np, node, state, steps = self.np, self.root(), State(self.m), []
+        """A plan of single moves after which every host is within its end limits, or None. It is quick, and may use more of the hosts in `last` than needed.
+
+        Of targets it meets as many as it can, those first that need the fewest moves.
+        """
+        np, m = self.np, self.m
         late = np.array([h in last for h in self.hosts])
         size = sum(use.max(1)/np.maximum(top.max(), 1) for _, use, _, _, top, *_ in self.rows)
-        while True:
-            over = sum(np.maximum(0, high-end)/np.maximum(end, 1) for high, end in zip(node["high"], self.ends))
-            if not over.any():
-                return dict(assign=dict(self.m.current) | {x["vm"]: x["to"] for x in steps}, retired=[], steps=steps)
-            left = sum(np.maximum(0, leave-end[self.home])/np.maximum(end[self.home], 1) for leave, end in zip(node["leave"], self.ends))
-            gain = np.where(node["fits"].any(1), over[self.home]-left, 0)
-            if gain.max() <= 1e-12:
-                return None
-            enough = np.flatnonzero((gain > 1e-12) & (left == 0))      # The smallest that is enough, or else the one that helps most.
-            i = int(enough[size[enough].argmin()] if len(enough) else gain.argmax())
-            share = np.max([come[i]/np.maximum(top, 1) for come, (_, _, _, _, top, *_) in zip(node["come"], self.rows)], axis=0)
-            to = [h for h in np.lexsort((-share, late)).tolist() if node["fits"][i, h] and state.problem(self.vms[i], self.hosts[h]) is None]
-            if not to:
-                node["fits"][i] = False
-                continue
-            state.put(self.vms[i], self.hosts[to[0]])
-            steps.append(dict(vm=self.vms[i], to=self.hosts[to[0]]))
-            node = self.grow(node, i, to[0])
+        every = np.arange(len(self.hosts))
+
+        def over(node):
+            return self.excess(node["high"], lambda k, g, at: node["load"][k][g][None, :], every)
+
+        def meet(node, steps, some):
+            """Go on until these hosts are within their limits. (node, steps), or None."""
+            state, steps = State(m), list(steps)
+            for x in steps:
+                state.put(x["vm"], x["to"])
+            while True:
+                now = np.where(some, over(node), 0)
+                if not now.any():
+                    return node, steps
+                left = self.excess(node["leave"], lambda k, g, at: node["load"][k][g][None, :]-self.rows[k][2][at], self.home)
+                gain = np.where(node["fits"].any(1), now[self.home]-left, 0)
+                if gain.max() <= 1e-12:
+                    return None
+                enough = np.flatnonzero((gain > 1e-12) & (left == 0))      # The smallest that is enough, or else the one that helps most.
+                i = int(enough[size[enough].argmin()] if len(enough) else gain.argmax())
+                share = np.max([come[i]/np.maximum(top, 1) for come, (_, _, _, _, top, *_) in zip(node["come"], self.rows)], axis=0)
+                to = [h for h in np.lexsort((-share, late)).tolist() if node["fits"][i, h] and state.problem(self.vms[i], self.hosts[h]) is None]
+                if not to:
+                    node["fits"][i] = False
+                    continue
+                state.put(self.vms[i], self.hosts[to[0]])
+                steps.append(dict(vm=self.vms[i], to=self.hosts[to[0]]))
+                node = self.grow(node, i, to[0])
+        must = np.array([not m.excused(h) for h in self.hosts])
+        found = meet(self.root(), [], must)
+        if not found:
+            return None
+
+        def allowed(steps):
+            count = Counter(m.service[x["vm"]] for x in steps)
+            return (m.max_moves is None or len(steps) <= m.max_moves) and all(count[s] <= n for s, n in m.move_caps.items())
+        costs, targets = [], [self.at[h] for h in m.targets if over(found[0])[self.at[h]] > 0]
+        for h in targets:
+            alone = meet(found[0] | dict(fits=found[0]["fits"].copy()), found[1], every == h)
+            if alone:
+                costs.append((len(alone[1]), h))
+        for _, h in sorted(costs):
+            more = meet(found[0] | dict(fits=found[0]["fits"].copy()), found[1], every == h)
+            if more and allowed(more[1]):
+                found = more
+        steps = found[1]
+        return dict(assign=dict(m.current) | {x["vm"]: x["to"] for x in steps}, retired=[], steps=steps)
 
     def exchanges(self, node, h, g, steps):
         """Score of trading a VM of host h, which goes first, for one of g. (VMs of h, VMs of g, scores with prices, the same with a part that favors even hosts).
@@ -312,7 +377,7 @@ class Quick:
                     return float("inf"), float("inf")
             for x, row in load.items():
                 now[x] = row.max()
-                if now[x] > top[x] and any(any_[i] for i, g in legs if g == x):
+                if (now[x] > top[x] or not self.held(k, x, row[None, :])[0]) and any(any_[i] for i, g in legs if g == x):
                     return float("inf"), float("inf")
             high.append(now)
         total, extra = node["paid"]+float(sum(self.price[i] for i, _ in legs)), 0.
@@ -388,8 +453,8 @@ def standstill(snapshot, m, tape=None):
     if moves:
         return q, takers, None
     from . import check, digest
-    from .series import check_series
-    plan = dict(assign=dict(m.current), retired=[], steps=[])
+    from .series import bare, check_series
+    plan = bare(snapshot, dict(assign=dict(m.current), retired=[], steps=[]))
     out = dict(snapshot_sha256=digest(snapshot), reason="no VM can move to any other host without breaking a limit there at once, so no plan of single moves exists") | takers
     try:
         receipt = (check_series if tape is not None else check)(snapshot, plan)
