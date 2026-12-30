@@ -17,3 +17,5 @@ check() {
 }
 cat "$src/../../veripy/delayed.py" "$src/optimized.py" > "$tmp/Pair.py"
 check Pair PairProof.python_ok "$src/../Proof.lean" "$src/Guard.lean"
+cp "$src/Euler.py" "$tmp/Euler.py"
+check Euler EulerProof.all_ok "$src/EulerProof.lean"
