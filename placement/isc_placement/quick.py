@@ -27,7 +27,7 @@ class Quick:
             return
         self.at = {h: i for i, h in enumerate(self.hosts)}
         steps = {name: r for r, name in tape.names.items()} if tape else {}
-        self.rows, self.unit, self.brims = [], {}, []
+        self.rows, self.unit, self.brims, self.ends = [], {}, [], []
         for name in m.resources:
             if name in steps:
                 r = steps[name]
@@ -49,6 +49,7 @@ class Quick:
                 self.ok = False
                 return
             over = load.max(1) > cap
+            self.ends.append(end)
             self.brims.append(np.minimum(cap, brim))        # On the way. An end limit counts only once the plan is done.
             self.rows.append((name, use, free, load, np.minimum(np.minimum(cap, end), brim), cap, use.max(1) > 0, over))
             self.unit[name] = unit
@@ -162,6 +163,30 @@ class Quick:
                 fits[:, h] &= ~any_ | ((load[h]+use).max(1) <= brim[h]) & ~over[h]
         state = State(self.m)
         return [(self.vms[i], self.hosts[h]) for i, h in np.argwhere(fits) if state.problem(self.vms[i], self.hosts[h]) is None]
+
+    def relieve(self, last=()):
+        """A plan of single moves after which every host is within its end limits, or None. It is quick, and may use more of the hosts in `last` than needed."""
+        np, node, state, steps = self.np, self.root(), State(self.m), []
+        late = np.array([h in last for h in self.hosts])
+        size = sum(use.max(1)/np.maximum(top.max(), 1) for _, use, _, _, top, *_ in self.rows)
+        while True:
+            over = sum(np.maximum(0, high-end)/np.maximum(end, 1) for high, end in zip(node["high"], self.ends))
+            if not over.any():
+                return dict(assign=dict(self.m.current) | {x["vm"]: x["to"] for x in steps}, retired=[], steps=steps)
+            left = sum(np.maximum(0, leave-end[self.home])/np.maximum(end[self.home], 1) for leave, end in zip(node["leave"], self.ends))
+            gain = np.where(node["fits"].any(1), over[self.home]-left, 0)
+            if gain.max() <= 1e-12:
+                return None
+            enough = np.flatnonzero((gain > 1e-12) & (left == 0))      # The smallest that is enough, or else the one that helps most.
+            i = int(enough[size[enough].argmin()] if len(enough) else gain.argmax())
+            share = np.max([come[i]/np.maximum(top, 1) for come, (_, _, _, _, top, *_) in zip(node["come"], self.rows)], axis=0)
+            to = [h for h in np.lexsort((-share, late)).tolist() if node["fits"][i, h] and state.problem(self.vms[i], self.hosts[h]) is None]
+            if not to:
+                node["fits"][i] = False
+                continue
+            state.put(self.vms[i], self.hosts[to[0]])
+            steps.append(dict(vm=self.vms[i], to=self.hosts[to[0]]))
+            node = self.grow(node, i, to[0])
 
     def exchanges(self, node, h, g, steps):
         """Score of trading a VM of host h, which goes first, for one of g. (VMs of h, VMs of g, scores with prices, the same with a part that favors even hosts).

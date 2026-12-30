@@ -10,6 +10,7 @@ from collections import Counter
 from fractions import Fraction
 from pathlib import Path
 from random import Random
+from unittest.mock import patch
 
 from isc_placement import Model, State, check
 from isc_placement.series import at_steps, check_series, propose_series
@@ -107,6 +108,89 @@ class Full(unittest.TestCase):
         self.assertGreater(len(seen), 2, seen)
         by_target = headroom(s)["resources"]["cpu"]
         self.assertEqual(Fraction(by_target["limit"]), Fraction(7, 10)*sum(x["cpu"] for x in s["hosts"].values()))
+
+    def test_hosts_that_cannot_reach_it(self):
+        """VMs that may not leave can be over the limit alone. That is reported, and the rest is sized around it. All against the figures themselves."""
+        from isc_placement.several import headroom
+        g, seen = Random(7), Counter()
+        for i in range(25):
+            s = site(g, hosts=3, each=3, room=(3,))
+            hot = g.choice(sorted(s["hosts"]))
+            for v, x in s["vms"].items():
+                if x["current"] == hot and g.random() < .7:
+                    x["eligible"] = [hot]
+            limit = g.choice([8, 10, 12])
+            # With idle set, the search finds nothing in time, so only the quick try is left.
+            idle = i % 2
+            with patch("isc_placement.series.propose_series", **(dict(return_value=dict(status="unknown")) if idle else dict(new=propose_series))):
+                r = headroom(s, dict(cpu=limit), dict(capacity=dict(cpu=20, ram=64), limits=dict(cpu=limit)), most=5, seconds=10)
+            stays = {h: max(sum(x["demand"]["cpu"][t] for x in s["vms"].values() if x["current"] == h and len(x.get("eligible", s["hosts"])) == 1) for t in range(3)) for h in s["hosts"]}
+            want = {h: x-limit for h, x in stays.items() if x > limit}
+            self.assertEqual({h: Fraction(x["cpu"]["over"]) for h, x in r.get("cannot_reach", {}).items()}, want)
+            seen["held"] += bool(want)
+            tops = {h: max(limit, x) for h, x in stays.items()}
+            total = max(sum(x["demand"]["cpu"][t] for x in s["vms"].values()) for t in range(3))
+            self.assertEqual(Fraction(r["resources"]["cpu"]["must_leave"]), max(0, total-sum(tops.values())))
+            seen[idle, r["status"]] += 1
+            if r["status"] == "feasible":
+                self.assertLessEqual(r["at_least"], r["new_hosts"])
+                seen["open"] += not r["proven"]
+                for h in {*r["plan"]["assign"].values()}:
+                    top = max(sum(s["vms"][v]["demand"]["cpu"][t] for v, x in r["plan"]["assign"].items() if x == h) for t in range(3))
+                    self.assertLessEqual(top, tops.get(h, limit))
+        self.assertGreater(min(seen["held"], seen[0, "feasible"], seen[1, "feasible"]), 5, seen)
+
+    def test_staying_with_a_bound(self):
+        """If nothing better is found in time, staying is the plan, with a bound that no plan beats."""
+        g, seen = Random(9), Counter()
+        for i in range(10):
+            s = site(g, hosts=4, each=4, room=(1, 2, 4))
+            with patch("isc_placement.series.quick", return_value=[], create=True), patch("isc_placement.quick.quick", return_value=[]):
+                runs = [propose_series(s, x, executable=True) for x in (.15, .5)]
+            best = propose_series(s, 4, executable=True)
+            for r in runs:
+                self.assertIn("plan", r)
+                check_series(s, r["plan"])
+                row = next(iter(r.get("objectives", ())), None)
+                if row and row["at_least"] is not None:
+                    seen["bound"] += 1
+                    self.assertLessEqual(Fraction(row["at_least"]), Fraction(best["receipt"]["balance"]["value"]))
+                    self.assertEqual(row["value"], r["receipt"]["balance"]["value"])
+                seen["stay"] += not r["receipt"]["moves"] and not r["proven_optimal"]
+        self.assertGreater(seen["bound"], 5, seen)
+
+    def test_no_layout_beats_the_bound(self):
+        """Every layout of small sites, with up to so many moves, capacities that differ, other resources and pinned VMs."""
+        from isc_placement.balance import least
+        g, seen = Random(4), Counter()
+        for i in range(120):
+            hs, steps = ["a", "b", "c"], g.choice([0, 2])
+            amount = lambda: [g.randint(1, 9) for _ in range(steps)] if steps else g.randint(1, 9)
+            vms = {f"v{k}": dict(service=f"v{k}", demand=dict(cpu=amount(), ram=g.randint(1, 5)), current=g.choice(hs[:2])) for k in range(5)}
+            for x in vms.values():
+                if g.random() < .2:
+                    x["eligible"] = [x["current"]]
+                if g.random() < .2:
+                    x["move_cost"] = 3
+            goal = dict(cpu=dict(target=g.choice(["0.3", "0.5", "0.7"]), weight=g.choice([1, 2])))
+            if g.random() < .5:
+                goal["ram"] = {}
+            s = dict(hosts={h: dict(cpu=g.choice([20, 30, 40]), ram=g.choice([15, 25])) for h in hs}, vms=vms, existing_violations="no_worse",
+                     objective=dict(balance=goal, min_gain=g.choice(["0", "0.01", "0.1"])))
+            if g.random() < .7:
+                s["max_moves"] = g.randint(0, 3)
+            tape = Tape(s) if steps else None
+            low, best = least(tape.m if tape else Model(s), tape), None
+            for to in itertools.product(*(x.get("eligible", hs) for x in vms.values())):
+                try:
+                    x = Fraction((check_series if steps else check)(s, dict(assign=dict(zip(vms, to)), retired=[]))["balance"]["value"])
+                except ValueError:
+                    continue
+                best = x if best is None else min(best, x)
+            if best is not None:
+                self.assertLessEqual(low, best)
+                seen["equal" if low == best else "close" if low > best*Fraction(4, 5) else "far"] += 1
+        self.assertGreater(seen["equal"], 10, seen)
 
     def test_command(self):
         with tempfile.TemporaryDirectory() as d:

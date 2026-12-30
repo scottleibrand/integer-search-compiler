@@ -212,7 +212,8 @@ class Balance(unittest.TestCase):
             self.assertIn("ran out", r["reason"])
             with patch("isc_placement.solve.Descent.run"), patch("isc_placement.solve.quick", return_value=[]):
                 r = propose(s, 1, executable=True)
-        self.assertEqual((r["status"], r["unchanged"]["receipt"]["moves"]), ("unknown", 0))
+        self.assertEqual((r["status"], r["receipt"]["moves"], r["proven_optimal"]), ("feasible", 0, False))
+        self.assertIn("change nothing", r["reason"])
 
     @unittest.skipUnless(HAS_SOLVER, "requires solve extra")
     def test_with_order_and_failures(self):

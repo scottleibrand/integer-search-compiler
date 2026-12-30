@@ -90,6 +90,80 @@ def report(m, before, after, cost):
                 resources={k: dict(start=first[k], end=last[k]) for k in first})
 
 
+def least(m, tape=None):
+    """A score, prices of moves included, that no plan gets below, or None if this has no form for the goal.
+
+    With n moves the hosts can lose n VMs in all, and each lowers the share of its host by at most what it uses there. For n moves the fullest host is brought
+    down first, and the excess over the target by the largest VMs. What VMs add elsewhere is left out, but for the total, which has to go somewhere.
+    """
+    if m.optional or m.retire or m.pools:
+        return None
+    back = {name: r for r, name in tape.names.items()} if tape else {}
+
+    def start(h, r):
+        return tape.start[h, back[r]] if r in back else [m.start[h][r]]
+
+    def size(h, r):
+        return tape.cap[h, back[r]] if r in back else m.capacity[h][r]
+
+    def leaves(v, r):
+        return max(tape.freed(v, back[r])) if r in back else m.demand[v][r]*(1-m.keep[r])
+    free = [v for v in m.vms if any(h != m.current[v] for h in m.reach[v])]
+    n = len(free) if m.max_moves is None else min(m.max_moves, len(free))
+    scores, cost = [], Fraction(0)
+    for c in [0, *sorted(m.cost[v] for v in free)[:n]]:
+        cost += c
+        scores.append(m.min_gain*cost)
+    for aim in m.balance.values():
+        if aim.guest:
+            continue        # At least 0.
+        now = {h: max((Fraction(max(start(h, r)))/size(h, r) for r in aim.of if size(h, r)), default=Fraction(0)) for h in m.hosts}
+        parts = {h: [] for h in m.hosts}
+        for v in free:
+            h = m.current[v]
+            parts[h].append(max((Fraction(leaves(v, r))/size(h, r) for r in aim.of if size(h, r)), default=Fraction(0)))
+        base, rest = Fraction(0), Fraction(0)       # What the total load needs, however well it is spread.
+        for r in aim.of:
+            sizes = [size(h, r) for h in m.hosts]
+            if all(sizes):
+                total, room = max(map(sum, zip(*(start(h, r) for h in m.hosts)))), sum(sizes)
+                base = max(base, Fraction(total)/room)
+                rest = max(rest, (total-aim.target*room)/max(sizes)) if aim.target is not None else rest
+        cuts = []       # How much each VM can take off the excess. They get smaller on each host, so the largest of all are best.
+        for h, xs in parts.items():
+            xs.sort(reverse=True)
+            over = max(Fraction(0), now[h]-aim.target) if aim.target is not None else Fraction(0)
+            for x in xs:
+                cuts.append(min(x, over))
+                over -= cuts[-1]
+        cuts.sort(reverse=True)
+        over = sum((x-aim.target for x in now.values() if x > aim.target), Fraction(0)) if aim.target is not None else Fraction(0)
+        later = {h: iter(xs) for h, xs in parts.items()}
+        for i in range(n+1):
+            scores[i] += aim.weight*(max(base, *now.values())+max(rest, over))
+            if i < n:
+                over -= cuts[i]
+                h = max(now, key=now.get)
+                x = next(later[h], None)
+                if x is not None:       # Else the fullest host can get no lower.
+                    now[h] = max(Fraction(0), now[h]-x)
+    return min(scores)
+
+
+def bounded(m, result, floor, tape=None):
+    """The result with this bound on the score, or the one from least() if that is better."""
+    rows = [dict(x) for x in result.get("objectives", ())] or [dict(name="balance", value=result["receipt"]["balance"]["value"], at_least=None, proven=False)]
+    if rows[0]["name"] != "balance" or rows[0]["proven"]:
+        return result
+    known = [x for x in (floor, rows[0]["at_least"], least(m, tape)) if x is not None]
+    if not known:
+        return result
+    value = Fraction(rows[0]["value"])
+    low = min(value, max(map(Fraction, known)))
+    rows[0].update(at_least=str(low), proven=low == value)
+    return result | dict(objectives=rows)
+
+
 class Descent:
     """Final loads of a plan in the solver's units, while VMs move one or two at a time."""
 

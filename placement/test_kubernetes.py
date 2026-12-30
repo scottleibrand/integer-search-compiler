@@ -223,11 +223,78 @@ class Audit(unittest.TestCase):
         self.assertEqual((big["why"], len(big["moves"]), big["then"]), ("other pods have to move first", 1, "b"))
         self.assertEqual((row["pinned"], row["others"]["verdict"], row["others"]["order"], row["others"]["pods"]), (["d/osd"], "fits", "any", 1))
         t = k8s.text(r)
-        self.assertIn("d/big requests 3 CPU, and the most free on one node is 2.5 CPU (closest is b with 2.5 CPU): other pods have to move first (1)). The other 1: fits in any order", t)
+        self.assertIn("d/big requests 3 CPU, and the most free on one node is 2.5 CPU (closest is b with 2.5 CPU): other pods have to move first (1, and no fewer do)). The other 1: fits in any order", t)
         self.assertIn("a: d/osd", t)
         data["pods"][1]["spec"]["containers"][0]["resources"]["requests"]["cpu"] = "3900m"
         data["nodes"][1]["status"]["allocatable"]["cpu"] = data["nodes"][2]["status"]["allocatable"]["cpu"] = "3500m"
         self.assertIn("more than any other node", [x for x in k8s.audit(data)["room"] if x["name"] == "a"][0]["too_big"][0]["why"])
+
+    def test_fewest_moves(self):
+        """No plan has fewer moves than the bound, among all ways to place the pods. The solver agrees, and the plans make room."""
+        from itertools import product
+        g, seen = Random(5), Counter()
+        for i in range(250):
+            hs, tight = ["a", "b", "c", "d"], g.random() < .5
+            pods = [pod("big", "a", cpu=str(g.choice([2, 3])))]+[pod(f"p{h}{k}", h, cpu=g.choice(["500m", "1", "1500m"])) for h in "bcd" for k in range(g.randint(1, 3+tight))]
+            data = cluster([node(h) for h in hs], pods)
+            use = {h: sum(Fraction(
+                {"500m": "0.5", "1500m": "1.5"}.get(x := p["spec"]["containers"][0]["resources"]["requests"]["cpu"], x)) for p in pods if p["spec"]["nodeName"] == h) for h in hs}
+            if max(use.values()) > 4:
+                continue
+            c = k8s.Cluster(data)
+            c.rules()
+            gone = c.board.lose(["a"])
+            if c.board.mask("d/big").any():
+                continue
+            least, found = k8s.fewest(c, "d/big"), k8s.shift(c, "d/big", 9)
+            c.board.back(gone)
+            names, need = [p["metadata"]["name"] for p in pods[1:]], [c.need["d/"+p["metadata"]["name"]]["cpu"] for p in pods]
+            was, best = [p["spec"]["nodeName"] for p in pods[1:]], None
+            for to in product("bcd", repeat=len(names)) if len(names) < 9 else ():
+                n = sum(x != y for x, y in zip(was, to))
+                if (best is None or n < best) and all(sum(x for x, y in zip(need[1:], to) if y == h) <= 4000 for h in "bcd") and any(
+                        sum(x for x, y in zip(need[1:], to) if y == h)+need[0] <= 4000 for h in "bcd"):
+                    best = n
+            if len(names) >= 9:
+                continue
+            r = k8s.make_room(c, "d/big", ["a"], 5)
+            if best is None:
+                self.assertTrue(r["verdict"] == "full" and not found)
+            else:
+                self.assertLessEqual(least, best)
+                self.assertTrue(r["verdict"] == "no_order" or len(r["steps"]) >= best, r)
+                if found:
+                    self.assertGreaterEqual(len(found[0]), best)
+            seen[best] += 1
+        self.assertGreater(sum(seen.values()), 20, seen)
+        self.assertGreater(len(seen), 2, seen)
+
+    def test_many_moves(self):
+        """Six pods have to leave, which is more than were tried before. The report says so, and that the room is for one pod."""
+        data = cluster([node(h) for h in "abc"], [pod("big", "a", cpu="3500m")]+[pod(f"p{k}", "b", cpu="500m") for k in range(7)]+[pod("q", "c", cpu="800m")])
+        row, = [x for x in k8s.audit(data)["room"] if x["name"] == "a"]
+        big, = row["too_big"]
+        self.assertEqual((len(big["moves"]), big["moves_at_least"]), (2, 2))       # One from b to c, and then q to b.
+        for p in data["pods"]:
+            if p["metadata"]["name"] == "q":
+                p["spec"]["containers"][0]["resources"]["requests"]["cpu"] = "1"
+                p["metadata"]["ownerReferences"] = [dict(kind="DaemonSet", name="q", controller=True)]
+        r = k8s.audit(data)
+        big, = [x for x in r["room"] if x["name"] == "a"][0]["too_big"]
+        self.assertEqual((len(big["moves"]), big["moves_at_least"], big["then"]), (6, 6, "b"))
+        self.assertIn("(6, and no fewer do)", k8s.text(r))
+        self.assertIn("room for that one pod", k8s.text(r))
+        for p in data["pods"][1:8]:
+            p["metadata"]["ownerReferences"] = [dict(kind="DaemonSet", name="q", controller=True)]
+        big, = [x for x in k8s.audit(data)["room"] if x["name"] == "a"][0]["too_big"]
+        self.assertIn("not even without all the pods that can move", big["why"])
+
+    def test_budget_lines(self):
+        x = dict(app="x")
+        data = cluster([node(h) for h in "abc"], [pod(f"x{h}", h, labels=x) for h in "abc"], [budget("b", x, 3, 3, 3)])
+        t = k8s.text(k8s.audit(data))
+        self.assertIn("budget d/b: 3 ready, 3 required. 2 ready without any one of node a, node b, node c\n", t)
+        self.assertEqual(t.count("budget d/b"), 2)      # The other is about maintenance.
 
     def test_same_failure_once(self):
         zone = lambda h: {"topology.kubernetes.io/zone": h}

@@ -93,7 +93,7 @@ write it from the JSON, including defaults and priority weights. Not covered by 
 where the search finds no script (for one, some peaks over changed hosts when a pool shares in two
 ways and a member declares no demand), the effect of soft limits on claims about all plans, swaps when no direct
 order exists, that two or more extra moves are the fewest, that as few nights as possible need another after them, or the fewest nights where
-time alone does not decide it, that no plan has a better balance, that a snapshot describes a Proxmox or OpenStack cluster faithfully, anything in the Kubernetes audit but what `prove` prints, that no VM can move at all (`takers`), how much load `--headroom` says has to go, the relative-increase tie break of `--explain`, callbacks, and the
+time alone does not decide it, that no plan has a better balance (nor the bound `at_least` on it), that a snapshot describes a Proxmox or OpenStack cluster faithfully, anything in the Kubernetes audit but what `prove` prints, that no VM can move at all (`takers`), how much load `--headroom` says has to go and its bound on new hosts, the relative-increase tie break of `--explain`, callbacks, and the
 destination elimination in [certify](placement/isc_placement/certify.py). For [time series](placement/README.md#loads-that-vary-over-time),
 Python also turns each time step into a resource and `host_load` into load that stays, and one Lean file covers only its
 own time steps. Those rely on CP-SAT or Python

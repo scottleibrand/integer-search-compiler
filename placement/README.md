@@ -140,8 +140,8 @@ The two extra files are optional, and the report says what it could not check wi
 
 | Part | What it finds |
 |---|---|
-| One failure takes out too much | a node, physical host or zone with all replicas of a workload, most members of a StatefulSet, static pod or the control plane, or more than a disruption budget allows. Where a node is also a host or zone of its own, it is listed once |
-| No room for the pods of a lost host | whether they have room elsewhere by their requests, if all others stay. A pod that fits nowhere even alone is named, with its request, the most that is free on a node, and whether moving up to four others would help. The rest is judged without it |
+| One failure takes out too much | a node, physical host or zone with all replicas of a workload, most members of a StatefulSet, static pod or the control plane, or more than a disruption budget allows. Where a node is also a host or zone of its own, it is listed once. A budget has one line with all failures that break it |
+| No room for the pods of a lost host | whether they have room elsewhere by their requests, if all others stay. A pod that fits nowhere even alone is named, with its request, the most that is free on a node, and the moves of others that would make room, with a lower bound on how many it takes. Those make room for that one pod, before the other lost pods are placed. Up to 400,000 pods times nodes, the solver looks on in the time that is left. The rest is judged without it |
 | Pinned pods | those that may run on no node but the ones that fail, such as a storage daemon with a `nodeSelector` for its node. They are listed once, and the rest is judged without them |
 | Room, but the scheduler may miss it | an order in which some lost pods get stuck, or pods for which there is no proof that this cannot happen |
 | Maintenance is blocked | budgets that never allow an eviction, or not now, with the ready and required pods, and pods with two budgets. A pod can be not ready on purpose, such as at its limit of connections, so this need not be an outage |
@@ -162,7 +162,7 @@ claims for devices. Pods without a controller, static pods and those of a Daemon
 Preferences, priorities and preemption are ignored.
 
 **Large clusters.** With 1,000 nodes, 30,000 pods and 500 physical hosts, all made up, the audit without usage took about 25 seconds. From 400,000 pods times nodes on, the solver no longer gets
-the whole cluster. Pending pods and hot nodes then get an answer from up to four or any number of single moves, or "undecided". Usage files get large, so use `--step 3600` for more than about 5,000 pods.
+the whole cluster. Pending pods and hot nodes then get an answer from single moves alone, or "undecided". Usage files get large, so use `--step 3600` for more than about 5,000 pods.
 
 **Pods that were replaced.** A new version gives the pods of a Deployment new names. The history of an old pod counts for a pod of the same workload that has no data for that time, one for one.
 So past load is on the nodes of today's pods. The report says how many old pods were used and how many no pod took over from.
@@ -567,7 +567,9 @@ Without `limits`, the targets of the balance count, as a share of the `capacity`
 * `must_leave` is the load of all hosts together less all limits together, at the worst time step. No plan can do with less.
 * `if_nothing_moves` adds up how far each host is over at its own worst step. If that much leaves the right hosts, none of the others has to move.
 * With `host`, `new_hosts` is how many of those are enough, with the plan. `at_least` is a proven lower bound, and `proven` says whether the two are equal. The moves have to keep every limit on the way.
-  VMs that may go to more than one host may use the new ones.
+  VMs that may go to more than one host may use the new ones. If time runs out, `new_hosts` may be more than needed, and the answer is between the two.
+* `cannot_reach` lists hosts where the VMs that may not leave (`eligible` names one host) are over the limit alone, and by how much. Such a host only has to get down to those VMs. All other numbers are for the rest,
+  so the amount in `over` comes on top.
 
 In Python it is `headroom(snapshot, limits, host)` in `isc_placement.several`.
 
@@ -776,7 +778,7 @@ hosts with two resources and 40 capped services:
 | feasible | A witness passed the independent Python check. Solver status and bounds are advisory. OPTIMAL covers every goal, up to rounding if `peak_exact` is false. |
 | infeasible | No plan exists, shown without trusting CP-SAT. `shortage` names a pool of VMs that even the largest possible capacities or service slots cannot hold. Otherwise `certificate` holds a [case split](#when-no-plan-exists), [independent evidence](#independent-bounds-and-certificates), a [weighted host count](#weighted-host-count-certificates) or, with `executable`, `no_direct_order`: plans exist, but none has a direct order. |
 | infeasible_unverified | CP-SAT proved that no plan exists, but none of the independent checks could confirm it. `reason` is "no executable order" if plans exist and the solver found no direct order for any. |
-| unknown | Time ran out before an answer, as `reason` says. Try longer. If optional VMs are left out and the search found nothing better than changing nothing, that is not reported as a plan. It is in `unchanged` instead, with its receipt. |
+| unknown | Time ran out before an answer, as `reason` says. Try longer. If optional VMs are left out and the search found nothing better than changing nothing, that is not reported as a plan. It is in `unchanged` instead, with its receipt. With a balance and a place for every VM, it is a plan with no moves, with status `feasible` and `proven_optimal` false. `objectives` then has the best score that is not ruled out as `at_least`. |
 
 The shortage scan checks the full online pool and each distinct eligibility
 list. It misses some combinations and does not claim a smallest relaxation.

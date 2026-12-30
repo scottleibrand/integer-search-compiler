@@ -170,10 +170,10 @@ class Quick(unittest.TestCase):
                         "isc_placement.quick.Quick.run", **(dict(return_value=[]) if idle else dict(new=Quick.run))):
                     c, r = propose_curve(s, .6, 3, executable=True), propose_series(s, .3, executable=True)
                 self.assertTrue(c["curve"])
-                for plan in [x["plan"] for x in c["curve"]]+[r["plan"] if "plan" in r else r["unchanged"]["plan"]]:
+                for plan in [x["plan"] for x in c["curve"]]+[r["plan"]]:
                     self.assertEqual(plan["assign"].keys(), s["vms"].keys())
-                seen[r["status"]] += 1
-        self.assertTrue(seen["unknown"] and seen["feasible"], seen)
+                seen["moves" if r["receipt"]["moves"] else "stays"] += 1
+        self.assertTrue(seen["moves"] and seen["stays"], seen)
 
     def test_accept(self):
         """Every plan that comes back was accepted, the quick ones and shortened ones too, and quick ones are still used."""

@@ -216,26 +216,31 @@ def new_hosts(snapshot, requests, host, most=20, seconds=60, **options):
     return out | dict(seconds=round(monotonic()-began, 3))
 
 
-def _fewest(run, part, low, most, until, blocked, options):
-    """The fewest new hosts, from `low` on: (at least, enough or None, its row, why one less is not enough)."""
-    n, high, best, hard = low, None, None, []
-    while n <= most and monotonic() < until and high is None:
-        found = run(part(n), (until-monotonic())/3, executable=True, **options)
-        if "plan" in found:
-            high, best = n, _row(found)
-        elif found["status"].startswith("infeasible"):
-            low, blocked, hard = n+1, found, []
-        else:
-            hard.append(n)
-        n += 1
-    while high is not None and hard and monotonic() < until:      # Whether one of those that were too hard works after all.
-        n = hard.pop()
-        found = run(part(n), (until-monotonic())/(len(hard)+1), executable=True, **options)
+def _fewest(run, part, low, most, until, blocked, options, known=None):
+    """The fewest new hosts, from `low` on: (at least, enough or None, its row, why one less is not enough). known is a (number that is enough, its row)."""
+    n, wide, (high, best) = low, 1, known or (None, None)
+
+    def attempt(n, share):
+        nonlocal low, high, best, blocked
+        found = run(part(n), (until-monotonic())*share, executable=True, **options)
         if "plan" in found:
             high, best = n, _row(found)
         elif found["status"].startswith("infeasible"):
             low, blocked = n+1, found
+        else:
+            return False
+        return True
+    while n <= most and monotonic() < until and (high is None or n < high):
+        if attempt(n, 1/3):
+            n = low
+        elif high is not None or n == most:
             break
+        else:       # With more hosts it is easier to find a plan.
+            n, wide = min(most, n+wide), wide*2
+    n = high-1 if high is not None else low-1
+    while n >= low and monotonic() < until:     # Whether fewer do, among them those that were too hard.
+        attempt(n, 1/(n-low+1))
+        n -= 1
     return low, high, best, blocked
 
 
@@ -281,7 +286,8 @@ def headroom(snapshot, limits=None, host=None, most=20, seconds=60, **options):
     limits is {resource: amount, or {host: amount}}. Without it, the targets of the balance count. For each resource, `resources` has the load of all hosts
     at the time step where it is worst, and what `must_leave` at least, however well the rest is spread. `if_nothing_moves` is how far each host is over at
     its own worst step, added up. The truth is between the two. With the `capacity` of a new host, and what it can hold at most in `limits`, the search
-    also finds how many new hosts are enough, and the moves. VMs that may go to more than one host may go to the new ones too.
+    also finds how many new hosts are enough, and the moves. A host whose VMs that may not leave are over the limit is in `cannot_reach`. It only has to get
+    down to those, and the numbers are for the rest. If time runs out, new_hosts can be more than needed, and at_least is proven. VMs that may go to more than one host may go to the new ones too.
     """
     from math import ceil
 
@@ -304,7 +310,18 @@ def headroom(snapshot, limits=None, host=None, most=20, seconds=60, **options):
     else:
         require(type(limits) is dict and limits and all(r in names or r in m.resources for r in limits), "limits is {resource: amount, or {host: amount}}")
         limits = {r: {h: number(x[h] if type(x) is dict else x) for h in m.hosts} for r, x in limits.items()}
-    rows, low = {}, 0
+    rows, low, held = {}, 0, {}
+    here = {h: [v for v, x in snapshot["vms"].items() if x.get("current") == h and len(x.get("eligible", (0, 0))) > 1] for h in m.hosts}      # They may leave.
+    for r, row in limits.items():
+        for h in m.hosts:
+            if r in names:
+                gone = [tape.freed(v, r) for v in here[h]]
+                stays = Fraction(max(x-sum(xs) for x, *xs in zip(tape.start[h, r], *gone)), tape.unit[r])
+            else:
+                stays = m.start[h][r]-sum((m.demand[v][r]*(1-m.keep[r]) for v in here[h]), Fraction(0))
+            if stays > row[h]:
+                held.setdefault(h, {})[r] = dict(stays=str(stays), limit=str(row[h]), over=str(stays-row[h]))
+                row[h] = stays      # As low as it can get. The rest is sized around that.
     for r, most_ in limits.items():
         load = {h: [Fraction(x, tape.unit[r]) for x in tape.start[h, r]] if r in names else [m.start[h][r]] for h in m.hosts}
         total, limit = [sum(xs) for xs in zip(*load.values())], sum(most_.values())
@@ -312,7 +329,7 @@ def headroom(snapshot, limits=None, host=None, most=20, seconds=60, **options):
         over = {h: max(xs)-most_[h] for h, xs in load.items() if max(xs) > most_[h]}
         rows[r] = dict(load=str(total[t]), limit=str(limit), must_leave=str(max(0, total[t]-limit)), if_nothing_moves=str(sum(over.values(), Fraction(0))), hosts_over=len(over)) | (
             dict(time_step=t) if r in names else {})
-    out = dict(snapshot_sha256=digest(snapshot), hosts=len(m.hosts), resources=rows)
+    out = dict(snapshot_sha256=digest(snapshot), hosts=len(m.hosts), resources=rows) | (dict(cannot_reach=held) if held else {})
     if host is None:
         return out | dict(seconds=round(monotonic()-began, 3))
     require(type(host) is dict and host.keys() == {"capacity", "limits"} and type(host["limits"]) is dict and host["limits"].keys() == limits.keys(), "host takes capacity, and limits for the same resources")
@@ -323,11 +340,48 @@ def headroom(snapshot, limits=None, host=None, most=20, seconds=60, **options):
 
     def part(n):
         return _roomier(snapshot, m, tape, limits, host, n)
-    low, high, best, _ = _fewest(propose_series if series else propose, part, low, most, until, None, options)
+    run, known = propose_series if series else propose, None
+    if not options.get("accept"):
+        known = _relieved(part, snapshot["hosts"], most)
+    low, high, best, _ = _fewest(run, part, low, most, until, None, options, known)
+    if known and best is known[1] and best["moves"] and monotonic() < until:       # Fewer moves may do.
+        found = run(part(high), (until-monotonic())/3, executable=True, _start={k: best["plan"][k] for k in ("assign", "retired", "steps")}, **options)
+        if "plan" in found:
+            best = min(_row(found), best, key=lambda x: Fraction(x["cost"]))
     out |= dict(at_least=low, proven=high == low, status="feasible" if high is not None else "infeasible" if low > most else "unknown")
     if high is None:
         out["reason"] = f"{most} new hosts are not enough" if low > most else "time ran out"
     return out | (dict(new_hosts=high) | best if high is not None else {}) | dict(seconds=round(monotonic()-began, 3))
+
+
+def _relieved(part, hosts, most):
+    """(A number of new hosts that is enough, its row) from one quick try, or None."""
+    from .quick import Quick
+    from .series import bare, check_series, settle, timed
+    from .tape import Tape
+
+    def attempt(n):
+        s = part(n)
+        tape = Tape(s) if timed(s) else None
+        if tape and not tape.supported:
+            return None
+        q = Quick(tape.m if tape else Model(s), tape)
+        plan = q.relieve(s["hosts"].keys()-hosts.keys()) if q.ok else None
+        if not plan:
+            return None
+        try:
+            plan = settle(s, bare(s, plan), tape, float("inf")) if tape else plan
+            return plan, (check_series if tape else check)(s, plan)
+        except ValueError:
+            return None
+    found, n = attempt(most), most
+    while found:
+        used = len(set(found[0]["assign"].values())-hosts.keys())
+        best = n, _row(dict(plan=found[0], receipt=found[1]))
+        if used >= n:
+            return best
+        found, n = attempt(used), used
+    return best if n < most else None
 
 
 def _roomier(snapshot, m, tape, limits, host, n):

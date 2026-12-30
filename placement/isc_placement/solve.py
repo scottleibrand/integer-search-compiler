@@ -1988,6 +1988,9 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
         result["stopped"] = "time limit"
     result["seconds"].update(receipt=monotonic()-searched, total=monotonic()-entered)
     result["seconds"] = {k: round(x, 3) for k, x in result["seconds"].items()}
+    if not _brief and m.balance and "receipt" in result:
+        from .balance import bounded
+        result = bounded(m, result, None)
     return result if _brief else plainly(whole, result)
 
 
@@ -2001,6 +2004,8 @@ def plainly(snapshot, result):
         return result | dict(reason="every VM has a place, but time ran out before this was shown to be the best plan")
     if receipt["moves"] or receipt.get("steps") or any(snapshot["vms"].get(v, dict(current=True)).get("current") is None for v in result["plan"]["assign"]):
         return result | dict(reason="time ran out, so a better plan may exist")
+    if even and not receipt.get("unplaced"):
+        return result | dict(reason="time ran out before the search found a better plan than to change nothing. That breaks no rule, and `objectives` has the best score that any plan could still reach")
     gone = ("plan", "receipt", "objectives", "proven_optimal", "solver_bounds", "blocked")
     return {k: x for k, x in result.items() if k not in gone} | dict(
         status="unknown", unchanged=dict(plan=result["plan"], receipt=receipt),

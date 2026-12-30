@@ -396,6 +396,7 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
                 still = by_step(still, {label(r, t, n): (r, t) for r in series for t in seen})
             return still | extra | dict(seconds=dict(total=round(monotonic()-entered, 3)))
 
+    floor = None        # No plan has a lower score. Time steps that were left out can only raise it.
     noted = None        # What the search last said about a layout without an order.
     best, good, weight, checked, late, done = None, None, Search(m, 1).weight, 0, False, False
     try:
@@ -437,18 +438,24 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
             if not done:
                 result["stopped"] = "time limit"
             result["plans_checked"] = checked
+        if m.balance and "receipt" in result:
+            from .balance import bounded
+            result = bounded(m, result, floor, tape)
         if noted and result["status"] == "unknown":
             result["fits_without_order"] = noted
         names = {label(r, t, n): (r, t) for r in series for t in used}
         return by_step(plainly(snapshot, result), names)
 
     def search(share):
-        nonlocal noted
+        nonlocal noted, floor
         found = propose(at_steps(snapshot, used), max(0, share), _start=whole(snapshot, good) if good else None, _brief=True, **options)
         for k, x in found.pop("seconds", {}).items():
             if k != "total":
                 spent[k] += x
         noted = found.get("fits_without_order", noted)
+        first = next(iter(found.get("objectives", ())), {})
+        if first.get("name") == "balance" and first["at_least"] is not None:
+            floor = max(floor or 0, Fraction(first["at_least"]))
         slow["solver_overruns"] += found.pop("solver_overruns", 0)
         return found
     ordered = options.get("executable") or options.get("extra_moves")
