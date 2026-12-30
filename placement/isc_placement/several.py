@@ -309,7 +309,7 @@ def headroom(snapshot, limits=None, host=None, most=20, seconds=60, **options):
         require(limits, "no limits, and the balance has no target")
     else:
         require(type(limits) is dict and limits and all(r in names or r in m.resources for r in limits), "limits is {resource: amount, or {host: amount}}")
-        limits = {r: {h: number(x[h] if type(x) is dict else x) for h in m.hosts} for r, x in limits.items()}
+        limits = {r: {h: number(x[h] if type(x) is dict else x, "limits", r, h) for h in m.hosts} for r, x in limits.items()}
     rows, low, held = {}, 0, {}
     here = {h: [v for v, x in snapshot["vms"].items() if x.get("current") == h and len(x.get("eligible", (0, 0))) > 1] for h in m.hosts}      # They may leave.
     for r, row in limits.items():
@@ -333,7 +333,7 @@ def headroom(snapshot, limits=None, host=None, most=20, seconds=60, **options):
     if host is None:
         return out | dict(seconds=round(monotonic()-began, 3))
     require(type(host) is dict and host.keys() == {"capacity", "limits"} and type(host["limits"]) is dict and host["limits"].keys() == limits.keys(), "host takes capacity, and limits for the same resources")
-    own = {r: number(x) for r, x in host["limits"].items()}
+    own = {r: number(x, "host", "limits", r) for r, x in host["limits"].items()}
     require(all(x > 0 for x in own.values()), "a new host needs a limit above 0")
     low = max(ceil(Fraction(row["must_leave"])/own[r]) for r, row in rows.items())
     out["at_least_by_total"] = low

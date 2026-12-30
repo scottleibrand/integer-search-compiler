@@ -39,7 +39,7 @@ class Reaction:
         limits = spec.get("limits", {})
         require(type(limits) is dict and all(h in m.capacity and type(row) is dict and set(row) <= set(m.resources)
                                              for h, row in limits.items()), "invalid limits in host_failure")
-        self.limits = {h: {r: number(limits.get(h, {}).get(r, x)) if r in limits.get(h, {}) else x for r, x in row.items()}
+        self.limits = {h: {r: number(limits[h][r], "host_failure", "limits", h, r) if r in limits.get(h, {}) else x for r, x in row.items()}
                        for h, row in m.capacity.items()}
         require(not m.pools, "host_failure does not support pools")
 

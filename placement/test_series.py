@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 
-from isc_placement import check
+from isc_placement import Model, check
 from isc_placement.proof import replay
 from isc_placement.series import at_steps, broken, check_series, nightly_series, other, overcounted, replays, timed, whole
 from test_moves import go
@@ -155,6 +155,34 @@ class Series(unittest.TestCase):
         s = SCAN | dict(hosts=dict(a=dict(cpu=81), b=dict(cpu=70)))
         r = nightly_series(s, PLAN, dict(minutes=16, window=16))
         self.assertEqual((r["status"], len(r["nights"])), ("feasible", 1))      # Placing a new VM takes no time.
+
+    def test_bad_values_are_named(self):
+        """A refused value comes with its host or VM, resource and time step, wherever the snapshot is read first."""
+        from isc_placement.curve import propose_curve
+        from isc_placement.tape import Tape
+        goal = dict(objective=dict(balance=dict(cpu={}), min_gain=0))
+        s = SCAN | goal | dict(host_load=dict(a=dict(cpu=[62, 80, -61])), vms=dict(scan=on("a", [9, 1.5, 2])))
+        reads = [Tape, at_steps, lambda s: check_series(s, dict(assign=dict(scan="a"), retired=[]))]
+        if HAS_SOLVER:
+            reads.append(lambda s: propose_curve(s, 1, 1))
+        for read in reads:
+            with self.assertRaises(ValueError) as e:
+                read(s)
+            self.assertIn("host_load: a: cpu: time step 2 of 3: -61", str(e.exception))
+        with self.assertRaises(ValueError) as e:
+            Tape(s)
+        self.assertIn("bad values: 2.", str(e.exception))
+        self.assertIn("vms: scan: cpu: time step 1 of 3: 1.5", str(e.exception))
+        with self.assertRaisesRegex(ValueError, "and 5 more"):
+            Tape(s | dict(host_load={}, vms=dict(scan=on("a", ["-0.1"]*15))))
+        with self.assertRaisesRegex(ValueError, "objective: min_gain: -1 is not allowed"):       # The series are fine.
+            Tape(SCAN | dict(objective=dict(balance=dict(cpu={}), min_gain=-1)))
+        plain = dict(hosts=dict(a=dict(cpu=5)), vms=dict(v=on("a", 1)))
+        for change, why in ((dict(hosts=dict(a=dict(cpu=-5))), "hosts: a: cpu: -5"), (dict(vms=dict(v=on("a", "x"))), "vms: v: demand: cpu: 'x'"),
+                            (dict(vms=dict(v=on("b", 1))), "vms: v: invalid current host"), (dict(hosts=dict(a=dict(cpu=5), b={})), "hosts: b: expected"),
+                            (dict(end_limits=dict(a=dict(cpu=None))), "end_limits: a: cpu: None")):
+            with self.assertRaisesRegex(ValueError, why):
+                Model(plain | change)
 
 
 @unittest.skipUnless(shutil.which("lean"), "requires Lean")

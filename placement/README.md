@@ -390,6 +390,8 @@ at the host's busiest time. Limits such as capacity and `end_limits` stay single
 * `host_load` is optional. Load that the listed VMs do not explain stays on the host. If the VMs
   add up to more than the host's measured load, the sum of the VMs counts, and the result
   lists the largest gap under `overcounted`. `host_load` does not work with `retire`.
+* A reading that is negative or not exact is refused, never changed. The message names the host or VM, the resource, the time step (from 0)
+  and the value, for the first ten. Take the names out before you share it. A tiny negative one is likely noise that you can set to 0, but a gap is not a 0.
 * Use the same clock and sampling interval for hosts and VMs. Peaks shorter than an interval do not show in averages.
   A series says what happened, so leave room for growth.
 

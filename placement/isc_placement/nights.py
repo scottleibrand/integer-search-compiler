@@ -14,13 +14,13 @@ class Spec:
     """How long each move takes, how long each night is, and how many VMs a host may take per night."""
     def __init__(self, m, spec):
         fields(spec, ["minutes", "window"], ["minutes_by_vm", "arrivals_per_host"])
-        usual, own = number(spec["minutes"]), spec.get("minutes_by_vm", {})
+        usual, own = number(spec["minutes"], "minutes"), spec.get("minutes_by_vm", {})
         require(type(own) is dict and own.keys() <= m.current.keys(), "invalid minutes_by_vm")
-        self.minutes = {v: number(own[v]) if v in own else usual if h is not None else Fraction(0)
+        self.minutes = {v: number(own[v], "minutes_by_vm", v) if v in own else usual if h is not None else Fraction(0)
                         for v, h in m.current.items()}
         window = spec["window"]
-        self.each = None if type(window) is list else number(window)
-        self.windows = [number(x) for x in window] if type(window) is list else None
+        self.each = None if type(window) is list else number(window, "window")
+        self.windows = [number(x, "window", f"night {i+1}") for i, x in enumerate(window)] if type(window) is list else None
         most = spec.get("arrivals_per_host", {})
         if type(most) is int:
             most = dict.fromkeys(m.hosts, most)

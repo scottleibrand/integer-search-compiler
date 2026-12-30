@@ -12,6 +12,10 @@ from . import Model, State, number
 
 class Tape:
     def __init__(self, snapshot):
+        from .series import located
+        located(self.read)(snapshot)
+
+    def read(self, snapshot):
         from .series import at_steps, label, timed
         self.snapshot, self.series = snapshot, timed(snapshot)
         self.n = n = next(iter(self.series.values()))

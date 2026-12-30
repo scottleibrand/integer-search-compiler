@@ -8,8 +8,9 @@ host in the same way. What its VMs do not explain stays on the host.
 from collections import Counter
 from copy import deepcopy
 from fractions import Fraction
+from functools import wraps
 from time import monotonic
-from . import Model, State, changed, check, digest, number, require
+from . import BadNumber, Model, State, changed, check, digest, number, readable, require
 from .advice import explained
 from .failures import recoveries, survive
 from .tape import Tape
@@ -42,6 +43,26 @@ def other(h):
     return f"{h} (other load)"
 
 
+def located(read):
+    """If a number cannot be read, name every bad one in a series: the host or VM, the resource and the time step, which counts from 0."""
+    @wraps(read)
+    def reader(*args, **options):
+        try:
+            return read(*args, **options)
+        except BadNumber:
+            snapshot = next(x for x in args if type(x) is dict)
+            series, bad = timed(snapshot), []
+            for where, rows in (("host_load", snapshot.get("host_load", {})), ("vms", {v: vm.get("demand", {}) for v, vm in snapshot["vms"].items()})):
+                for k, row in rows.items():
+                    bad += [f"{where}: {k}: {r}: time step {t} of {len(row[r])}: {repr(x)[:60]}" for r in series if type(row.get(r)) is list for t, x in enumerate(row[r]) if not readable(x)]
+            if not bad:
+                raise
+            more = f"\nand {len(bad)-10} more" if len(bad) > 10 else ""
+            raise BadNumber("\n".join([f"bad values: {len(bad)}. Use nonnegative integers or exact decimal strings. Time steps count from 0", *bad[:10]])+more) from None
+    return reader
+
+
+@located
 def at_steps(snapshot, steps=None):
     """The ordinary snapshot in which each of these time steps of a resource is a resource of its own."""
     series = timed(snapshot)

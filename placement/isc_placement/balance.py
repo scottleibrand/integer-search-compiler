@@ -31,16 +31,16 @@ def read_aims(rows, resources):
         guest = row.get("guest", {})
         require("guest" not in row or type(guest) is dict and guest and not row.keys() & {"of", "target"},
                 "a guest names what it needs of each resource, and takes no of or target")
-        keep, extra = row.get("keep", 0), number(row.get("keep_weight", 0))
+        keep, extra = row.get("keep", 0), number(row.get("keep_weight", 0), "balance", k, "keep_weight")
         require(("keep" in row) == ("keep_weight" in row) and ("keep" not in row or "guest" in row and type(keep) is int and keep > 0 and extra > 0),
                 "keep takes a number of guests, and needs keep_weight and a guest")
-        guest = {r: number(x) for r, x in guest.items()}
+        guest = {r: number(x, "balance", k, "guest", r) for r, x in guest.items()}
         require(all(x > 0 for x in guest.values()), "a guest needs more than 0 of each resource it names")
         of = list(guest) or row.get("of", [k])
         require(names(of, resources) and of, f"balance: unknown resource {k}")
-        weight = number(row.get("weight", 1))
+        weight = number(row.get("weight", 1), "balance", k, "weight")
         require(weight > 0, "a balance weight must be above 0")
-        out[k] = Aim(weight, number(row["target"]) if "target" in row else None, of, guest, keep, extra)
+        out[k] = Aim(weight, number(row["target"], "balance", k, "target") if "target" in row else None, of, guest, keep, extra)
     return out
 
 

@@ -38,18 +38,26 @@ def names(xs, allowed):
             and len(xs) == len(set(xs)))
 
 
-def number(x):
+class BadNumber(ValueError):
+    """An amount that is negative, not exact or not a number."""
+
+
+def readable(x):
+    return type(x) is int and x >= 0 or name(x) and re.fullmatch(r"[0-9]+(?:[.][0-9]+)?", x)
+
+
+def number(x, *where):
+    """The exact amount. `where` says what it is, from the outside in, for the message if it is none."""
     if type(x) is Fraction:     # Not from JSON, but from the snapshots that failures.py makes.
         return x
-    require((type(x) is int and x >= 0) or
-            (name(x) and re.fullmatch(r"[0-9]+(?:[.][0-9]+)?", x)),
-            "use nonnegative integers or exact decimal strings")
+    if not readable(x):
+        raise BadNumber("".join(f"{k}: " for k in where)+f"{repr(x)[:60]} is not allowed, use nonnegative integers or exact decimal strings")
     return Fraction(x)
 
 
-def fields(obj, required, optional=()):
+def fields(obj, required, optional=(), where=""):
     require(type(obj) is dict and set(required) <= obj.keys() <= set(required) | set(optional),
-            f"expected {required}, optional {optional}")
+            f"{where}expected {required}, optional {optional}")
 
 
 class Model:
@@ -68,11 +76,11 @@ class Model:
         require(type(first) is dict and first and all(map(name, first)), "invalid resources")
         self.resources = sorted(first)
 
-        def vector(row):
-            fields(row, self.resources)
-            return {r: number(row[r]) for r in self.resources}
+        def vector(row, *where):
+            fields(row, self.resources, where=": ".join(where)+": ")
+            return {r: number(row[r], *where, r) for r in self.resources}
 
-        self.capacity = {h: vector(row) for h, row in hosts.items()}
+        self.capacity = {h: vector(row, "hosts", h) for h, row in hosts.items()}
         self.offline = snapshot.get("offline", [])
         require(names(self.offline, hosts), "invalid offline list")
         self.hosts = sorted(set(hosts) - set(self.offline))
@@ -82,23 +90,23 @@ class Model:
         self.demand, self.current, self.service, self.allowed, self.cost = {}, {}, {}, {}, {}
         self.optional = {}     # VM -> priority
         for v, row in vms.items():
-            fields(row, ["demand", "service"], ["current", "eligible", "move_cost", "optional", "priority"])
-            self.demand[v] = vector(row["demand"])
+            fields(row, ["demand", "service"], ["current", "eligible", "move_cost", "optional", "priority"], f"vms: {v}: ")
+            self.demand[v] = vector(row["demand"], "vms", v, "demand")
             self.service[v] = row["service"]
-            require(name(self.service[v]), "invalid service")
+            require(name(self.service[v]), f"vms: {v}: invalid service")
             src = row.get("current")
-            require(src is None or (name(src) and src in hosts), "invalid current host")
+            require(src is None or (name(src) and src in hosts), f"vms: {v}: invalid current host")
             self.current[v] = src
             self.cost[v] = row.get("move_cost", 1)
-            require(type(self.cost[v]) is int and self.cost[v] >= 0, "invalid move cost")
+            require(type(self.cost[v]) is int and self.cost[v] >= 0, f"vms: {v}: invalid move cost")
             optional, priority = row.get("optional", False), row.get("priority", 0)
-            require(type(optional) is bool and type(priority) is int, "invalid optional or priority")
-            require(optional or "priority" not in row, "priority needs optional")
+            require(type(optional) is bool and type(priority) is int, f"vms: {v}: invalid optional or priority")
+            require(optional or "priority" not in row, f"vms: {v}: priority needs optional")
             if optional:
-                require(src is None, "only a new VM can be optional")
+                require(src is None, f"vms: {v}: only a new VM can be optional")
                 self.optional[v] = priority
             eligible = row.get("eligible", list(hosts))
-            require(names(eligible, hosts), "invalid eligible list")
+            require(names(eligible, hosts), f"vms: {v}: invalid eligible list")
             self.allowed[v] = sorted(set(eligible) & set(self.hosts))
         self.caps = snapshot.get("service_caps", {})
         require(type(self.caps) is dict and all(name(k) and type(n) is int and n >= 0
@@ -118,7 +126,7 @@ class Model:
         require(type(soft) is dict, "invalid soft_limits")
         for h, row in soft.items():
             require(h in hosts and type(row) is dict and set(row) <= set(self.resources), "invalid soft_limits")
-            self.soft[h] = {r: number(x) for r, x in row.items()}
+            self.soft[h] = {r: number(x, "soft_limits", h, r) for r, x in row.items()}
         # A lower hard ceiling can apply to the soft-limit exception without
         # changing the capacity used to compare utilization across hosts.
         self.hard = {}
@@ -127,7 +135,7 @@ class Model:
         for h, row in hard.items():
             require(h in self.soft and type(row) is dict and set(row) <= set(self.soft[h]),
                     "hard_limits need corresponding soft_limits")
-            self.hard[h] = {r: number(x) for r, x in row.items()}
+            self.hard[h] = {r: number(x, "hard_limits", h, r) for r, x in row.items()}
             require(all(self.soft[h][r] <= x <= self.capacity[h][r] for r, x in self.hard[h].items()),
                     "hard_limits must lie between soft limits and capacity")
         # The most a host may carry once the plan is done. Steps may go over it.
@@ -149,7 +157,7 @@ class Model:
         require(("balance" in goal) == ("min_gain" in goal), "balance needs min_gain, the gain that one move has to be worth, and the other way around")
         if "balance" in goal:
             from .balance import read_aims
-            self.balance, self.min_gain = read_aims(goal["balance"], self.resources), number(goal["min_gain"])
+            self.balance, self.min_gain = read_aims(goal["balance"], self.resources), number(goal["min_gain"], "objective", "min_gain")
             require(not snapshot.get("pools"), "balance does not support pools")
             require(not snapshot.get("retire") or not any(aim.guest for aim in self.balance.values()), "a guest does not support retire")
             require(not self.changed_only, "balance counts every host, so it does not support peak_over changed_hosts")
@@ -158,7 +166,7 @@ class Model:
         self.no_worse = policy == "no_worse"
         self.share(snapshot.get("pools", {}))
         credit = snapshot.get("departure_credit", {})
-        require(type(credit) is dict and all(r in self.resources and number(n) <= 1
+        require(type(credit) is dict and all(r in self.resources and number(n, "departure_credit", r) <= 1
                 for r, n in credit.items()), "invalid departure_credit")
         # The share of a VM's measured load that stays on a host after it leaves.
         self.keep = {r: 1-number(credit.get(r, 1)) for r in self.resources}
@@ -175,7 +183,7 @@ class Model:
         rows = self.snapshot.get(key, {})
         require(type(rows) is dict and all(h in self.capacity and type(row) is dict and set(row) <= set(self.resources)
                                            for h, row in rows.items()), f"invalid {key}")
-        return {h: {r: number(x) for r, x in row.items()} for h, row in rows.items() if h in self.hosts}
+        return {h: {r: number(x, key, h, r) for r, x in row.items()} for h, row in rows.items() if h in self.hosts}
 
     def spread(self, domains, caps):
         """Failure domains such as racks, and the most VMs of a service that each may hold.
