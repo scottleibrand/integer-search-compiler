@@ -50,7 +50,7 @@ def main():
             raise RuntimeError('missing Metal route audit')
         if args.lean:
             env['PATH'] = str(args.lean.resolve().parent) + os.pathsep + env['PATH']
-            for path in ('guarded_test.py', 'sdk_test.py', 'site_test.py', 'sharing_test.py', 'sweep_test.py', 'multisets_test.py'):
+            for path in ('guarded_test.py', 'sdk_test.py', 'site_test.py', 'sharing_test.py', 'sweep_test.py', 'multisets_test.py', 'joint_test.py'):
                 subprocess.run([sys.executable, '-E', '-s', '-B', path], cwd=d, check=True, env=env)
             proof_cmd = [sys.executable,'-E','-s','-B','check_lean.py','--lean',str(args.lean.resolve())]
             if args.mathlib:

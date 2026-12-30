@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parent
 STD = ['kernels/Family','kernels/Bounds','finite/Coverage','finite/Incremental','finite/Grid','finite/Batch','finite/Scatter','finite/Optimum',
        'finite/Elimination','finite/Dependencies','finite/Grouping','finite/Packed','finite/Ranges','finite/Cnf',
-       'loops/Reciprocal','loops/Variable','finite/Pairs','finite/RankTail','finite/Word','finite/Weighted','isc/Statistics','isc/Sweep','isc/Multisets','isc/Bridge','pilot/Carry',
+       'loops/Reciprocal','loops/Variable','finite/Pairs','finite/RankTail','finite/Word','finite/Weighted','isc/Statistics','isc/Sweep','isc/Multisets','isc/Joint','isc/Bridge','pilot/Carry',
        'isc/Emit','isc/Runtime','placement/Components','placement/isc_placement/Bounds','placement/isc_placement/Packing',
        'placement/isc_placement/Placement']
 # Files that continue another one. Certificates paste them together the same way.
@@ -167,6 +167,10 @@ def examples(mathlib):
     def cap(x):
         return sum(x[i] for i in range(4)) <= 3
     yield 'Inequality',compile_search([range(4)]*4,where=cap).certificate(),False
+    from isc.joint import joint_range
+    code = joint_range(3,{0:20,3:7,6:4}).certificate()
+    yield 'JointRange',code,False
+    yield 'BadJointRange',code.replace('q ≤ 4','q ≤ 5'),True
 
 
 def workloads(repo,tmp,mathlib):

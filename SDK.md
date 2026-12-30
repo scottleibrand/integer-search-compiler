@@ -215,6 +215,14 @@ input. It chooses sparse counts, prefix tables or independently checked
 polynomial delegation. Try the [benchmark and concrete Lean replays](examples/multisets/README.md).
 This adapter works outside the generic integer worker.
 
+## Totals hidden by partial joint counts
+
+`isc.technique('joint_range')(size, counts)` takes counts of rows having at
+least the properties in each bit mask. It returns the exact range of the
+number of rows having all of them, with a witness for each value, or None
+when its test is inconclusive. Malformed input raises ValueError. See the
+[contract and Lean replay](examples/joint/README.md).
+
 ## Sharing intermediate results
 
 `isc.scan` and `python -m isc catalog` identify participating rules with

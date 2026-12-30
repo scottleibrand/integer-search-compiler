@@ -12,6 +12,9 @@ For batches with changing limits, the [multiset planner](examples/multisets/READ
 can infer a common inventory from the requests, reuse one polynomial across
 hundreds of distinct problems, and independently check proposed coefficients.
 
+For summary data, [joint ranges](examples/joint/README.md) prove which totals
+are possible for rows having every property, given only some of the joint counts.
+
 ## Find work to share at runtime
 
 [Observe a representative run](examples/runtime/README.md) to find repeated

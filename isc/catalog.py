@@ -4,6 +4,7 @@ from importlib import import_module
 # Name, callable, selection clue, guide. All paths relative to the checkout.
 ROWS = [
     ('submultisets', 'isc.multisets.counts', 'discover shared bounded-sum factors, check polynomial proposals', 'examples/multisets/README.md'),
+    ('joint_range', 'isc.joint.joint_range', 'which totals partial joint counts allow for rows with every property', 'examples/joint/README.md'),
     ('thresholds', 'isc.sweep.threshold_rows', 'all binary confusion counts by observed cutoff', 'examples/sweep/README.md'),
     ('threshold_grid', 'isc.sweep.grid_rows', 'all binary counts at arbitrary requested cutoffs', 'examples/grid/README.md'),
     ('maximin', 'isc.sweep.maximin_threshold', 'maximize the weaker of recall and specificity', 'examples/sweep/README.md'),
