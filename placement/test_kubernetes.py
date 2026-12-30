@@ -36,7 +36,7 @@ def budget(name, labels, healthy, desired, expected):
 
 
 def cluster(nodes, pods, budgets=(), **more):
-    raw = {"nodes": nodes, "pods": pods, "poddisruptionbudgets.policy": list(budgets), "persistentvolumeclaims": [], "persistentvolumes": [],
+    raw = {"nodes": nodes, "pods": pods, "poddisruptionbudgets.policy": list(budgets), "persistentvolumeclaims": [], "persistentvolumes": [], "namespaces": [],
            "replicasets.apps": [dict(metadata=dict(name="web-1", namespace="d", ownerReferences=[dict(kind="Deployment", name="web", controller=True)]))]} | more
     return k8s.collect(lambda kind: raw[kind])
 
@@ -163,7 +163,7 @@ class Audit(unittest.TestCase):
         r = k8s.audit(cluster([node("a"), node("b")], [pod("x", "a"), pod("y", "a")]), usage=two)
         self.assertEqual([(x["node"], x["share"]) for x in r["heat"]["nodes"]], [("a", 1.125)])
         self.assertEqual(r["short_history"], ["d/y"])
-        self.assertTrue(any("1 pods in the usage history are not in the cluster" in x for x in r["not_checked"]))
+        self.assertTrue(any("1 pods in the usage history are gone" in x for x in r["not_checked"]))
 
     def test_requests_from_the_usage_file(self):
         data = cluster([node("a"), node("b")], [pod("x", "a"), pod("new", None, cpu="3800m")])
@@ -177,9 +177,9 @@ class Audit(unittest.TestCase):
         """Free capacity in pieces, a pod that fits nowhere, and rules that rule out every node."""
         data = cluster([node("a"), node("b")], [pod("x", "a", cpu="1500m"), pod("y", "a", cpu="1"), pod("z", "b", cpu="2"), pod("new", None, cpu="2500m"), pod("huge", None, cpu="5"),
                                                 pod("picky", None, nodeSelector=dict(disk="ssd")), pod("small", None, cpu="100m"),
-                                                pod("spread", None, topologySpreadConstraints=[dict(whenUnsatisfiable="DoNotSchedule")])])
+                                                pod("claim", None, resourceClaims=[dict(name="gpu")])])
         r = {x["pod"][2:]: x for x in k8s.audit(data)["pending"]}
-        self.assertEqual({v: x["verdict"] for v, x in r.items()}, dict(new="fits_after_moves", huge="full", picky="no node accepts it", small="fits_now", spread="not judged"))
+        self.assertEqual({v: x["verdict"] for v, x in r.items()}, dict(new="fits_after_moves", huge="full", picky="no node accepts it", small="fits_now", claim="not judged"))
         self.assertEqual(len(r["new"]["moves"]), 1)
 
     def test_lost_nodes_against_every_arrangement(self):

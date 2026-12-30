@@ -136,13 +136,29 @@ The two extra files are optional, and the report says what it could not check wi
 |---|---|
 | One failure takes out too much | a node, physical host or zone with all replicas of a workload, most members of a StatefulSet, static pod or the control plane, or more than a disruption budget allows |
 | No room for the pods of a lost host | whether they have room elsewhere by their requests, if all others stay |
+| Room, but the scheduler may miss it | an order in which some lost pods get stuck, or pods for which there is no proof that this cannot happen |
 | Maintenance is blocked | budgets that never allow an eviction, or not now, and pods with two budgets |
 | Pending pods | whether one fits now, after moving others, or not at all |
 | Real load over `--limit` of a node | the pods that use more than they request, and whether moving pods is enough or the cluster is too small |
 
-"Fits" means that a placement exists. The scheduler places one pod at a time and may miss it. "Does not fit" and "is not enough" hold with the pods under
-`kept_in_place` where they are: those with a required spread, rules about zones or being near others, or claims for devices. Pods without a controller,
-static pods and those of a DaemonSet stay too. To move a pod is to restart it, and the report does not check whether budgets allow that. Preferences and priorities are ignored.
+**In any order.** The scheduler places one pod at a time and never looks back, so room alone is not enough. For each lost node or host, the audit tries to prove that every lost pod
+finds a node whatever the order and whichever of the possible nodes the scheduler picks for the others. The proof counts what others would have to use up to close
+every node to a pod, so it is easier in large clusters with some room. `python -m isc_placement.kubernetes prove cluster.json NODE...` prints it as a Lean file. The file takes the free
+amounts, the requests, the zones and the nodes that suit each pod as given. The proof assumes that no other pod arrives, leaves or grows in the meantime.
+Without a proof, the audit tries a few orders and names one that fails, if there is one.
+
+The rules are requests, node labels, taints, volumes, host ports, required affinity and anti-affinity in any domain, and spread that is `DoNotSchedule`. A lost node stays registered
+until someone deletes it, and a required spread then counts it as an empty place. Pods can wait for that reason alone, and the audit says so. `nodeTaintsPolicy: Honor` avoids it.
+
+"Does not fit" is proven. "Is not enough" and "full" hold with the pods under `kept_in_place` where they are: those with a required spread, rules about zones or being near others, or
+claims for devices. Pods without a controller, static pods and those of a DaemonSet stay too. To move a pod is to restart it, and the report does not check whether budgets allow that.
+Preferences, priorities and preemption are ignored.
+
+**Large clusters.** With 1,000 nodes, 30,000 pods and 500 physical hosts, all made up, the audit without usage took about 25 seconds. From 400,000 pods times nodes on, the solver no longer gets
+the whole cluster. Pending pods and hot nodes then get an answer from up to four or any number of single moves, or "undecided". Usage files get large, so use `--step 3600` for more than about 5,000 pods.
+
+**Pods that were replaced.** A new version gives the pods of a Deployment new names. The history of an old pod counts for a pod of the same workload that has no data for that time, one for one.
+So past load is on the nodes of today's pods. The report says how many old pods were used and how many no pod took over from.
 
 ## Failure domains
 
