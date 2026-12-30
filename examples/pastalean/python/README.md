@@ -1,5 +1,6 @@
 # Python-to-Python equivalence via PastaLean
 
+See [automatic composition](compose) for guarded and sequential rewrites and [CPython textwrap](wrap) for a measured specialization with a Lean-checked kernel.
 Run `./check.sh /absolute/path/to/PastaLean` after the [parent setup](../README.md). Run sequentially because the translator loads Mathlib. OpenAI Codex implemented the experiment and proofs.
 
 ## Repeated rows

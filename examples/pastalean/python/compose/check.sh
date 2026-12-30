@@ -17,6 +17,6 @@ done
   cat "$src/../EulerProof.lean" "$src/Compose.lean" "$src/PairRoute.lean" "$src/NumberRoute.lean"
 } > "$tmp/Check.lean"
 lake env lean "$tmp/Check.lean" | tee "$tmp/out.log"
-for th in numeric_verified routes_verified; do
+for th in numeric_verified routes_verified twice_verified; do
   grep -F "'$th' depends on axioms: [propext, Classical.choice, Quot.sound]" "$tmp/out.log"
 done

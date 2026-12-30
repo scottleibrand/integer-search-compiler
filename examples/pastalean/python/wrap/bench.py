@@ -38,22 +38,24 @@ def validate():
 
 def measure(name,x,w):
     fs = (textwrap.wrap, proposal, wrap)
+    if eligible(x,w):
+        fs += (indexed,)
     out = [f(x,w) for f in fs]
-    assert out[0] == out[1] == out[2]
-    times = [[],[],[]]
+    assert all(y == out[0] for y in out)
+    times = [[] for _ in fs]
     for r in range(5):
-        for j in range(3):
-            i = (r+j)%3
+        for j in range(len(fs)):
+            i = (r+j)%len(fs)
             start = time.perf_counter_ns()
             fs[i](x,w)
             times[i].append((time.perf_counter_ns()-start)/1e6)
-    a,b,c = [sorted(t)[2] for t in times]
-    print(name,len(x),w,eligible(x,w), *(round(v,3) for v in [a,b,c,a/c,b/c]),flush=True)
+    a,b,c,*direct = [sorted(t)[2] for t in times]
+    print(name,len(x),w,eligible(x,w), *(round(v,3) for v in [a,b,c,a/c,b/c,*direct]),flush=True)
 
 
 print(sys.version)
 validate()
-print("case chars width fast main_ms PR_ms adapter_ms main_ratio PR_ratio")
+print("case chars width fast main_ms PR_ms adapter_ms main_ratio PR_ratio direct_ms_if_eligible")
 for size in (400000,800000,1600000,3200000):
     measure("word","x"*size,70)
 with open(sys.argv[2],"rb") as f:

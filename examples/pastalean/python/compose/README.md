@@ -8,3 +8,5 @@ Give the Lean tactic a translated router and a list of trusted-by-review equival
 * [numeric.py](numeric.py) selects a conditional formula, a repaired formula or the loop. Its cutoff of 100 implies the required nonnegativity automatically. [Proof](NumberRoute.lean).
 
 Use total, pure functions with a common signature. Supply rewrite rules oriented toward the reference. The tactic is intended for finite if trees and linear integer conditions. Unproved leaves require additional lemmas.
+
+[NumberRoute.lean](NumberRoute.lean) also uses the numeric equality twice in a Lean pipeline with no branches. A negative regression requires rejection of an unsafe cutoff of −2 and evaluates the counterexample. The same tactic checks the width-dependent [textwrap specialization](../wrap).

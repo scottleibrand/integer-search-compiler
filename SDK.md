@@ -440,3 +440,7 @@ AST matcher, mapping of Python operations to Lean, live bindings, wire
 protocol, Lean kernel, compiler and runtime remain trusted. CPU and GPU
 implementations in the expert catalog have their own assumptions. A proof
 about an algebraic rule does not cover arbitrary Python, C++ or hardware.
+
+## Composing verified Python transformations with PastaLean
+
+The experimental [compose_route Lean tactic](examples/pastalean/python/compose) checks a proposed combination of functions against one reference. Supply the branch equivalence lemmas. It handles case analysis, rewriting, and linear integer preconditions. The [textwrap experiment](examples/pastalean/python/wrap) shows its use on a translated string kernel and benchmarks a guarded adapter against CPython and a pending patch. See the experiment for proof boundaries. These are offline development tools outside the installed Python runtime.

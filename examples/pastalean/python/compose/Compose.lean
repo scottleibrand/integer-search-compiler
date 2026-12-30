@@ -5,4 +5,4 @@ macro "compose_route " fn:ident " using " "[" rules:Lean.Parser.Tactic.simpLemma
   `(tactic| (
     funext
     unfold $fn
-    split_ifs <;> first | rfl | simp (disch := omega) only [$rules,*] <;> rfl))
+    (try split_ifs) <;> first | rfl | simp (disch := omega) only [$rules,*] <;> rfl))
