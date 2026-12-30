@@ -385,6 +385,11 @@ def lower(snapshot, seconds=30):
     out = dict(snapshot_sha256=digest(snapshot), at_least=low, without_move_cost=low)
     if m.min_gain:      # As in a curve.
         m.min_gain = Fraction(0)
-        out["without_move_cost"] = best(m, until)[1]
+        other, free = best(m, until)
         m.min_gain = gain
+        out["without_move_cost"] = free
+        if other and (not found or other[1].bound() > found[0]):       # Those prices hold with the cost of moves too.
+            found = other[1].bound(), other[1]
+        known = [Fraction(x) for x in (low, free, found and found[0]) if x is not None]
+        out["at_least"] = str(max(known)) if known else None
     return out | (dict(max_moves=m.max_moves) if m.max_moves is not None else {}) | dict(seconds=round(seconds-(until-monotonic()), 3)), found and found[1]

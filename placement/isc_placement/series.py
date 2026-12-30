@@ -226,35 +226,64 @@ def check_series(snapshot, plan):
     return _receipt(snapshot, plan, Tape(snapshot))
 
 
-def jumps(tape, near=12, most=10):
-    """Time steps at which half of the hosts or more, and at least 3, are far above what they have around that time.
+def daily(total):
+    """How many time steps seem to be a day: of the usual numbers, the one at which the load repeats best. None if it does not repeat."""
+    import numpy as np
+    best = None
+    for d in 24, 48, 96, 144, 288, 1440:
+        if 2*d <= len(total):
+            x, y = total[:-d]-total[:-d].mean(), total[d:]-total[d:].mean()
+            both = float(np.sqrt((x*x).sum()*(y*y).sum()))
+            same = float((x*y).sum())/both if both else 0
+            if same > .3 and (best is None or same > best[0]+.05):
+                best = same, d
+    return best and best[1]
 
-    That is rare for real load, unless something runs everywhere at once. Missing samples can look like that. "Far" is a tenth of the
-    capacity, and six times what the host usually strays.
+
+def jumps(tape, near=12, most=10):
+    """Stretches of time in which half of the hosts or more, and at least 3, are far above what they have around that time.
+
+    Something that runs everywhere at once looks like that, and so do missing samples. "Far" is a tenth of the capacity, and six times what the
+    host usually strays. What also happens at that time on most other days is likely real, so it comes last. Before that, most hosts come first.
     """
     try:
         import numpy as np
     except ImportError:
         return []
-    hosts, out = [h for h in tape.m.hosts], []
+    hosts, tall, rise, total = list(tape.m.hosts), {}, {}, 0
     if tape.n < 2*near+1 or len(hosts) < 3:
         return []
     for r in tape.series:
-        load = np.array([tape.start[h, r] for h in hosts], dtype=float)
         size = np.array([float(tape.cap[h, r]) for h in hosts])
+        load = np.array([tape.start[h, r] for h in hosts], dtype=float)/np.where(size > 0, size, 1)[:, None]
         wide = np.lib.stride_tricks.sliding_window_view(np.pad(load, ((0, 0), (near, near)), mode="reflect"), 2*near+1, axis=1)
-        usual = np.median(wide, axis=2)
-        stray = np.median(abs(load-usual), axis=1)
-        high = load-usual > np.maximum(size/10, 6*stray)[:, None]
-        count = high.sum(axis=0)
-        out += [dict(resource=r, time_step=int(t), hosts=int(count[t])) for t in np.flatnonzero(count >= max(3, len(hosts)/2))]
-    return sorted(out, key=lambda x: (-x["hosts"], x["time_step"]))[:most]
+        above = load-np.median(wide, axis=2)
+        tall[r] = (above > np.maximum(.1, 6*np.median(abs(above), axis=1))[:, None]).sum(axis=0)
+        rise[r], total = above.mean(axis=0), total+load.sum(axis=0)
+    count, day, found, seen = np.max([*tall.values()], axis=0), daily(total), [], set()
+    for t in sorted(np.flatnonzero(count >= max(3, len(hosts)/2)).tolist(), key=lambda t: (-count[t], -max(xs[t] for xs in rise.values()), t)):
+        if t in seen:
+            continue
+        r = max(tall, key=lambda r: (tall[r][t], rise[r][t]))
+        first = last = t        # The steps beside it that also stand out belong to it.
+        while first > 0 and rise[r][first-1] >= rise[r][t]/3:
+            first -= 1
+        while last < tape.n-1 and rise[r][last+1] >= rise[r][t]/3:
+            last += 1
+        seen |= {*range(first, last+1)}
+        row = dict(time_step=t, first=first, last=last, hosts=int(count[t]), resources=sorted(k for k in tall if tall[k][t] >= max(3, len(hosts)/2)))
+        if day:
+            others = [u for u in range(t % day, tape.n, day) if u != t]
+            row.update(days=len(others), same_on=sum(bool(rise[r][max(0, u-1):u+2].max() >= rise[r][t]/2) for u in others))
+        found.append(row)
+    return sorted(found, key=lambda x: (2*x.get("same_on", 0) > x.get("days", 0), -x["hosts"], x["time_step"]))[:most]
 
 
 def suspect(tape):
     """That warning, for a result, or nothing."""
     found = jumps(tape)
-    return dict(many_hosts_jump=dict(of=len(tape.m.hosts), steps=found, note="At these time steps many hosts are far above their load around that time at once. Check that no samples are missing there. They can decide the result")) if found else {}
+    return dict(many_hosts_jump=dict(of=len(tape.m.hosts), steps=found, note="In these stretches many hosts are far above their load around that time at once. Check that no samples are missing there, "
+                                     "first where nearly all hosts are in it and other days do not have it (same_on, of so many days)")) if found else {}
 
 
 def busiest(tape):

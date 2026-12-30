@@ -53,6 +53,35 @@ def small(g):
 
 @unittest.skipUnless(importlib.util.find_spec("ortools"), "requires solve extra")
 class Relaxed(unittest.TestCase):
+    def test_repeated_jumps_come_last(self):
+        """A job at the same time each day is real. Bad data on one day comes first, with the steps beside it, and once for two resources."""
+        from math import sin
+        from isc_placement.series import jumps
+        g, hs = Random(8), [f"h{i}" for i in range(6)]
+        rows = {h: [round(30+15*sin(t/144*6.283)+g.random()+30*(t % 144 == 20)+(t in (400, 401, 402))*(40 if t == 401 else 18)*(h != "h5"), 2) for t in range(144*6)] for h in hs}
+        s = dict(hosts={h: dict(cpu=100, busy=100) for h in hs}, objective=dict(balance=dict(cpu={}), min_gain=0),
+                 vms={"v"+h: dict(service=h, demand=dict(cpu=list(map(str, xs)), busy=list(map(str, xs))), current=h) for h, xs in rows.items()})
+        first, *rest = jumps(Tape(s))
+        self.assertEqual(first, dict(time_step=401, first=400, last=402, hosts=5, resources=["busy", "cpu"], days=5, same_on=0))
+        self.assertEqual({(x["time_step"], x["hosts"], x["same_on"]) for x in rest}, {(20+144*k, 6, 5) for k in range(6)})
+
+    def test_bound_with_and_without_cost(self):
+        """The bound with the cost of moves is never below the one without, also if time runs out during the first."""
+        from isc_placement import relaxed as r
+        real, calls = r.relaxed, []
+
+        def late(m, until, tape=None, goal=None):
+            calls.append(m.min_gain)
+            return None if m.min_gain else real(m, until, tape, goal)
+        g = Random(11)
+        for i in range(6):
+            s = site(g, hosts=6, each=4) | dict(max_moves=4)
+            with patch("isc_placement.relaxed.relaxed", late if i % 2 else real):
+                out, prices = r.lower(s, 10)
+            self.assertGreaterEqual(Fraction(out["at_least"]), Fraction(out["without_move_cost"]))
+            self.assertLessEqual(prices.bound(), Fraction(out["at_least"]))
+        self.assertTrue(any(calls) and not all(calls))
+
     def test_every_layout(self):
         """No layout of small sites is below the bound, also for prices that make no sense."""
         from isc_placement.relaxed import FINE, relaxed
@@ -94,7 +123,7 @@ class Relaxed(unittest.TestCase):
         self.assertEqual(jumps(Tape(s)), [])
         for i in range(4):
             s["vms"][f"v{i}"]["demand"]["cpu"][40] = 80
-        self.assertEqual(jumps(Tape(s)), [dict(resource="cpu", time_step=40, hosts=4)])
+        self.assertEqual([(x["time_step"], x["first"], x["last"], x["hosts"], x.get("same_on", 0)) for x in jumps(Tape(s))], [(40, 40, 40, 4, 0)])
         r = propose_series(s, 1)
         self.assertEqual((r["many_hosts_jump"]["of"], r["many_hosts_jump"]["steps"][0]["time_step"]), (6, 40))
 
