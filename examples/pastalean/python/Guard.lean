@@ -56,3 +56,10 @@ theorem python_ok (xs ys : List Int) (limit : Int) :
     · rfl
 end PairProof
 #print axioms PairProof.python_ok
+
+namespace PairProof
+theorem dispatch_ok (xs ys : List Int) (limit : Int) :
+    dispatch xs ys limit = delayed xs ys limit := by
+  simp only [dispatch, python_ok, dite_eq_ite, ite_self]
+end PairProof
+#print axioms PairProof.dispatch_ok

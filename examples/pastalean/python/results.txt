@@ -1,0 +1,15 @@
+3.12.14 x86_64
+11760 pair checks and 1101 Euler checks passed
+Euler at -2 (loop, formula, repaired) [0, 2, 0]
+Median microseconds per call (original, uniform check, dispatch, original/dispatch)
+constant 100             327.919       4.138       5.321      61.63x
+mixed 100                279.077     377.040     237.761       1.17x
+constant 1000          50806.783      54.979      62.517     812.69x
+mixed 1000             41682.758   49687.279   40905.897       1.02x
+constant 3000         485763.673     206.454     206.706    2350.02x
+mixed 3000            476682.958  508607.592  474037.869       1.01x
+single column          10169.352   12913.623    9838.194       1.03x
+Euler: loop, repaired, loop/repaired
+Euler 100                  7.512       0.305      24.65x
+Euler 10000              992.431       0.366    2713.08x
+Euler 1000000          87786.317       0.317  276522.56x

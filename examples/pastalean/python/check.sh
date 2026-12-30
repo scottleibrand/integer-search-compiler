@@ -15,7 +15,7 @@ check() {
     lake env lean "$tmp/Combined.lean" | tee "$tmp/$name.log"
     grep -F "'$theorem' depends on axioms: [propext, Classical.choice, Quot.sound]" "$tmp/$name.log"
 }
-cat "$src/../../veripy/delayed.py" "$src/optimized.py" > "$tmp/Pair.py"
-check Pair PairProof.python_ok "$src/../Proof.lean" "$src/Guard.lean"
+cat "$src/../../veripy/delayed.py" "$src/optimized.py" "$src/dispatch.py" > "$tmp/Pair.py"
+check Pair PairProof.dispatch_ok "$src/../Proof.lean" "$src/Guard.lean"
 cp "$src/Euler.py" "$tmp/Euler.py"
 check Euler EulerProof.all_ok "$src/EulerProof.lean"

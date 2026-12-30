@@ -81,5 +81,19 @@ def optimized'rn := fun (xs : List Int) ↦ fun (ys : List Int) ↦ fun (limit :
       let p'_ret_1 := delayed'rn xs ys limit
       return p'_ret_1)
 
+def dispatch := fun (xs : List Int) ↦ fun (ys : List Int) ↦ fun (limit : Int) ↦
+  if PastaLean.pyLen ys < (8 : Int) then delayed xs ys limit
+  else
+    if PastaLean.pyLen xs = (0 : Int) then delayed xs ys limit
+    else if xs⦋(0 : Int)⦌ ≠ xs⦋(-1 : Int)⦌ then delayed xs ys limit else optimized xs ys limit
+
+attribute [simp, taste_ingr] dispatch
+
+def dispatch'rn := fun (xs : List Int) ↦ fun (ys : List Int) ↦ fun (limit : Int) ↦
+  if PastaLean.pyLen ys < (8 : Int) then delayed'rn xs ys limit
+  else
+    if PastaLean.pyLen xs == (0 : Int) then delayed'rn xs ys limit
+    else if xs⦋(0 : Int)⦌ != xs⦋(-1 : Int)⦌ then delayed'rn xs ys limit else optimized'rn xs ys limit
+
 end PastaLean.User.Root
 
