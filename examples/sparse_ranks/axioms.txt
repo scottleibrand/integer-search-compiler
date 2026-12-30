@@ -1,0 +1,7 @@
+'SparseRanks.midrank' depends on axioms: [propext, Classical.choice, Quot.sound]
+'SparseRanks.ranks' depends on axioms: [propext, Classical.choice, Quot.sound]
+'SparseRanks.zeros' depends on axioms: [propext, Classical.choice, Quot.sound]
+'SparseRanks.ties' depends on axioms: [propext]
+'SparseRanks.empty' depends on axioms: [propext]
+'SparseRanks.stepBounds' depends on axioms: [propext, Classical.choice, Quot.sound]
+'SparseRanks.storage' depends on axioms: [propext, Classical.choice, Quot.sound]

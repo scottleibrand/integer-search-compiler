@@ -15,3 +15,11 @@ python control.py /tmp/pb.h5ad
 ```
 
 The integration uses the supplied labels and raw matrix, all groups against the rest and all features. Index sorting for illico is common untimed setup. Timings measure a complete in-memory call, excluding loading and JIT warmup. Retain the full first timings for context. Local caches may already be populated. The illico CSC trials start from a preconverted matrix. Scanpy and the SDK both start from CSR. We check exact array values in five output fields. A mismatch does not establish a consequential numerical difference.
+
+## Verification and limits
+
+Run `lean isc/SparseRanks.lean` from the root (Lean 4.35.0 or 4.37.0-rc2). [Seven checks](axioms.txt) cover the midrank identity, grouped vs expanded rank sums for any one group, implicit-zero bookkeeping, tie sizes, empty buckets and accumulator bounds. The starting point is correctly ordered tie blocks and group membership. Lean does not verify the sparse conversion, construction and ordering of those blocks, Numba implementation, floating-point statistics, external packages or the Python adapter. This extends the SDK's counting techniques. It is not a PastaLean translation of Scanpy.
+
+Use well-formed SciPy input only. This implementation accepts finite native float32/64 CSR/CSC, up to 200,000 rows and 2–64 nonempty groups partitioning all rows. The 256-level limit includes a reserved zero slot. A new 256th distinct nonzero causes the entire computation to decline. This is for sparse repeated values. On high-cardinality input the scan for each level can be expensive before fallback. Normalize neither the input nor the values to force a match.
+
+[Sorting control](sorting.txt) keeps the same Scanpy pipeline and changes only the kernel on this positive-stored-value matrix. It checks equality of all doubled sums and tie numerators, then alternates method order, with two warmups and 12 measured calls per method. The kernel median fell from 26.6 to 10.0 ms. End to end it fell from 274 to 207 ms. The difference of these differences is not attributable to the kernel alone. Times vary on shared hardware.
