@@ -45,6 +45,7 @@ def other(matrix, correct, batch):
         "louvain",
         n_threads=4,
         use_continuity=False,
+        exp_post_agg=True,
         tie_correct=correct,
         return_as_scanpy=True,
         batch_size=batch,

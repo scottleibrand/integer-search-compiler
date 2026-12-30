@@ -1,0 +1,35 @@
+rows, columns, stored, levels, groups 2638 13714 2238732 231 8
+tie_correct True
+first_ms scanpy 5368.74 different_fields []
+first_ms sdk 194.56 different_fields []
+first_ms illico-csr-~256 190.62 different_fields ['pvals', 'pvals_adj', 'logfoldchanges']
+first_ms illico-csr-2048 150.96 different_fields ['pvals', 'pvals_adj', 'logfoldchanges']
+first_ms illico-csc-~256 186.24 different_fields ['pvals', 'pvals_adj', 'logfoldchanges']
+first_ms illico-csc-2048 262.96 different_fields ['pvals', 'pvals_adj', 'logfoldchanges']
+median_ms scanpy 3825.42 [5111.31, 3825.42, 3572.15]
+median_ms sdk 777.98 [777.98, 788.08, 724.45]
+median_ms illico-csr-~256 218.3 [137.46, 218.3, 257.65]
+median_ms illico-csr-2048 183.96 [164.24, 183.96, 186.99]
+median_ms illico-csc-~256 129.78 [122.73, 129.78, 179.68]
+median_ms illico-csc-2048 175.94 [227.71, 175.94, 171.69]
+tie_correct False
+first_ms scanpy 4872.5 different_fields []
+first_ms sdk 342.01 different_fields []
+first_ms illico-csr-~256 248.2 different_fields ['pvals', 'pvals_adj', 'logfoldchanges']
+first_ms illico-csr-2048 123.93 different_fields ['pvals', 'pvals_adj', 'logfoldchanges']
+first_ms illico-csc-~256 196.35 different_fields ['pvals', 'pvals_adj', 'logfoldchanges']
+first_ms illico-csc-2048 172.22 different_fields ['pvals', 'pvals_adj', 'logfoldchanges']
+median_ms scanpy 2374.0 [2966.07, 2370.14, 2374.0]
+median_ms sdk 209.45 [292.0, 209.45, 194.87]
+median_ms illico-csr-~256 239.45 [448.24, 239.45, 217.79]
+median_ms illico-csr-2048 183.51 [183.51, 168.75, 548.32]
+median_ms illico-csc-~256 146.07 [146.07, 140.08, 177.0]
+median_ms illico-csc-2048 179.13 [200.1, 177.74, 179.13]
+audit True pvals max_abs 3.608224830031759e-16 nonfinite_mismatch 0
+audit True pvals_adj max_abs 1.5543122344752192e-15 nonfinite_mismatch 0
+threshold_crossings_0.05 0
+audit True logfoldchanges max_abs 3.1671133041381836 nonfinite_mismatch 0
+audit False pvals max_abs 2.7755575615628914e-16 nonfinite_mismatch 0
+audit False pvals_adj max_abs 1.2212453270876722e-15 nonfinite_mismatch 0
+threshold_crossings_0.05 0
+audit False logfoldchanges max_abs 3.1671133041381836 nonfinite_mismatch 0

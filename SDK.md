@@ -444,3 +444,7 @@ about an algebraic rule does not cover arbitrary Python, C++ or hardware.
 ## Composing verified Python transformations with PastaLean
 
 The experimental [compose_route Lean tactic](examples/pastalean/python/compose) checks a proposed combination of functions against one reference. Supply the branch equivalence lemmas. It handles case analysis, rewriting, and linear integer preconditions. The [textwrap experiment](examples/pastalean/python/wrap) shows its use on a translated string kernel and benchmarks a guarded adapter against CPython and a pending patch. See the experiment for proof boundaries. These are offline development tools outside the installed Python runtime.
+
+## Sparse rank aggregation
+
+[Grouped sparse ranks](examples/sparse_ranks) provides an optional NumPy/Numba/SciPy kernel for repeated values. Import `grouped_ranks` from `isc.sparse_ranks` and pass a canonical CSR or CSC matrix with a two-dimensional boolean membership array (groups by rows). Use the existing implementation when the result is `None`. Otherwise the result is a pair of group rank sums (groups by columns) and per-column tie-correction coefficients. [Lean proofs](isc/SparseRanks.lean) cover the integer transformations and bounds. The Scanpy adapter is a version-specific experiment.
