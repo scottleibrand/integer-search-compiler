@@ -164,6 +164,34 @@ class Percentiles(unittest.TestCase):
         self.assertGreater(min(seen[k] for k in ("none", "some", "moved", "short")), 10, seen)
 
     @unittest.skipUnless(HAS_SOLVER, "requires solve extra")
+    def test_what_has_to_leave(self):
+        """No layout meets a target with fewer or cheaper VMs leaving it than leaving() says, also if that stops early."""
+        from isc_placement.percentiles import leaving
+        from isc_placement.tape import Tape
+        g, seen = Random(9), Counter()
+        for _ in range(250):
+            s = case(g)
+            s.pop("max_moves", None)
+            s["targets"] = sorted(s["hosts"])
+            for x in s["vms"].values():
+                x["move_cost"] = g.choice([1, 1, 2, 4])
+            tape = Tape(s)
+            for h in s["targets"]:
+                own = [v for v, x in s["vms"].items() if x["current"] == h]
+                gone = [[v for v in own if a[v] != h] for a in layouts(s) if h not in judge(s, a)[1]]
+                best = [min(map(len, gone)), min(sum(s["vms"][v]["move_cost"] for v in vs) for vs in gone)] if gone else None
+                for budget in (300_000, 3, 0):
+                    low = leaving(tape, h, budget)
+                    if low is None:
+                        self.assertIsNone(best, (s, h))
+                        seen["never"] += 1
+                    elif best:
+                        self.assertLessEqual(low[0], best[0], (s, h, budget))
+                        self.assertLessEqual(low[1], best[1], (s, h, budget))
+                        seen["same"] += budget > 3 and best[0] > 0 and list(low) == best
+        self.assertGreater(min(seen["never"], seen["same"]), 50, seen)
+
+    @unittest.skipUnless(HAS_SOLVER, "requires solve extra")
     def test_chains_on_full_sites(self):
         """Where hosts are full, targets need chains of moves. Every plan from chase() passes with its steps and meets as many as it says, and no result is worse."""
         from isc_placement.quick import Quick

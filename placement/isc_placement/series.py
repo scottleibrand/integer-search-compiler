@@ -9,6 +9,7 @@ from collections import Counter
 from copy import deepcopy
 from fractions import Fraction
 from functools import wraps
+from math import ceil
 from time import monotonic
 from . import BadNumber, Model, State, changed, check, digest, number, readable, require
 from .advice import explained
@@ -511,6 +512,18 @@ def propose_series(snapshot, seconds=60, *, start=(), _start=None, _tape=None, _
     except TimeoutError:
         late = True
     once, each = spent["checking"], 0       # What it takes to check a plan.
+    fewest, cheapest = [Fraction(0)], {}     # Bounds on what is left out, and on the cost of plans that leave out so much.
+    if m.targets and tape.supported:        # What has to leave each target gives bounds that need no search.
+        from .percentiles import leaving
+        if not hasattr(tape, "leaving"):
+            tape.leaving = {h: clock("bound", leaving, tape, h) for h in m.targets}
+            for x in tape.rules:
+                if x.host in tape.leaving:
+                    x.needs = tape.leaving[x.host][0] if tape.leaving[x.host] else len(m.vms)+1
+        can = [x for x in tape.leaving.values() if x]
+        counts, costs = sorted(n for n, _ in can), sorted(Fraction(ceil(c-1e-6)) for _, c in can)
+        fewest[0] = Fraction(len(m.targets)-max(i for i in range(len(can)+1) if m.max_moves is None or sum(counts[:i]) <= m.max_moves))
+        cheapest = {Fraction(len(m.targets)-i): sum(costs[:i], Fraction(0)) for i in range(len(can)+1)}
     require(not start or m.targets and not _start, "start needs targets")
     known = []
     if start:
@@ -579,8 +592,6 @@ def propose_series(snapshot, seconds=60, *, start=(), _start=None, _tape=None, _
     def mark(plan):
         return score(dict(receipt=_receipt(snapshot, plan, tape, float("inf"), True)))[:2]
 
-    fewest, cheapest = [Fraction(0)], {}     # Bounds on what is left out, and on the cost of plans that leave out so much.
-
     def finish(result):
         if m.targets and not m.balance and "receipt" in result and "objectives" not in result:
             x = result["receipt"]
@@ -596,6 +607,10 @@ def propose_series(snapshot, seconds=60, *, start=(), _start=None, _tape=None, _
             if low is not None and all(x["proven"] for x in before):
                 cost.update(at_least=str(min(low, Fraction(cost["value"]))), proven=low >= Fraction(cost["value"]))
             result = result | dict(objectives=rows)
+        elif m.targets and result.get("objectives"):
+            first, *rest = result["objectives"]
+            low = max(fewest[0], Fraction(first["at_least"] or 0))
+            result = result | dict(objectives=[first | dict(at_least=str(min(low, Fraction(first["value"]))), proven=low >= Fraction(first["value"])), *rest])
         if "receipt" in result and m.failure:
             result["receipt"] = clock("receipt", _receipt, snapshot, result["plan"], tape)
         times = Counter({k: x for k, x in spent.items() if k != "total"})

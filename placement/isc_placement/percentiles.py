@@ -1,6 +1,7 @@
 """End limits that may be exceeded at some time steps, such as a 95th percentile over business hours."""
 from fractions import Fraction
-from math import ceil
+from itertools import combinations, islice
+from math import ceil, comb
 
 from . import number, require
 
@@ -12,7 +13,7 @@ class Rule:
     With fewer time steps than the whole rule has, it allows more, never less, as loads are never below 0.
     """
     def __init__(self, host, resource, limit, most, steps, start, table, unit, raised=None, part=0):
-        self.part = part
+        self.part, self.needs = part, 0      # needs: how many VMs have to leave to meet all rules of this host, if known.
         self.host, self.resource, self.limit, self.most, self.steps, self.unit = host, resource, limit, most, list(steps), unit
         self.start, self.table, self.memo = start, table, {}
         # What the host may have instead if it need not get better.
@@ -37,7 +38,9 @@ class Rule:
     def at(self, steps):
         """The same rule at some of its time steps."""
         keep = [i for i, t in enumerate(self.steps) if t in steps]
-        return Rule(self.host, self.resource, self.limit, self.most, [self.steps[i] for i in keep], [self.start[i] for i in keep], self.table, self.unit, self.raised, self.part)
+        out = Rule(self.host, self.resource, self.limit, self.most, [self.steps[i] for i in keep], [self.start[i] for i in keep], self.table, self.unit, self.raised, self.part)
+        out.needs = self.needs
+        return out
 
     def loads(self, moved):
         """The loads after these [(VM, from, to)]."""
@@ -91,6 +94,65 @@ def read_rules(tape, spec):
                 steps, unit = sorted(steps), tape.unit[r]
                 out.append(Rule(h, r, limit*unit if part else limit.numerator*unit//limit.denominator, most, steps, [tape.start[h, r][t] for t in steps], tape.use, unit, part=part))
     return out
+
+
+def leaving(tape, h, budget=300_000):
+    """(How many VMs have to leave h at least to meet its end limits, what that costs at least), or None if it does not help if all of them leave.
+
+    VMs that come only add load, so they are left out. All sets of VMs are tried, the smallest first, up to the budget. After that
+    the numbers are lower bounds still.
+    """
+    import numpy as np
+    m, tables, rules = tape.m, [], []
+    vms = [v for v in m.vms if m.current[v] == h and any(x != h for x in m.reach[v]) and all((v, r) in tape.use for r in tape.names)]
+    for r, name in tape.names.items():
+        mine = [x for x in tape.rules if (x.host, x.resource) == (h, r)]
+        if (h, r) in tape.end or mine:
+            k = len(tables)
+            tables.append((np.array(tape.start[h, r], dtype=float), np.array([tape.freed(v, r) for v in vms], dtype=float).reshape(len(vms), tape.n), tape.end.get((h, r))))
+            rules += [(k, x.steps, x.most, float(x.part), float(x.limit)) for x in mine]
+    flat = [(m.start[h][r], [m.demand[v][r]*(1-m.keep[r]) for v in vms], x) for r, x in m.asked_ends.get(h, {}).items() if r not in tape.names.values()]
+    cost = np.array([float(m.cost[v]) for v in vms])
+    low = np.sort(cost)
+
+    def met(sets):
+        """Which of these sets of VMs are enough. A little too many rather than too few, so that the result is a bound."""
+        ok = np.ones(len(sets), dtype=bool)
+        for start, sizes, top in flat:
+            ok &= np.array([start-sum(sizes[i] for i in s) <= top for s in sets.tolist()], dtype=bool)
+        for k, (start, use, end) in enumerate(tables):
+            if ok.any():
+                some = np.flatnonzero(ok)
+                now = start-use[sets[some]].sum(1)
+                good = np.ones(len(some), dtype=bool) if end is None else now.max(1) <= end*(1+1e-9)
+                for j, steps, most, part, limit in rules:
+                    if j == k:
+                        xs = np.sort(now[:, steps], axis=1)
+                        value = xs[:, -1-most]*(1-part)+(xs[:, -most]*part if part else 0)
+                        good &= value <= limit*(1+1e-9)
+                ok[some] = good
+        return ok
+    if met(np.zeros((1, 0), dtype=int))[0]:
+        return 0, 0
+    if not vms or not met(np.arange(len(vms))[None, :])[0]:
+        return None
+    fewest, best = None, float("inf")
+    for n in range(1, len(vms)+1):
+        if low[:n].sum() >= best:
+            break
+        if comb(len(vms), n) > budget:
+            return fewest or n, min(best, low[:n].sum())
+        budget -= comb(len(vms), n)
+        every = combinations(range(len(vms)), n)
+        while True:
+            sets = np.array(list(islice(every, 1000)), dtype=int)
+            if not len(sets):
+                break
+            sets = sets[cost[sets].sum(1) < best] if fewest else sets
+            good = met(sets) if len(sets) else np.zeros(0, dtype=bool)
+            if good.any():
+                fewest, best = fewest or n, min(best, cost[sets[good]].sum(1).min())
+    return fewest, best
 
 
 def report(rule, now):

@@ -457,6 +457,9 @@ class Search:
                 model.add(total([var for _, var in pairs], [c // g for c, _ in pairs]) <= bound // g)
 
         met = {h: model.new_bool_var("") for h in m.targets} if not relax else {}
+        for h, n in {x.host: x.needs for x in m.rules if x.needs and x.host in met}.items():
+            stay = [x.get((v, h), 0) if v not in fixed else int(fixed[v] == h) for v in m.vms if m.current[v] == h]
+            model.add(sum(stay) <= len(stay)-n).only_enforce_if(met[h])
         for rule in m.rules:
             self.percentile(model, rule, x, fixed, met.get(rule.host))
         rows, floor, top, shares, real = [], 0, 0, {}, {}
@@ -681,15 +684,29 @@ class Search:
                 return
             tops = [base+sum(c for c, _ in pairs) for base, pairs in rows]
             require(max(tops) < BIG, "one host's total demand is too large for CP-SAT")
-            low, high = (model.new_int_var(0, max(0, *tops), "") for _ in range(2))
-            model.add(low <= high)
-            for level, most in (low, rule.most), (high, rule.most-1):
-                ups = []
+            # The least and the most that each of the two can be, by what may come. All loads of a step but `most` are above neither.
+            least, last = sorted((base for base, _ in rows), reverse=True)+[0], sorted(tops, reverse=True)+[0]
+            roof, levels = int(max(limit for limit, _ in limits)), []
+            for most in rule.most, rule.most-1:
+                floor = max(0, least[most])
+                ceil = max(floor, last[most] if most < rule.most else min(roof, last[most]))
+                if most == rule.most and floor > roof:
+                    ceil = floor        # The percentile is over the limit whatever comes. The row below says so.
+                level = model.new_int_var(floor, ceil, "")
+                levels.append(level)
+                ups, sure = [], 0
                 for (base, pairs), top in zip(rows, tops):
+                    if top <= floor:
+                        continue
+                    if base > ceil:
+                        sure += 1
+                        continue
                     up = model.new_bool_var("")
-                    model.add(cp_model.LinearExpr.weighted_sum([var for _, var in pairs], [c for c, _ in pairs])+base <= level+top*up if top > 0 else level >= 0)
+                    model.add(cp_model.LinearExpr.weighted_sum([var for _, var in pairs], [c for c, _ in pairs])+base <= level+(top-floor)*up)
                     ups.append(up)
-                model.add(sum(ups) <= most)
+                model.add(sum(ups) <= most-sure)
+            low, high = levels
+            model.add(low <= high)
             for limit, when in limits:
                 part, limit = Fraction(rule.part), Fraction(limit)
                 whole = part.denominator*limit.denominator
