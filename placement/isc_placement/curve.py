@@ -181,8 +181,8 @@ def propose_curve(snapshot, seconds=60, moves=10, **options):
     out = dict(status="feasible" if rows else "unknown", snapshot_sha256=digest(snapshot), curve=rows, tried=tried,
                seconds=round(seconds-(until-monotonic()), 3)) | takers
     if series:
-        from .series import suspect
-        out |= suspect(tape)
+        from .series import doubts
+        out |= doubts(tape)
     if set(tried) != set(counts):
         out["stopped"] = "time limit"
     if rows:

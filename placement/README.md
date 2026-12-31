@@ -86,6 +86,29 @@ It says nothing about other possible plans. Use `read(path)` to reject duplicate
   compact Python JSON. Recompute it for comparison. It is unsigned. Keep inputs
   and outputs private, including host IDs in errors and receipts.
 
+## Checking the input
+
+A snapshot can be valid and still wrong, and then every plan and proof is about the wrong numbers.
+
+```sh
+python -m isc_placement snapshot.json --check-input
+```
+
+This makes no plan. `valid` is false, with the `error` and exit code 1, if the snapshot is refused. `warnings` lists what is allowed but looks like a mistake.
+Each has a `kind`, the `resource`, a `note`, the `count` and up to ten `places`, the worst first:
+
+| Kind | What it means |
+| --- | --- |
+| `zero_limit` | a capacity or limit of 0 for something that is in use |
+| `capacity_differs`, `never_fits`, `far_over_capacity`, `limit_above_capacity` | likely mixed units: a host 10 times larger or smaller than usual, a VM larger than any host, a load over 1.5 times the capacity, an end limit above the capacity |
+| `zero_samples`, `no_load`, `few_steps`, `no_host_load` | likely missing data: readings of 0 in a load that is never near 0, nothing but 0, a percentile over few time steps, a host without `host_load` |
+| `stuck`, `flat`, `spike`, `same_series` | readings that are likely not real: one value for a long stretch or at all times, a lone peak 5 times above the rest, two with the same series |
+| `overcounted`, `unexplained` | the VMs add up to clearly more than their host has, or explain less than half of it |
+
+Searches with a time series, `--curve` and `--headroom` put the same list in their result as `input_warnings`, if there are any. Warnings change no number and stop nothing.
+A warning can be about something real, and a wrong number that looks like the others gives none. The checks of whole series need numpy, which comes with the `solve` extra.
+In Python, use `inspect(snapshot)` from `isc_placement.inputs`. The places name hosts and VMs, so take them out before you share them.
+
 ## Reading a Proxmox or OpenStack cluster
 
 These read a cluster into a snapshot. They only read, and only print the commands for a plan. They have been tested on made-up data in the

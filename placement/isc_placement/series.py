@@ -304,8 +304,17 @@ def jumps(tape, near=12, most=10):
     return sorted(found, key=lambda x: (2*x.get("same_on", 0) > x.get("days", 0), -x["hosts"], x["time_step"]))[:most]
 
 
+def doubts(tape):
+    """What looks wrong in the input, for a result, or nothing. It is worked out once for a tape."""
+    if not hasattr(tape, "doubts"):
+        from .inputs import warnings
+        found = warnings(tape.snapshot, tape)
+        tape.doubts = suspect(tape) | (dict(input_warnings=found) if found else {})
+    return tape.doubts
+
+
 def suspect(tape):
-    """That warning, for a result, or nothing."""
+    """That warning, or nothing."""
     found = jumps(tape)
     return dict(many_hosts_jump=dict(of=len(tape.m.hosts), steps=found, note="In these stretches many hosts are far above their load around that time at once. Check that no samples are missing there, "
                                      "first where nearly all hosts are in it and other days do not have it (same_on, of so many days)")) if found else {}
@@ -481,7 +490,7 @@ def propose_series(snapshot, seconds=60, *, start=(), _start=None, _tape=None, _
     more = overcounted(snapshot, tape)
     if more:
         extra["overcounted"] = more
-    extra |= suspect(tape)
+    extra |= clock("reading", doubts, tape)
     fast = None
     if not _start:
         fast, takers, still = standstill(snapshot, m, tape)

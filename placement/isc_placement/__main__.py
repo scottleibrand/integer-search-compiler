@@ -69,6 +69,7 @@ def main():
     p.add_argument("--headroom", metavar="FILE", help="how much load has to go before every host is below a limit, and how many new hosts do it, for a JSON file with limits and host, either of which can be left out")
     p.add_argument("--spare", action="store_true", help="find the most hosts that can be emptied, and the moves for it")
     p.add_argument("--curve", type=int, metavar="N", help="find the best balance for each number of moves up to N")
+    p.add_argument("--check-input", action="store_true", help="say whether the snapshot is valid, and warn of what looks wrong in it, such as limits of 0 or missing samples. Makes no plan, and exits with 1 if it is not valid")
     p.add_argument("--bound", action="store_true", help="find a balance score that no plan with up to max_moves moves gets below, within --seconds. With targets, also how many every plan misses and what meeting them costs at least. With --lean, also write the proof")
     p.add_argument("--lean", help="write a new Lean replay file")
     p.add_argument("--optimal", action="store_true",
@@ -86,6 +87,8 @@ def main():
         p.error("--spare takes no plan, --explain, --nights, --optimal, --fit or --curve")
     if args.new_hosts and (args.plan or args.explain or args.nights or args.optimal or args.fit or args.spare or args.curve is not None):
         p.error("--new-hosts takes no plan, --explain, --nights, --optimal, --fit, --spare or --curve")
+    if args.check_input and (args.plan or args.explain or args.nights or args.optimal or args.fit or args.spare or args.new_hosts or args.headroom or args.bound or args.lean or args.executable or args.extra_moves or args.curve is not None):
+        p.error("--check-input takes only a snapshot")
     if args.bound and (args.plan or args.explain or args.nights or args.optimal or args.fit or args.spare or args.new_hosts or args.headroom or args.executable or args.extra_moves or args.curve is not None):
         p.error("--bound takes only --seconds and --lean")
     if args.headroom and (args.plan or args.explain or args.nights or args.optimal or args.fit or args.spare or args.new_hosts or args.lean or args.curve is not None):
@@ -94,6 +97,11 @@ def main():
         p.error("--fit takes no plan, --explain, --nights, --optimal or --curve")
     try:
         snapshot = read(args.snapshot)
+        if args.check_input:
+            from .inputs import inspect
+            result = inspect(snapshot)
+            print(json.dumps(result, sort_keys=True))
+            raise SystemExit(0 if result["valid"] else 1)
         if args.bound:
             solver_needed(p)
             from .leaving import Bounds
