@@ -370,7 +370,7 @@ class Model:
                         loads[h][r] += x if sign > 0 else -x*(1-self.keep[r])
         for h in self.targets:
             if any(loads[h][r] > x for r, x in self.asked_ends.get(h, {}).items()) or any(
-                    x.host == h and x.over(x.loads(moved), x.limit) > x.most for x in self.rules):
+                    x.host == h and x.broken(x.loads(moved)) for x in self.rules):
                 out.append(h)
         return out
 
@@ -440,8 +440,8 @@ def check(snapshot, plan):
     loads = tables[min(tables)]
     gone = m.moved(a) if m.rules else []
     for x in m.rules:
-        n = x.over(x.loads(gone), x.raised if m.excused(x.host) else x.limit)
-        require(n <= x.most, f"{x.host}: {x.resource} end percentile: {n} time steps over the limit, {x.most} may be")
+        now, most = x.loads(gone), x.raised if m.excused(x.host) else x.limit
+        require(not x.broken(now, most), x.why(now, most))
     for v, u in m.apart:
         require(v not in a or u not in a or a[v] != a[u] or not m.conflict(v, u, a[v]), f"{v} and {u} must be apart")
     for row in m.forbidden:

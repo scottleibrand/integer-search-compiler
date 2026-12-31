@@ -54,15 +54,15 @@ class Quick:
             # A host that may stay over its end limit takes nothing in, so that it gets no worse.
             over = over | (load.max(1) > end) & np.array([m.excused(h) for h in self.hosts])
             for x in tape.rules if tape else ():
-                if name in steps and x.resource == steps[name] and x.over(x.start, x.limit) > x.most and m.excused(x.host):
+                if name in steps and x.resource == steps[name] and x.broken(x.start) and m.excused(x.host):
                     over[self.at[x.host]] = True
             self.ends.append(end)
             self.brims.append(np.minimum(cap, brim))        # On the way. An end limit counts only once the plan is done.
             self.rows.append((name, use, free, load, np.minimum(np.minimum(cap, end), brim), cap, use.max(1) > 0, over))
             self.unit[name] = unit
         # (row, host, time steps, limit, how many may be over, whether VMs may come as long as it holds).
-        self.rules = [(next(k for k, row in enumerate(self.rows) if steps.get(row[0]) == x.resource), self.at[x.host], np.array(x.steps), float(x.limit), x.most,
-                       not (m.excused(x.host) and x.over(x.start, x.limit) > x.most)) for x in tape.rules] if tape else []
+        self.rules = [(next(k for k, row in enumerate(self.rows) if steps.get(row[0]) == x.resource), self.at[x.host], np.array(x.steps), float(x.limit), (x.most, float(x.part)),
+                       not (m.excused(x.host) and x.broken(x.start))) for x in tape.rules] if tape else []
         self.allowed = np.zeros((len(self.vms), len(self.hosts)), dtype=bool)
         for i, v in enumerate(self.vms):
             for h in m.reach[v]:
@@ -125,12 +125,20 @@ class Quick:
             extra = extra+w*(-(now[src]**4)[:, None]-(now**4)[None, :]+(left**4)[:, None]+come**4+(now**4).sum())
         return total, total+1e-4*extra
 
+    def percentile(self, xs, rule):
+        """The percentile of each row of loads, where rule is how many are left out and how far it is to the next above."""
+        (most, part), n = rule, xs.shape[1]
+        if not part:
+            return self.np.partition(xs, n-1-most, axis=1)[:, n-1-most]
+        xs = self.np.partition(xs, (n-1-most, n-most), axis=1)
+        return xs[:, n-1-most]*(1-part)+xs[:, n-most]*part
+
     def held(self, k, g, loads):
         """Which of these loads of a host keep its rules."""
         out = self.np.ones(len(loads), dtype=bool)
         for j, h, steps, limit, most, strict in self.rules:
             if (j, h) == (k, g) and strict:
-                out &= (loads[:, steps] > limit).sum(1) <= most
+                out &= self.percentile(loads[:, steps], most) <= limit*(1+1e-12)
         return out
 
     def grow(self, node, i, g):
@@ -193,9 +201,8 @@ class Quick:
         for k, g, steps, limit, most, _ in self.rules:
             at = np.flatnonzero(own == g)
             if len(at):
-                xs = loads(k, g, at)[:, steps]
-                part = np.partition(xs, xs.shape[1]-1-most, axis=1)[:, xs.shape[1]-1-most]
-                out[at] += np.maximum(0, part-limit)/max(limit, 1)
+                late = self.percentile(loads(k, g, at)[:, steps], most)-limit*(1+1e-12)
+                out[at] += np.maximum(0, late)/max(limit, 1)
         return out
 
     def relieve(self, last=()):
@@ -280,7 +287,7 @@ class Quick:
         lets = [np.array([m.excused(h) for h in self.hosts])[:, None], []]
         for row, end in zip(self.rows, self.ends):      # A host that may stay over its end limit gets no worse at any time step.
             lets[1].append(np.where(lets[0], np.maximum(end[:, None], row[3]), end[:, None]))
-        rules = [(k, g, steps, x.limit, x.raised if m.excused(x.host) else x.limit, x.most) for (k, g, steps, *_), x in zip(self.rules, self.tape.rules if self.tape else ())]
+        rules = [(k, g, steps, x.limit, x.raised if m.excused(x.host) else x.limit, (x.most, float(x.part))) for (k, g, steps, *_), x in zip(self.rules, self.tape.rules if self.tape else ())]
 
         def fitting(node, g, met):
             """Which VMs may go to g now."""
@@ -299,7 +306,7 @@ class Quick:
                 good = (after <= roof).all(1) & ~self.full[k][g]
                 for j, h, steps, limit, raised, over in rules:
                     if (j, h) == (k, g):
-                        good &= (after[:, steps] > float(limit if g in met else raised)).sum(1) <= over
+                        good &= self.percentile(after[:, steps], over) <= float(limit if g in met else raised)*(1+1e-12)
                 some = some[~any_[some] | good]
             fits = np.zeros(V, dtype=bool)
             fits[some] = True

@@ -254,7 +254,9 @@ its starting load. A plan that is cut off within a night can still leave a host 
 
 * `end_percentiles` needs a time series. `steps` are the time steps that count, from 0, such as those in business hours. Without it all count. The percentile goes by nearest rank: with 200 steps, the 95th is
   the 190th from the lowest, so 10 may be over the limit. Give `may_exceed`, the number of steps that may be over, instead of `percentile` to choose that yourself. Prometheus and others interpolate between two ranks,
-  which can be a little higher, so take one step less to be safe. It counts once the plan is done, not during the moves. The receipt has the percentile before and after.
+  which can be a little higher. `"interpolate": true` next to `percentile` does exactly that. It counts once the plan is done, not during the moves. The receipt has the percentile before and after.
+  A resource can also have a list of these instead of one, and all of them count. For the highest of the daily percentiles, give one per day with the `steps` of that day. One over all days together can hide a bad day.
+  Leave out the time steps for which a host has no data. Under `no_worse`, and for a target that is missed, none of them gets worse.
   The search knows these limits exactly, so `infeasible_unverified` means that the solver found no plan to exist, and not only that a stricter limit fails.
 * `targets` are hosts whose end limits and percentiles are a goal and not a must. As many as possible are met, and only then the usual goal counts: the fewest moves, or the balance with its price of moves. One that
   is missed ends no worse than it starts. The receipt has `met` and `unmet`. The objective `targets` counts the missed ones, and `at_least` is how many every plan misses. `at_least` often stays low, so more time can help.

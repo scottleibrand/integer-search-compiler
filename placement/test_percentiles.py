@@ -3,7 +3,7 @@ from collections import Counter
 from fractions import Fraction
 import importlib.util
 from itertools import product
-from math import ceil
+from math import ceil, floor
 from random import Random
 from time import monotonic
 import re
@@ -39,7 +39,11 @@ def case(g, plain=False):
         for h in hs:
             if g.random() < .8:
                 steps = sorted(g.sample(range(n), g.randint(2, n)))
-                s["end_percentiles"][h] = dict(cpu=dict(limit=g.choice([8, "10.5", 14]), steps=steps) | g.choice([dict(percentile=g.choice([50, 75, "90"])), dict(may_exceed=g.randint(0, len(steps)-1))]))
+                def rule(steps):
+                    return dict(limit=g.choice([8, "10.5", 14]), steps=steps) | g.choice([
+                        dict(percentile=g.choice([50, 75, "90"])), dict(percentile=g.choice([50, 75, "92.5"]), interpolate=True), dict(may_exceed=g.randint(0, len(steps)-1))])
+                cut = g.randint(1, len(steps)-1)
+                s["end_percentiles"][h] = dict(cpu=rule(steps) if g.random() < .6 else [rule(steps[:cut]), rule(steps[cut:])])
     if g.random() < .6:
         s["targets"] = [h for h in hs if g.random() < .7]
     if g.random() < .4:
@@ -82,10 +86,14 @@ def judge(s, a):
                     ok = False
                 if max(new) > top:
                     missed.add(h)
-            rule = s.get("end_percentiles", {}).get(h, {}).get(r)
-            if rule:
-                def nth(xs):        # The percentile by nearest rank, from the lowest.
+            rules = s.get("end_percentiles", {}).get(h, {}).get(r, [])
+            for rule in rules if type(rules) is list else [rules]:
+                def nth(xs):        # The percentile by nearest rank, from the lowest, or between two.
                     xs = sorted(xs[t] for t in rule["steps"])
+                    if rule.get("interpolate"):
+                        at = Fraction(rule["percentile"])*(len(xs)-1)/100
+                        i = floor(at)
+                        return xs[i]+(at-i)*(xs[min(i+1, len(xs)-1)]-xs[i])
                     return xs[(ceil(Fraction(rule["percentile"])*len(xs)/100) if "percentile" in rule else len(xs)-rule["may_exceed"])-1]
                 top = Fraction(rule["limit"])
                 if nth(new) > (max(top, nth(old)) if soft else top):
@@ -104,7 +112,7 @@ class Percentiles(unittest.TestCase):
     def test_every_layout(self):
         """The checker agrees with the restatement on every layout."""
         g, seen = Random(1), Counter()
-        for i in range(220):
+        for i in range(300):
             s = case(g, i % 4 == 0)
             for a in layouts(s):
                 ok, missed = judge(s, a)
@@ -239,11 +247,26 @@ class Percentiles(unittest.TestCase):
         r = nightly_series(s, dict(assign=dict(v="b"), retired=[], steps=[dict(vm="v", to="b")]), dict(minutes=1, window=5))
         self.assertEqual(r["status"], "feasible")
 
+    def test_days(self):
+        """One percentile a day, between two ranks, on days with different numbers of steps. The highest of them counts."""
+        days = [list(range(97)), list(range(97, 190))]
+        load = [t % 97 for t in days[0]]+[(2*t) % 93 for t in range(93)]
+        s = dict(hosts=dict(a=dict(cpu=100), b=dict(cpu=100)), vms=dict(v=dict(service="v", current="a", demand=dict(cpu=load))))
+        stay = dict(assign=dict(v="a"), retired=[])
+
+        def rules(limit):
+            return dict(end_percentiles=dict(a=dict(cpu=[dict(limit=limit, percentile=95, interpolate=True, steps=x) for x in days])))
+        r = check_series(s | rules("91.2"), stay)["end_percentiles"]["a"]["cpu"]
+        self.assertEqual([(x["end"], x["may_exceed"], x["of"]) for x in r], [("91.2", 5, 97), ("87.4", 5, 93)])
+        with self.assertRaisesRegex(ValueError, "a: cpu end percentile: 91.2 is over 91.19"):
+            check_series(s | rules("91.19"), stay)
+
     def test_refusals(self):
         s = dict(hosts=dict(a=dict(cpu=10, ram=5)), vms=dict(v=dict(service="v", current="a", demand=dict(cpu=[5, 6], ram=1))))
         stay = dict(assign=dict(v="a"), retired=[])
         for rule, why in ((dict(limit=5), "percentile or may_exceed"), (dict(limit=5, percentile=0), "percentile"), (dict(limit=5, percentile=101), "percentile"), (dict(limit=-5, percentile=50), "end_percentiles: a: cpu: limit: -5"),
-                          (dict(limit=5, may_exceed=2), "may_exceed"), (dict(limit=5, may_exceed=0, steps=[2]), "steps"), (dict(limit=5, may_exceed=0, steps=[1, 1]), "steps")):
+                          (dict(limit=5, may_exceed=2), "may_exceed"), (dict(limit=5, may_exceed=0, steps=[2]), "steps"), (dict(limit=5, may_exceed=0, steps=[1, 1]), "steps"),
+                          (dict(limit=5, may_exceed=0, interpolate=True), "interpolate"), ([], "takes a limit"), ([dict(limit=5, percentile=50), dict(limit=5)], r"cpu \(1\) takes")):
             with self.assertRaisesRegex(ValueError, why):
                 check_series(s | dict(end_percentiles=dict(a=dict(cpu=rule))), stay)
         good = dict(limit=6, may_exceed=0)
@@ -302,8 +325,8 @@ class Percentiles(unittest.TestCase):
     @unittest.skipUnless(shutil.which("lean"), "requires Lean")
     def test_lean(self):
         """The generated files hold, and one with a lower limit or fewer steps that may be over does not."""
-        g, done = Random(5), 0
-        while done < 5:
+        g, done, seen = Random(5), 0, 0
+        while done < 5 or not seen:
             s = case(g)
             plan = next((dict(assign=a, retired=[]) for a in layouts(s) if judge(s, a)[0] and any(h != s["vms"][v]["current"] for v, h in a.items())), None)
             if not plan or not s["end_percentiles"]:
@@ -312,11 +335,11 @@ class Percentiles(unittest.TestCase):
             self.assertIn("theorem within", first)
             self.assertEqual(lean(first).returncode, 0)
             self.assertEqual(lean(rest[0]).returncode, 0)
-            low = re.sub(r"\n   \d+, (\d+)⟩", r"\n   -1, \1⟩", first, count=1)
-            self.assertNotEqual(low, first)
-            most = int(re.search(r"\n   \d+, (\d+)⟩", first)[1])
-            if most < len(re.search(r"⟨\[([^]]*)\]", first)[1].split(",")):
-                self.assertNotEqual(lean(low).returncode, 0)
+            row = r"\n   (\d+), (\d+), (\d+), (\d+), (\d+), (\d+)⟩"
+            low, most, high, part, whole, limit = map(int, re.search(row, first).groups())
+            for bad in ((-1, most, high, part, whole, limit), (low, most, high, part, whole, -1), (low, 99, high, part, whole, limit), *(((low, most, -1, part, whole, limit),) if part else ())):
+                self.assertNotEqual(lean(re.sub(row, "\n   "+", ".join(map(str, bad))+"⟩", first, count=1)).returncode, 0, bad)
+            seen += bool(re.search(row.replace(r"(\d+), (\d+), (\d+)⟩", r"[1-9]\d*, (\d+), (\d+)⟩"), first))
             done += 1
 
 

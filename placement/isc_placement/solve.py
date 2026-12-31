@@ -676,6 +676,27 @@ class Search:
             limits = [(rule.raised, None)]+limits*(met is not None and rule.raised > rule.limit)
             if met is not None and rule.raised == rule.limit:
                 limits = [(rule.limit, None)]
+        if rule.part:       # Fewer than `most` steps exceed `high`, at most as many exceed `low`, and the percentile is between the two.
+            if len(rows) < rule.most:
+                return
+            tops = [base+sum(c for c, _ in pairs) for base, pairs in rows]
+            require(max(tops) < BIG, "one host's total demand is too large for CP-SAT")
+            low, high = (model.new_int_var(0, max(0, *tops), "") for _ in range(2))
+            model.add(low <= high)
+            for level, most in (low, rule.most), (high, rule.most-1):
+                ups = []
+                for (base, pairs), top in zip(rows, tops):
+                    up = model.new_bool_var("")
+                    model.add(cp_model.LinearExpr.weighted_sum([var for _, var in pairs], [c for c, _ in pairs])+base <= level+top*up if top > 0 else level >= 0)
+                    ups.append(up)
+                model.add(sum(ups) <= most)
+            for limit, when in limits:
+                part, limit = Fraction(rule.part), Fraction(limit)
+                whole = part.denominator*limit.denominator
+                row = model.add(int((1-part)*whole)*low+int(part*whole)*high <= int(limit*whole))
+                if when is not None:
+                    row.only_enforce_if(when)
+            limits = [(int(limit), when) for limit, when in limits]      # Whatever `high` is, `low` is within the limit.
         for limit, when in limits:
             above, sure = [], 0
             for base, pairs in rows:
@@ -1482,7 +1503,7 @@ class Search:
     def repairs(self):
         """Hosts whose residents cannot all stay, and a lower bound on the total move cost. Targets that are not met yet count as such hosts, but not for the bound."""
         m, bound = self.m, 0
-        hurt = set(m.unmet({})) | {x.host for x in m.rules if not m.excused(x.host) and x.over(x.start, x.limit) > x.most}
+        hurt = set(m.unmet({})) | {x.host for x in m.rules if not m.excused(x.host) and x.broken(x.start)}
         homes = {h: [] for h in m.hosts}
         for v, h in m.current.items():
             if h is None:

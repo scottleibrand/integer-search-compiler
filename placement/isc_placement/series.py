@@ -368,7 +368,12 @@ def _receipt(snapshot, given, tape, until=float("inf"), brief=False):
             receipt["targets"] = dict(met=[h for h in m.targets if h not in missed], unmet=[h for h in m.targets if h in missed])
         for x in tape.rules:
             from .percentiles import report
-            receipt.setdefault("end_percentiles", {}).setdefault(x.host, {})[x.resource] = report(x, [load[x.host, x.resource][t] for t in x.steps])
+            row = report(x, [load[x.host, x.resource][t] for t in x.steps])
+            rows = receipt.setdefault("end_percentiles", {}).setdefault(x.host, {})
+            if type(snapshot["end_percentiles"][x.host][x.resource]) is list:
+                rows.setdefault(x.resource, []).append(row)
+            else:
+                rows[x.resource] = row
     receipt.pop("loads")
     receipt.pop("loads_by_split", None)
     n = tape.n

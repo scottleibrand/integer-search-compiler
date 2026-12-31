@@ -51,7 +51,7 @@ def start_over(snapshot, tape=None):
                 if load > limit:
                     rows.append(dict(host=h, resource=r or name, kind=kind, load=str(load), limit=str(limit)) | ({} if t is None else dict(time_step=t)))
     for x in tape.rules if tape else ():
-        if not m.excused(x.host) and x.over(x.start, x.limit) > x.most:
+        if not m.excused(x.host) and x.broken(x.start):
             rows.append(dict(host=x.host, resource=x.resource, kind="end_percentiles", load=str(Fraction(x.value(x.start), x.unit)), limit=str(Fraction(x.limit, x.unit))))
     return rows
 

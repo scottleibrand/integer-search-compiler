@@ -3,6 +3,7 @@
 Rules that do not depend on time are left to check() at one step. So is everything about
 soft limits and pools, which this does not support.
 """
+from collections import Counter
 from copy import copy
 from fractions import Fraction
 from math import lcm
@@ -72,7 +73,12 @@ class Tape:
 
     def busy(self):
         """Time steps of each rule to begin with: those that are busiest now."""
-        return {i: set(sorted(x.steps, key=lambda t: (-self.start[x.host, x.resource][t], t))[:3*x.most+16]) for i, x in enumerate(self.rules)}
+        many = Counter((x.host, x.resource) for x in self.rules)
+        return {i: set(self.highest(x, self.start)[:3*x.most+16 if many[x.host, x.resource] < 3 else 2*x.most+4]) for i, x in enumerate(self.rules)}
+
+    def highest(self, rule, load):
+        """The time steps of a rule, from the busiest."""
+        return sorted(rule.steps, key=lambda t: (-load[rule.host, rule.resource][t], t))
 
     def cut(self, ticks=None):
         """The rules at these time steps, or at all."""
@@ -91,9 +97,8 @@ class Tape:
         self.hit = {}
         for i, x in enumerate(self.rules):
             if x.host in self.m.targets:
-                late = [t for t in x.steps if load[x.host, x.resource][t] > x.limit]
-                if len(late) > x.most:
-                    self.hit[i] = sorted(late, key=lambda t: -load[x.host, x.resource][t])
+                if x.broken([load[x.host, x.resource][t] for t in x.steps]):
+                    self.hit[i] = self.highest(x, load)
                     out.setdefault(x.host, {}).setdefault(x.resource, self.hit[i][0])
         return out
 
@@ -101,9 +106,9 @@ class Tape:
         """Add time steps of the rules in `hit` until the search has to see that they are broken. True if there are any."""
         grown = False
         for i, late in self.hit.items():
-            known = len(ticks[i] & set(late))
-            if known <= self.rules[i].most:
-                ticks[i] |= set([t for t in late if t not in ticks[i]][:self.rules[i].most+10-known])
+            most = self.rules[i].most
+            if not ticks[i].issuperset(late[:most+1]):
+                ticks[i] |= set(late[:most+10])
                 grown = True
         return grown
 
@@ -209,11 +214,10 @@ class Tape:
                     worst(load[h, r], end, h+": {} end limit", r)
         self.hit, self.fixed = {}, state.load
         for i, x in enumerate(self.rules):
-            now, most = load[x.host, x.resource], x.raised if m.excused(x.host) else x.limit
-            late = sorted((t for t in x.steps if now[t] > most), key=lambda t: -now[t])
-            if len(late) > x.most:
-                self.hit[i] = late
-                bad.setdefault(late[0], f"{x.host}: {x.resource} end percentile: {len(late)} time steps over the limit, {x.most} may be")
+            now, most = [load[x.host, x.resource][t] for t in x.steps], x.raised if m.excused(x.host) else x.limit
+            if x.broken(now, most):
+                self.hit[i] = self.highest(x, load)
+                bad.setdefault(self.hit[i][0], x.why(now, most))
         out = {h: {r: {k: dict(load=_exact(x)) | step for k, (x, step) in row.items()} for r, row in rows.items()}
                for h, rows in sorted(peaks.items())}
         return bad, load, out

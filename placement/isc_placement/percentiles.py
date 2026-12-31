@@ -8,9 +8,11 @@ from . import number, require
 class Rule:
     """At most `most` of these time steps end above `limit` on a host. Loads are in whole units, 1/unit of the resource each.
 
-    With fewer time steps than the whole rule has, it allows more, never less.
+    With `part`, the percentile lies between two ranks: that much of the way from the highest load once `most` are left out to the one above it.
+    With fewer time steps than the whole rule has, it allows more, never less, as loads are never below 0.
     """
-    def __init__(self, host, resource, limit, most, steps, start, table, unit, raised=None):
+    def __init__(self, host, resource, limit, most, steps, start, table, unit, raised=None, part=0):
+        self.part = part
         self.host, self.resource, self.limit, self.most, self.steps, self.unit = host, resource, limit, most, list(steps), unit
         self.start, self.table, self.memo = start, table, {}
         # What the host may have instead if it need not get better.
@@ -21,8 +23,10 @@ class Rule:
     __repr__ = __str__
 
     def value(self, loads):
-        """The highest load once the `most` highest are left out."""
-        return sorted(loads, reverse=True)[self.most] if len(loads) > self.most else 0
+        """The percentile: the highest load once the `most` highest are left out, or between that and the next above."""
+        xs = sorted(loads, reverse=True)[:self.most+1]
+        low = xs[self.most] if len(xs) > self.most else 0
+        return low+self.part*(xs[self.most-1]-low) if self.part and len(xs) >= self.most else low
 
     def use(self, v):
         if v not in self.memo:
@@ -33,7 +37,7 @@ class Rule:
     def at(self, steps):
         """The same rule at some of its time steps."""
         keep = [i for i, t in enumerate(self.steps) if t in steps]
-        return Rule(self.host, self.resource, self.limit, self.most, [self.steps[i] for i in keep], [self.start[i] for i in keep], self.table, self.unit, self.raised)
+        return Rule(self.host, self.resource, self.limit, self.most, [self.steps[i] for i in keep], [self.start[i] for i in keep], self.table, self.unit, self.raised, self.part)
 
     def loads(self, moved):
         """The loads after these [(VM, from, to)]."""
@@ -47,17 +51,27 @@ class Rule:
     def over(self, loads, limit):
         return sum(x > limit for x in loads)
 
+    def broken(self, loads, limit=None):
+        return self.value(loads) > (self.limit if limit is None else limit)
+
+    def why(self, loads, limit):
+        """What to say if these loads break it."""
+        what = f"{self.host}: {self.resource} end percentile: "
+        return what+(f"{float(Fraction(self.value(loads), self.unit)):g} is over {float(Fraction(limit, self.unit)):g}" if self.part else
+                     f"{self.over(loads, limit)} time steps over the limit, {self.most} may be")
+
 
 def read_rules(tape, spec):
-    """The rules of end_percentiles: {host: {resource: {limit, percentile or may_exceed, steps}}}."""
+    """The rules of end_percentiles: {host: {resource: {limit, percentile or may_exceed, steps, interpolate}, or a list of those}}."""
     m, out = tape.m, []
     require(type(spec) is dict and all(h in m.capacity and type(row) is dict for h, row in spec.items()), "invalid end_percentiles")
     for h, row in spec.items():
-        for r, x in row.items():
-            what = f"end_percentiles: {h}: {r}"
+        for r, x, what in ((r, y, f"end_percentiles: {h}: {r}"+(f" ({i})" if type(x) is list else "")) for r, x in row.items() for i, y in enumerate(x if type(x) is list and x else [x])):
             require(r in tape.series, f"{what} needs a time series")
-            require(type(x) is dict and "limit" in x and not x.keys()-{"limit", "percentile", "may_exceed", "steps"} and ("percentile" in x) != ("may_exceed" in x),
-                    f"{what} takes a limit, percentile or may_exceed, and steps")
+            require(type(x) is dict and "limit" in x and not x.keys()-{"limit", "percentile", "may_exceed", "steps", "interpolate"} and ("percentile" in x) != ("may_exceed" in x),
+                    f"{what} takes a limit, percentile or may_exceed, steps and interpolate")
+            between, part = x.get("interpolate", False), 0
+            require(type(between) is bool and (not between or "percentile" in x), f"{what}: interpolate is true or false, and goes with percentile")
             steps = x.get("steps", list(range(tape.n)))
             require(type(steps) is list and steps and all(type(t) is int and 0 <= t < tape.n for t in steps) and len(set(steps)) == len(steps),
                     f"{what}: steps must be different numbers from 0 to {tape.n-1}")
@@ -65,6 +79,9 @@ def read_rules(tape, spec):
                 p = number(x["percentile"], what, "percentile")
                 require(0 < p <= 100, f"{what}: percentile must be above 0 and at most 100")
                 most = len(steps)-ceil(p*len(steps)/100)
+                if between:         # As in Prometheus, and the usual way elsewhere.
+                    at = p*(len(steps)-1)/100
+                    most, part = len(steps)-1-at.numerator//at.denominator, at-at.numerator//at.denominator
             else:
                 most = x["may_exceed"]
                 require(type(most) is int and 0 <= most < len(steps), f"{what}: may_exceed must be a number of time steps below that of steps")
@@ -72,7 +89,7 @@ def read_rules(tape, spec):
             limit = number(x["limit"], what, "limit")
             if h in m.start:
                 steps, unit = sorted(steps), tape.unit[r]
-                out.append(Rule(h, r, limit.numerator*unit//limit.denominator, most, steps, [tape.start[h, r][t] for t in steps], tape.use, unit))
+                out.append(Rule(h, r, limit*unit if part else limit.numerator*unit//limit.denominator, most, steps, [tape.start[h, r][t] for t in steps], tape.use, unit, part=part))
     return out
 
 
@@ -92,15 +109,20 @@ def source(snapshot, plan, tape):
     def many(xs):
         return "["+", ".join(map(str, xs))+"]"
     for rule in tape.rules:
-        limit = rule.raised if m.excused(rule.host) and rule.over(rule.loads(moved), rule.limit) > rule.most else rule.limit
+        limit = rule.raised if m.excused(rule.host) and rule.broken(rule.loads(moved)) else rule.limit
         come = [many(rule.use(v)) for v, a, b in moved if b == rule.host and rule.use(v)]
         go = [many(rule.use(v)) for v, a, b in moved if a == rule.host and rule.use(v)]
-        rows.append(f"  -- {len(rows)}\n  ⟨{many(rule.start)},\n   [{', '.join(come)}],\n   [{', '.join(go)}],\n   {limit}, {rule.most}⟩")
+        # A load that at most `most` steps exceed, and one that fewer do.
+        xs = sorted(rule.loads(moved), reverse=True)
+        low, high = (xs[rule.most], xs[rule.most-1]) if rule.part else (limit, limit)
+        limit, part = Fraction(limit), Fraction(rule.part)
+        whole = part.denominator*limit.denominator
+        rows.append(f"  -- {len(rows)}\n  ⟨{many(rule.start)},\n   [{', '.join(come)}],\n   [{', '.join(go)}],\n   {low}, {rule.most}, {high}, {int(part*whole)}, {whole}, {int(limit*whole)}⟩")
     if not rows:
         return None
     return library("Percentile")+"\n\nnamespace Site\nopen Percentile\nset_option maxRecDepth 100000\nset_option maxHeartbeats 0\ndef rules : List Rule := [\n"+",\n".join(rows)+"""]
 
-/-- On every host with a rule, the load that is left once the highest `most` are taken away is within the limit. -/
+/-- On every host with a rule, the percentile is within the limit. Both are times `whole`. -/
 theorem within : ∀ r ∈ rules, r.value ≤ r.limit := all_within rules (by decide +kernel)
 
 end Site
