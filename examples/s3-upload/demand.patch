@@ -1,0 +1,189 @@
+--- a/feature/s3/transfermanager/pool.go
++++ b/feature/s3/transfermanager/pool.go
+@@ -12,18 +12,22 @@
+ }
+ 
+ type defaultSlicePool struct {
+-	slices chan []byte
++	// Slots limit concurrent borrowers. Only materialize a slice when a
++	// borrower has a slot and no previously returned slice is available.
++	slots     chan struct{}
++	slices    chan []byte
++	sliceSize int64
+ }
+ 
+ func newDefaultSlicePool(sliceSize int64, capacity int) *defaultSlicePool {
+-	p := &defaultSlicePool{}
+-
+-	slices := make(chan []byte, capacity)
++	p := &defaultSlicePool{
++		slots:     make(chan struct{}, capacity),
++		slices:    make(chan []byte, capacity),
++		sliceSize: sliceSize,
++	}
+ 	for range capacity {
+-		slices <- make([]byte, sliceSize)
++		p.slots <- struct{}{}
+ 	}
+-
+-	p.slices = slices
+ 	return p
+ }
+ 
+@@ -35,28 +39,32 @@
+ 		return nil, ctx.Err()
+ 	default:
+ 	}
+-
+-	for {
+-		select {
+-		case bs, ok := <-p.slices:
+-			if !ok {
+-				return nil, errZeroCapacity
+-			}
+-			return bs, nil
+-		case <-ctx.Done():
+-			return nil, ctx.Err()
++	select {
++	case <-ctx.Done():
++		return nil, ctx.Err()
++	case _, ok := <-p.slots:
++		if !ok {
++			return nil, errZeroCapacity
+ 		}
+ 	}
++	select {
++	case bs := <-p.slices:
++		return bs, nil
++	default:
++		return make([]byte, p.sliceSize), nil
++	}
+ }
+ 
+ func (p *defaultSlicePool) Put(bs []byte) {
++	// Publish the buffer before making the slot available.
+ 	p.slices <- bs
++	p.slots <- struct{}{}
+ }
+ 
+ func (p *defaultSlicePool) Close() {
+-	close(p.slices)
+-	for range p.slices {
+-		// drain channel
++	close(p.slots)
++	for range p.slots {
++		// Drain unused permits so no further Get can allocate.
+ 	}
+ 	p.slices = nil
+ }
+--- a/feature/s3/transfermanager/pool_test.go
++++ b/feature/s3/transfermanager/pool_test.go
+@@ -39,9 +39,106 @@
+ 		t.Errorf("expectd no slice to be returned")
+ 	}
+ 
+-	if e, a := 2, len(pool.slices); e != a {
+-		t.Errorf("expect pool size to be %v, got %v", e, a)
++	if e, a := 2, len(pool.slots); e != a {
++		t.Errorf("expect available slots to be %v, got %v", e, a)
+ 	}
+ 
+ 	pool.Close()
+ }
++
++func TestDefaultSlicePoolGrowsOnDemand(t *testing.T) {
++	p := newDefaultSlicePool(1024, 3)
++	defer p.Close()
++	if len(p.slices) != 0 {
++		t.Fatal("allocated part buffers before the first read")
++	}
++	get := func() []byte {
++		t.Helper()
++		b, err := p.Get(t.Context())
++		if err != nil || len(b) != 1024 {
++			t.Fatalf("Get returned %d bytes, error %v", len(b), err)
++		}
++		return b
++	}
++	a, b := get(), get()
++	if &a[0] == &b[0] {
++		t.Fatal("concurrent borrowers received the same storage")
++	}
++	p.Put(a)
++	c := get()
++	if &a[0] != &c[0] {
++		t.Fatal("available buffer was not reused")
++	}
++	p.Put(b)
++	p.Put(c)
++	if len(p.slices) != 2 {
++		t.Fatal("pool should retain just the two buffers used")
++	}
++}
++
++func TestDefaultSlicePoolExhaustion(t *testing.T) {
++	p := newDefaultSlicePool(64, 1)
++	b, err := p.Get(t.Context())
++	if err != nil {
++		t.Fatal(err)
++	}
++	ctx, cancel := context.WithCancel(t.Context())
++	defer cancel()
++	result := make(chan error, 1)
++	go func() { _, err := p.Get(ctx); result <- err }()
++	cancel()
++	if err := <-result; err != context.Canceled {
++		t.Fatalf("Get on exhausted pool: %v", err)
++	}
++	p.Put(b)
++	if n := len(p.slots); n != 1 {
++		t.Fatalf("after cancellation got %d slots", n)
++	}
++	p.Close()
++	if _, err := p.Get(t.Context()); err != errZeroCapacity {
++		t.Fatalf("Get after close: %v", err)
++	}
++}
++
++func TestDefaultSlicePoolBound(t *testing.T) {
++	const capacity = 3
++	p := newDefaultSlicePool(1024, capacity)
++	defer p.Close()
++	// Exhaust the pool once. Every later borrow must reuse one of these slices.
++	var original [][]byte
++	known := make(map[*byte]bool)
++	for range capacity {
++		b, err := p.Get(t.Context())
++		if err != nil {
++			t.Fatal(err)
++		}
++		original = append(original, b)
++		known[&b[0]] = true
++	}
++	if len(known) != capacity {
++		t.Fatal("buffer alias")
++	}
++	for _, b := range original {
++		p.Put(b)
++	}
++	var wg sync.WaitGroup
++	for range 16 {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			for i := range 100 {
++				b, err := p.Get(t.Context())
++				if err != nil {
++					t.Error(err)
++					return
++				}
++				if !known[&b[0]] {
++					t.Error("allocated an extra buffer")
++				}
++				b[0] = byte(i)
++				p.Put(b)
++			}
++		}()
++	}
++	wg.Wait()
++}

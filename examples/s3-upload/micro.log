@@ -1,0 +1,38 @@
+microbase
+goos: linux
+goarch: amd64
+pkg: github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager
+cpu: AMD EPYC 9V74 80-Core Processor
+BenchmarkPoolDemand/borrow1-4         	     100	   5439777 ns/op	31457541 B/op	       8 allocs/op
+BenchmarkPoolDemand/borrow1-4         	     100	   3109366 ns/op	31457538 B/op	       8 allocs/op
+BenchmarkPoolDemand/borrow1-4         	     200	   1691898 ns/op	31457537 B/op	       8 allocs/op
+BenchmarkPoolDemand/borrow2-4         	     232	   1674998 ns/op	31457539 B/op	       8 allocs/op
+BenchmarkPoolDemand/borrow2-4         	     194	   1901173 ns/op	31457540 B/op	       8 allocs/op
+BenchmarkPoolDemand/borrow2-4         	     175	   1795149 ns/op	31457546 B/op	       8 allocs/op
+BenchmarkPoolDemand/borrow6-4         	     234	   2268609 ns/op	31457537 B/op	       8 allocs/op
+BenchmarkPoolDemand/borrow6-4         	     236	   1499510 ns/op	31457536 B/op	       8 allocs/op
+BenchmarkPoolDemand/borrow6-4         	     202	   1744593 ns/op	31457537 B/op	       8 allocs/op
+BenchmarkPoolDemand/reused-4          	 7295671	        52.22 ns/op	       0 B/op	       0 allocs/op
+BenchmarkPoolDemand/reused-4          	 6089124	        53.27 ns/op	       0 B/op	       0 allocs/op
+BenchmarkPoolDemand/reused-4          	 7314231	        56.39 ns/op	       0 B/op	       0 allocs/op
+PASS
+ok  	github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager	7.608s
+latest
+goos: linux
+goarch: amd64
+pkg: github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager
+cpu: AMD EPYC 9V74 80-Core Processor
+BenchmarkPoolDemand/borrow1-4         	     322	    938808 ns/op	 5243249 B/op	       4 allocs/op
+BenchmarkPoolDemand/borrow1-4         	    1088	    311758 ns/op	 5243248 B/op	       4 allocs/op
+BenchmarkPoolDemand/borrow1-4         	    1592	    222920 ns/op	 5243248 B/op	       4 allocs/op
+BenchmarkPoolDemand/borrow2-4         	     532	    575229 ns/op	10486128 B/op	       5 allocs/op
+BenchmarkPoolDemand/borrow2-4         	     567	    584307 ns/op	10486129 B/op	       5 allocs/op
+BenchmarkPoolDemand/borrow2-4         	     553	    568450 ns/op	10486129 B/op	       5 allocs/op
+BenchmarkPoolDemand/borrow6-4         	     129	   2504229 ns/op	31457648 B/op	       9 allocs/op
+BenchmarkPoolDemand/borrow6-4         	     195	   1762744 ns/op	31457649 B/op	       9 allocs/op
+BenchmarkPoolDemand/borrow6-4         	     228	   2184031 ns/op	31457650 B/op	       9 allocs/op
+BenchmarkPoolDemand/reused-4          	 4451178	        79.16 ns/op	       0 B/op	       0 allocs/op
+BenchmarkPoolDemand/reused-4          	 4382820	        82.81 ns/op	       0 B/op	       0 allocs/op
+BenchmarkPoolDemand/reused-4          	 4375342	        83.46 ns/op	       0 B/op	       0 allocs/op
+PASS
+ok  	github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager	6.891s

@@ -1,0 +1,6 @@
+baseline,mbps,delay_ms,stripes,compressed,raw_mib,trials,old_peak_mib,old_mib_s,old_min,old_max,old_busy,new_peak_mib,new_mib_s,new_min,new_max,new_busy,rss_pct,rate_pct
+unchanged,5000,50,4,false,256,10,202.9,291.8,212.5,320.8,5,170.3,308.3,232.3,317.8,5,-16.1,5.6
+unchanged,5000,50,4,false,1024,12,204.6,463.6,455.0,479.7,5,179.9,466.9,443.4,483.6,5,-12.1,0.7
+unchanged,1000,10,16,true,1600,4,1097.0,98.7,92.6,100.1,4,711.3,99.5,98.4,99.8,4,-35.2,0.7
+unchanged,1000,30,1,false,512,4,81.6,114.0,112.1,115.7,5,79.5,114.3,113.9,114.8,5,-2.6,0.3
+unchanged,1000,10,16,true,4096,4,1205.8,108.9,107.5,110.6,5,1144.4,110.0,108.6,110.2,5,-5.1,1.0

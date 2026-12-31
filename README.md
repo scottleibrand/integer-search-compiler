@@ -126,6 +126,8 @@ Measure the whole application with representative inputs. Include build time, da
 
 ## What Lean verifies
 
+A standalone [S3 streaming upload experiment](examples/s3-upload/README.md) models how many part buffers an on-demand pool needs. Lean proves the count bound. A separate Vitess benchmark measures memory and throughput.
+
 Lean checks equivalence of guarded rules within their mathematical models and can check concrete compiler plans. The Python source matcher, bindings, runtime and generated native code still require review and tests. The statistical adapters have separate proofs and differential tests. See the [verification guide](VERIFICATION.md) for the scope of each check.
 
 [MIT license](LICENSE) · Developed with OpenAI Codex. External programs and data used for optional replays retain their own licenses.

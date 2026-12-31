@@ -1,0 +1,10 @@
+lazy
+ok  	github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager	12.046s
+ok  	github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager	10.963s
+ok  	github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager	3.070s
+ok  	vitess.io/vitess/go/vt/mysqlctl/s3backupstorage	1.073s
+latest
+ok  	github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager	9.174s
+ok  	github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager	6.733s
+ok  	github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager	1.645s
+ok  	vitess.io/vitess/go/vt/mysqlctl/s3backupstorage	1.074s

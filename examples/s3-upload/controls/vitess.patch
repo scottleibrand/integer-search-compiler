@@ -1,0 +1,194 @@
+diff --git a/changelog/25.0/25.0.0/summary.md b/changelog/25.0/25.0.0/summary.md
+index b9e954a..074018b 100644
+--- a/changelog/25.0/25.0.0/summary.md
++++ b/changelog/25.0/25.0.0/summary.md
+@@ -94,6 +94,7 @@
+     - **[Backup/Restore](#minor-changes-backup)**
+         - [Chunked backup/restore for the builtinbackupengine](#backup-chunked-builtin)
+         - [Slow clean mysqld shutdowns no longer fail backups](#backup-mysqld-shutdown-timeout)
++        - [S3 upload concurrency](#s3-backup-upload-concurrency)
+         - [Parallel S3 downloads during restore](#vttablet-s3-parallel-downloads)
+         - [AWS SDK retry changes in S3 backups and restores](#backup-s3-aws-retry-behavior)
+         - [lz4 engine: library upgrade and `--compression-level` mapping](#backup-lz4-v4)
+@@ -1291,6 +1292,12 @@ User-visible consequences:
+ 
+ The `BUILD_GIT_REV`, `BUILD_GIT_BRANCH`, and `BUILD_TIME` environment-variable overrides still work for builds without VCS metadata (e.g. from a release tarball). When `BUILD_TIME` is set, it takes precedence over the commit time.
+ 
++#### <a id="s3-backup-upload-concurrency"/>S3 upload concurrency</a>
++
++Set `--s3-backup-upload-concurrency` to a value from 1 to 5 to limit parallel part uploads per file. The default of 5 preserves the existing behavior. Lower values can slow backups on high-latency links.
++
++The AWS transfer manager currently allocates one more part buffer than the concurrency setting for each active multipart upload. With 16 stripes and 5 MiB parts, reducing concurrency from 5 to 2 reduces this pool from 480 MiB to 240 MiB. Compression, other buffers and in-flight requests need additional memory. Large backups can use larger parts. Restore settings are unchanged.
++
+ #### <a id="vttablet-s3-parallel-downloads"/>Parallel S3 downloads during restore</a>
+ 
+ S3 backup restores can now use the AWS SDK v2 transfer manager for parallel downloads. Each file is fetched via concurrent byte-range GETs instead of a single sequential stream, which should reduce restore wall-clock time for large backups.
+diff --git a/go/flags/endtoend/vtbackup.txt b/go/flags/endtoend/vtbackup.txt
+index 0ecd570..e09ce7f 100644
+--- a/go/flags/endtoend/vtbackup.txt
++++ b/go/flags/endtoend/vtbackup.txt
+@@ -225,6 +225,7 @@ Flags:
+       --s3-backup-storage-bucket string                             S3 bucket to use for backups.
+       --s3-backup-storage-root string                               root prefix for all backup-related object names.
+       --s3-backup-tls-skip-verify-cert[=true|false]                 skip the 'certificate is valid' check for SSL connections.
++      --s3-backup-upload-concurrency int                            Maximum simultaneous S3 part uploads per file (1-5). Lower values reduce buffer memory but may slow backups. (default 5)
+       --security-policy string                                      the name of a registered security policy to use for controlling access to URLs - empty means allow all for anyone (built-in policies: deny-all, read-only)
+       --sql-max-length-errors int                                   truncate queries in error logs to the given length (default unlimited)
+       --sql-max-length-ui int                                       truncate queries in debug UIs to the given length (default 512) (default 512)
+diff --git a/go/flags/endtoend/vtctld.txt b/go/flags/endtoend/vtctld.txt
+index 0d6643c..c57d292 100644
+--- a/go/flags/endtoend/vtctld.txt
++++ b/go/flags/endtoend/vtctld.txt
+@@ -115,6 +115,7 @@ Flags:
+       --s3-backup-storage-bucket string                                               S3 bucket to use for backups.
+       --s3-backup-storage-root string                                                 root prefix for all backup-related object names.
+       --s3-backup-tls-skip-verify-cert[=true|false]                                   skip the 'certificate is valid' check for SSL connections.
++      --s3-backup-upload-concurrency int                                              Maximum simultaneous S3 part uploads per file (1-5). Lower values reduce buffer memory but may slow backups. (default 5)
+       --schema-change-check-interval duration                                         How often the schema change dir is checked for schema changes. This value must be positive; if zero or lower, the default of 1m is used. (default 1m0s)
+       --schema-change-controller string                                               Schema change controller is responsible for finding schema changes and responding to schema change events.
+       --schema-change-dir string                                                      Directory containing schema changes for all keyspaces. Each keyspace has its own directory, and schema changes are expected to live in '$KEYSPACE/input' dir. (e.g. 'test_keyspace/input/*sql'). Each sql file represents a schema change.
+diff --git a/go/flags/endtoend/vttablet.txt b/go/flags/endtoend/vttablet.txt
+index 4bbbc2c..2ca87e9 100644
+--- a/go/flags/endtoend/vttablet.txt
++++ b/go/flags/endtoend/vttablet.txt
+@@ -337,6 +337,7 @@ Flags:
+       --s3-backup-storage-bucket string                                               S3 bucket to use for backups.
+       --s3-backup-storage-root string                                                 root prefix for all backup-related object names.
+       --s3-backup-tls-skip-verify-cert[=true|false]                                   skip the 'certificate is valid' check for SSL connections.
++      --s3-backup-upload-concurrency int                                              Maximum simultaneous S3 part uploads per file (1-5). Lower values reduce buffer memory but may slow backups. (default 5)
+       --sanitize-log-messages[=true|false]                                            Remove potentially sensitive information in tablet INFO, WARNING, and ERROR log messages such as query parameters.
+       --schema-change-reload-timeout duration                                         query server schema change reload timeout, this is how long to wait for the signaled schema reload operation to complete before giving up. It also bounds, separately, how long a vstream that reads a schema-changing DDL waits for MySQL to commit it before reloading the schema (default 30s)
+       --schema-version-max-age-seconds int                                            max age of schema version records to kept in memory by the vreplication historian
+diff --git a/go/vt/mysqlctl/s3backupstorage/s3.go b/go/vt/mysqlctl/s3backupstorage/s3.go
+index 952f4bd..409ea7c 100644
+--- a/go/vt/mysqlctl/s3backupstorage/s3.go
++++ b/go/vt/mysqlctl/s3backupstorage/s3.go
+@@ -59,10 +59,16 @@ import (
+ 	"vitess.io/vitess/go/vt/log"
+ 	stats "vitess.io/vitess/go/vt/mysqlctl/backupstats"
+ 	"vitess.io/vitess/go/vt/mysqlctl/backupstorage"
++	vtrpcpb "vitess.io/vitess/go/vt/proto/vtrpc"
+ 	"vitess.io/vitess/go/vt/servenv"
++	"vitess.io/vitess/go/vt/vterrors"
+ )
+ 
+ const (
++	// Keep the transfer manager's existing per-file default as the ceiling.
++	// Each multipart upload allocates (concurrency + 1) part buffers.
++	maxUploadConcurrency = 5
++
+ 	sseCustomerPrefix = "sse_c:"
+ 	MaxPartSize       = 1024 * 1024 * 1024 * 5 // 5GiB - limited by AWS https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html
+ 
+@@ -102,6 +108,8 @@ var (
+ 	// path component delimiter
+ 	delimiter = "/"
+ 
++	uploadConcurrency = maxUploadConcurrency
++
+ 	// minimum part size
+ 	minPartSize int64 = 5 * 1024 * 1024 // 5MiB - AWS requirement
+ 
+@@ -127,6 +135,7 @@ func registerFlags(fs *pflag.FlagSet) {
+ 	utils.SetFlagStringVar(fs, &sse, "s3-backup-server-side-encryption", "", "server-side encryption algorithm (e.g., AES256, aws:kms, sse_c:/path/to/key/file).")
+ 	utils.SetFlagInt64Var(fs, &minPartSize, "s3-backup-aws-min-partsize", minPartSize, "Minimum part size to use, defaults to 5MiB but can be increased due to the dataset size.")
+ 	utils.SetFlagInt64Var(fs, &downloadPartSize, "s3-backup-download-part-size", 8*1024*1024, "Part size in bytes for parallel S3 downloads via transfer manager.")
++	utils.SetFlagIntVar(fs, &uploadConcurrency, "s3-backup-upload-concurrency", maxUploadConcurrency, "Maximum simultaneous S3 part uploads per file (1-5). Lower values reduce buffer memory but may slow backups.")
+ 	utils.SetFlagIntVar(fs, &downloadConcurrency, "s3-backup-download-concurrency", 1, "Number of parallel goroutines for S3 downloads. Set > 1 to enable parallel byte-range GETs via the transfer manager (recommended: 2-10).")
+ }
+ 
+@@ -242,6 +251,10 @@ func (bh *S3BackupHandle) AddFile(ctx context.Context, filename string, filesize
+ 		return nil, errors.New("AddFile cannot be called on read-only backup")
+ 	}
+ 
++	if uploadConcurrency < 1 || uploadConcurrency > maxUploadConcurrency {
++		return nil, vterrors.Errorf(vtrpcpb.Code_INVALID_ARGUMENT, "--s3-backup-upload-concurrency must be between 1 and %d, got %d", maxUploadConcurrency, uploadConcurrency)
++	}
++
+ 	partSizeBytes, err := calculateUploadPartSize(filesize)
+ 	if err != nil {
+ 		return nil, err
+@@ -265,6 +278,7 @@ func (bh *S3BackupHandle) handleAddFile(ctx context.Context, filename string, pa
+ 		tmClient := transfermanager.New(&timedS3Client{client: bh.s3Client, sendStats: sendStats}, func(o *transfermanager.Options) {
+ 			o.PartSizeBytes = partSizeBytes
+ 			o.MultipartUploadThreshold = partSizeBytes
++			o.Concurrency = uploadConcurrency
+ 		})
+ 
+ 		// Convert ServerSideEncryption type from s3/types to transfermanager/types
+diff --git a/go/vt/mysqlctl/s3backupstorage/s3_test.go b/go/vt/mysqlctl/s3backupstorage/s3_test.go
+index 04de963..4d9e81c 100644
+--- a/go/vt/mysqlctl/s3backupstorage/s3_test.go
++++ b/go/vt/mysqlctl/s3backupstorage/s3_test.go
+@@ -34,6 +34,7 @@ import (
+ 	"sync"
+ 	"sync/atomic"
+ 	"testing"
++	"testing/synctest"
+ 	"time"
+ 
+ 	"github.com/aws/aws-sdk-go-v2/aws"
+@@ -378,6 +379,63 @@ func TestAddFileErrorStats(t *testing.T) {
+ 	require.Empty(t, scopedStats.TimedIncrementBytesCalls)
+ }
+ 
++func TestInvalidUploadConcurrency(t *testing.T) {
++	old := uploadConcurrency
++	t.Cleanup(func() { uploadConcurrency = old })
++	for _, n := range []int{-1, 0, 6} {
++		uploadConcurrency = n
++		f, err := new(S3BackupHandle).AddFile(t.Context(), "file", 1)
++		require.ErrorContains(t, err, "--s3-backup-upload-concurrency")
++		assert.Nil(t, f)
++	}
++}
++
++type uploadHTTPClient func(*http.Request) (*http.Response, error)
++
++func (f uploadHTTPClient) Do(r *http.Request) (*http.Response, error) { return f(r) }
++
++func TestUploadConcurrency(t *testing.T) {
++	old := uploadConcurrency
++	t.Cleanup(func() { uploadConcurrency = old })
++	for _, limit := range []int{1, 2, 5} {
++		t.Run(strconv.Itoa(limit), func(t *testing.T) {
++			synctest.Test(t, func(t *testing.T) {
++				uploadConcurrency = limit
++				// Hold all part requests until the uploader runs out of workers.
++				release := make(chan struct{})
++				var started atomic.Int32
++				mock := &mockS3Server{uploadedParts: make(map[string][][]byte)}
++				client := uploadHTTPClient(func(r *http.Request) (*http.Response, error) {
++					if r.Method == http.MethodPut && r.URL.Query().Has("partNumber") {
++						started.Add(1)
++						<-release
++					}
++					w := httptest.NewRecorder()
++					mock.serveDefault(w, r)
++					return w.Result(), nil
++				})
++				bh := &S3BackupHandle{
++					s3Client: s3.NewFromConfig(aws.Config{Region: "us-east-1", Credentials: aws.AnonymousCredentials{}, HTTPClient: client}),
++					bs:       &S3BackupStorage{params: backupstorage.Params{Logger: logutil.NewMemoryLogger(), Stats: stats.NoStats()}},
++				}
++				f, err := bh.AddFile(t.Context(), "file", 26<<20)
++				require.NoError(t, err)
++				go func() {
++					defer f.Close()
++					_, err := f.Write(make([]byte, 26<<20))
++					assert.NoError(t, err)
++				}()
++				synctest.Wait()
++				assert.Equal(t, int32(limit), started.Load())
++				close(release)
++				bh.Wait()
++				require.NoError(t, bh.Error())
++				assert.Equal(t, int32(6), started.Load())
++			})
++		})
++	}
++}
++
+ func TestAddFileMultipartStats(t *testing.T) {
+ 	mockServer := newMockS3Server()
+ 	defer mockServer.Close()
