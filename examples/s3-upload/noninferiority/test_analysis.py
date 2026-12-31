@@ -1,5 +1,9 @@
 """Known controls for the statistics and the fixed-schedule data checks."""
 import copy
+from fractions import Fraction
+from itertools import combinations
+from math import comb, prod
+from order_check import upper_tail
 import unittest
 from analyze import analyze, lower_median, schedule
 
@@ -23,6 +27,15 @@ class TestAnalysis(unittest.TestCase):
                 self.assertAlmostEqual(result["lower95"], rate / 1000000)
                 self.assertEqual(result["pass_3pct"], rate > 970000)
                 self.assertEqual(result["median_paired_rss_reduction"], 0.25)
+
+    def test_balanced_order_tail(self):
+        factors = [Fraction(i, 5) for i in (2, 3, 3, 4, 5, 6, 8, 8)]
+        choices = list(combinations(range(8), 4))
+        scores = [prod(factors[i] for i in a) for a in choices]
+        for a, score in zip(choices, scores):
+            exact = sum(v >= score for v in scores)
+            self.assertEqual(upper_tail(factors, a), (exact, comb(8, 4)))
+        self.assertEqual(upper_tail([Fraction(1)] * 10, range(5)), (252, 252))
 
     def test_sign_limits(self):
         for n, rank in ((10, 2), (12, 3), (24, 8)):

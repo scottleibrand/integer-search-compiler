@@ -1,0 +1,5 @@
+1600 MiB, n=24, paired lower limit 1.009909, one-sided p=3.65179e-08
+4096 MiB, n=12, paired lower limit 0.991470, one-sided p=5.7987e-06
+1024 MiB, n=24, paired lower limit 0.980337, one-sided p=0.00365072
+512 MiB, n=10, paired lower limit 0.993981, one-sided p=1.91817e-06
+256 MiB, n=24, paired lower limit 0.990826, one-sided p=0.0102316

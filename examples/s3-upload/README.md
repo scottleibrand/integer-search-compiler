@@ -1,6 +1,6 @@
 # Allocate multipart upload buffers as streams need them
 
-This [prototype patch](demand.patch) for the AWS SDK for Go v2 reduces memory use when several S3 uploads stream from pipes. It keeps the same concurrency ceiling and requires no new setting. With Vitess, peak client memory fell in 34 of 34 paired local tests. Throughput was higher in 17 pairs and lower in 17. Savings shrank as streams filled more of their buffers.
+This [prototype patch](demand.patch) for the AWS SDK for Go v2 reduces memory use when several S3 uploads stream from pipes. It keeps the same concurrency ceiling and requires no new setting. In a [prospective follow-up with 94 fresh pairs](noninferiority/README.md), all five local Vitess workloads passed a 3% throughput noninferiority test. Peak client memory fell in 93 pairs. The primary 16-stripe case saved a median 37.3% within pairs. Savings shrank as the streams filled more buffers. The test does not establish production S3 performance.
 
 OpenAI Codex developed the patch, benchmark, Lean model and analysis at Scott Leibrand's direction. This standalone experiment grew out of research on buffering during data transfers. It uses a standard resource pool technique. It makes no claim of mathematical novelty and does not require the Integer Search Compiler.
 
@@ -12,7 +12,7 @@ The current pool allocates every slice up front. The patch takes a permit, reuse
 
 For 16 files, six slots per file and 5 MiB parts, the eager pools allocate 480 MiB of backing arrays. Two buffers ever needed per file would cost 160 MiB. Six would still cost 480 MiB. The first read, other buffers, allocator behavior, garbage collection and compression also affect RSS. In-flight HTTP requests are not the number of buffers held.
 
-## Confirmation with unchanged Vitess upload code
+## Initial 34 pairs with unchanged Vitess upload code
 
 Peak client RSS fell in all 34 paired runs. The candidate was faster in 17 of 34. Treat throughput as broadly similar in these experiments. In the fast 1 GiB test, the ratio of medians favored the patch by 0.7%, while the median within-pair change was −0.2%. Small timing differences are unstable. Prefer this approach for many streams that rarely fill their pools. Do not promise savings for long saturated transfers.
 
@@ -42,7 +42,7 @@ The internal SDK calls Close after the upload workers finish. The tests also che
 
 ## Audit and reproduction
 
-[Tests](checked.log) cover both SDK versions, targeted race detection, 100 pool-test repetitions and Vitess s3backupstorage. New tests exercise growth, reuse, cancellation, exhaustion, close and concurrent capacity. A prototype queried context.Err early and failed SDK cancellation tests. The final patch preserves the original Done check. The [56 exploratory trials](results.csv) used an [experimental Vitess concurrency flag](controls/vitess.patch) at its default five workers, with [v0.6.8](pinned.csv) and [v0.6.13](current.csv), before the cancellation and close adjustments. They included a 5% median throughput loss in the short four-stripe case. Use the final confirmation as primary evidence. The replay uses the corrected patch throughout.
+[Tests](checked.log) cover both SDK versions, targeted race detection, 100 pool-test repetitions and Vitess s3backupstorage. New tests exercise growth, reuse, cancellation, exhaustion, close and concurrent capacity. A prototype queried context.Err early and failed SDK cancellation tests. The final patch preserves the original Done check. The [56 exploratory trials](results.csv) used an [experimental Vitess concurrency flag](controls/vitess.patch) at its default five workers, with [v0.6.8](pinned.csv) and [v0.6.13](current.csv), before the cancellation and close adjustments. They included a 5% median throughput loss in the short four-stripe case. The subsequent [prospective analysis](noninferiority/README.md) uses fresh observations only. The replay uses the corrected patch throughout.
 
 [Lean 4.35.0](Pool.lean) proves the count invariant for arbitrary valid interleavings of reserve, borrow, return and release before close. Allocated part arrays equal the maximum simultaneous borrows so far, at most capacity, with strictly fewer payload bytes if demand stays below capacity. The model assumes paired operations and same-sized returns. It excludes channel metadata, Go implementation semantics, cancellation, scheduling, RSS and performance. [Axiom report](proof.txt).
 
