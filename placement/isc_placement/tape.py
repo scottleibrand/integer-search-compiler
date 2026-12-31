@@ -3,6 +3,7 @@
 Rules that do not depend on time are left to check() at one step. So is everything about
 soft limits and pools, which this does not support.
 """
+from copy import copy
 from fractions import Fraction
 from math import lcm
 from operator import add, sub
@@ -59,6 +60,15 @@ class Tape:
             from .percentiles import read_rules
             require(self.supported, "end_percentiles support no pools or soft_limits")
             self.rules = read_rules(self, snapshot["end_percentiles"])
+
+    def like(self, snapshot):
+        """This tape for a snapshot that differs only in max_moves and min_gain, without reading the loads again."""
+        out = copy(self)
+        out.snapshot, out.m, out.hit = snapshot, copy(self.m), {}
+        out.m.snapshot, out.m.max_moves = snapshot, snapshot.get("max_moves")
+        if self.m.balance:
+            out.m.min_gain = number(snapshot["objective"]["min_gain"])
+        return out
 
     def busy(self):
         """Time steps of each rule to begin with: those that are busiest now."""

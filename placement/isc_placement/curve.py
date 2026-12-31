@@ -13,7 +13,7 @@ def propose_curve(snapshot, seconds=60, moves=10, **options):
     Return a row for each number of moves that buys something. min_gain does not limit the rows.
     It only decides which of them is `best`. Every plan passes check() on the snapshot itself.
     """
-    from .series import accepted, check_series, propose_series, timed
+    from .series import _receipt, accepted, propose_series, timed
     from .solve import Search, propose
     from . import Model
     goal = snapshot.get("objective", {})
@@ -23,9 +23,15 @@ def propose_curve(snapshot, seconds=60, moves=10, **options):
     series, until = timed(snapshot), monotonic()+seconds
     if "max_moves" in snapshot:
         counts = [n for n in counts if n < snapshot["max_moves"]]+[snapshot["max_moves"]]*(max(counts) >= snapshot["max_moves"] > 0)
-    judge = check_series if series else check
-    small = {k: x for k, x in snapshot.items()}
+    judge = check
+    small, tape = {k: x for k, x in snapshot.items()}, None
+    free = snapshot | dict(objective=goal | dict(min_gain=0))
     if series:
+        from .tape import Tape
+        tape = Tape(free)       # Reading the loads can take seconds, so do that once.
+
+        def judge(snapshot, plan):
+            return _receipt(snapshot, plan, tape.like(snapshot))
         from .series import at_steps, bare
         small = at_steps(snapshot, {0})
     m = Model(small)
@@ -54,14 +60,12 @@ def propose_curve(snapshot, seconds=60, moves=10, **options):
     if not found or None in m.current.values():
         counts.insert(0, 0)     # New VMs may fit without a move.
     last, tried, reason, lows = None, [], None, {}
-    judged, free = None, snapshot | dict(objective=goal | dict(min_gain=0))
+    judged = None
     accept = options.get("accept")
     # Good plans for every number of moves at once, to begin with.
     from .quick import Quick, quick, standstill
     if series:
         from .series import busiest, settle
-        from .tape import Tape
-        tape = Tape(free)
         judged = busiest(tape)
     fast, takers, still = standstill(free, tape.m if series else Model(free), tape if series else None)
     if still and (options.get("executable") or options.get("extra_moves") or accept or m.brim):
@@ -80,6 +84,12 @@ def propose_curve(snapshot, seconds=60, moves=10, **options):
             continue
         note(plan, receipt)
         quickly.add(len(plan["steps"]))
+    if counts and max(counts) > 0:
+        from .relaxed import relaxed
+        top = max(counts)
+        part = free | dict(max_moves=top)
+        left = until-monotonic()
+        lows = relaxed(tape.like(part).m if series else Model(part), monotonic()+left/5, tape and tape.like(part), sizes=range(1, top+1) if top <= 30 else [n for n in counts if n]) or {}
     # A host that starts over a limit needs some moves before there is any plan. The fewest are not known, so begin with the most.
     needs, helper = None, fast or Quick(tape.m if series else Model(free), tape if series else None)
     relief = helper.relieve() if counts and helper.ok and (not found or m.targets) else None
@@ -108,12 +118,13 @@ def propose_curve(snapshot, seconds=60, moves=10, **options):
         part = snapshot | dict(max_moves=n, objective=goal | dict(min_gain=0))
         begin = min((x for k, x in found.items() if k <= n), key=lambda x: x[0][:2], default=(None, None))[1]
         run = propose_series if series else propose
+        more = dict(_tape=tape.like(part), _floor=lows.get(n)) if series else {}
         share = left/2 if not found and i == 0 and len(counts) > 1 else left/max(1, sum(x > impossible for x in counts[i:]))
-        last = run(part, share, _start=begin and {k: begin[k] for k in ("assign", "retired", "steps") if k in begin}, **options)
+        last = run(part, share, _start=begin and {k: begin[k] for k in ("assign", "retired", "steps") if k in begin}, **more, **options)
         tried.append(n)
         aim = next(iter(last.get("objectives", ())), {})
         if aim.get("name") == "balance" and aim["at_least"] is not None:
-            lows[n] = Fraction(aim["at_least"])
+            lows[n] = max(lows.get(n, 0), Fraction(aim["at_least"]))
         if "plan" in last:
             note(last["plan"], judge(snapshot, last["plan"]), n if last["proven_optimal"] else None)
         elif last["status"].startswith("infeasible"):
@@ -121,7 +132,8 @@ def propose_curve(snapshot, seconds=60, moves=10, **options):
             ended = last["status"]
         if not found and i == 0 and n > impossible and needs is None and len(counts) > 1:
             # Is it the number of moves?
-            other = run({k: x for k, x in part.items() if k != "max_moves"}, (until-monotonic())/2, **options)
+            loose = {k: x for k, x in part.items() if k != "max_moves"}
+            other = run(loose, (until-monotonic())/2, **(dict(_tape=tape.like(loose)) if series else {}), **options)
             if "plan" in other:
                 needs = other["receipt"].get("sequence_moves", other["receipt"]["moves"])
             elif other["status"].startswith("infeasible"):

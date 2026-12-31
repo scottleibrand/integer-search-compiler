@@ -83,6 +83,10 @@ class Prices:
 
     def bound(self):
         """The score that no plan with up to `most` moves gets below."""
+        return self.bounds([self.most])[self.most]
+
+    def bounds(self, counts):
+        """The same for each of these numbers of moves. The prices hold for all of them."""
         q, base = self.q, Fraction(0)
         for k, aim in enumerate(q.m.balance.values()):
             total = Fraction(sum(p*int(q.rows[i][5][h]) for (j, i, h, _), p in self.share.items() if j == k), FINE)
@@ -96,7 +100,8 @@ class Prices:
         for k, x in self.extra.items():
             if x:
                 base -= Fraction(x, FINE)*(sum(self.full(k))-self.aims[k].keep)
-        return base+sum(x for x in sorted(self.wins())[:self.most] if x < 0)
+        gains = sorted(x for x in self.wins() if x < 0)
+        return {n: base+sum(gains[:n]) for n in counts}
 
     def full(self, k):
         """How many guests fit on each host if it is empty."""
@@ -216,8 +221,11 @@ end Site
         return min(self.q.rows[i][5][h], self.q.ends[i][h])
 
 
-def relaxed(m, until, tape=None, goal=None):
-    """(The best bound found by then, its Prices), or None. It stops early once `goal`, the score of a plan, is reached."""
+def relaxed(m, until, tape=None, goal=None, sizes=None):
+    """(The best bound found by then, its Prices), or None. It stops early once `goal`, the score of a plan, is reached.
+
+    With sizes, it is {number of moves: bound} for each of them instead. The model stays, so each after the first is quick.
+    """
     from .quick import EXACT, Quick
     if not m.balance or m.optional or m.retire or m.pools or m.soft or tape is not None and not tape.supported:
         return None
@@ -230,7 +238,7 @@ def relaxed(m, until, tape=None, goal=None):
     if not q.ok:
         return None
     most = sum(q.allowed.any(1)) if m.max_moves is None else m.max_moves
-    prices, best = Prices(q, int(most)), None
+    prices = Prices(q, int(most))
     names = [row[0] for row in q.rows]
     lp = pywraplp.Solver.CreateSolver("GLOP")
     big = lp.infinity()
@@ -248,9 +256,9 @@ def relaxed(m, until, tape=None, goal=None):
         for j in js:
             row.SetCoefficient(going[j], 1)
     if m.max_moves is not None:
-        row = lp.Constraint(-big, m.max_moves)
+        limit = lp.Constraint(-big, m.max_moves)
         for x in going:
-            row.SetCoefficient(x, 1)
+            limit.SetCoefficient(x, 1)
     goals = lp.Objective()
     goals.SetMinimization()
     for x, (v, _) in zip(going, where.tolist()):
@@ -311,59 +319,75 @@ def relaxed(m, until, tape=None, goal=None):
     capped = {(i, h) for i, row in enumerate(q.rows) for h in range(len(q.hosts)) if prices.top(i, h) < EXACT and row[3][h].max() <= prices.top(i, h)}
     counts = {(k, i) for k, aim in enumerate(aims) if not aim.guest for i, r in enumerate(names) if r in aim.of}
     needs = [(k, i) for k, aim in enumerate(aims) for i, r in enumerate(names) if r in aim.guest]
-    x = np.zeros(len(where))
-    while True:
-        more = []
-        for k, i in needs:
-            for h in range(len(q.hosts)):
-                most_ = prices.guests(k, i, h)[3]
-                if not most_:
-                    continue
-                ins, outs = ([j for j in table.get(h, ()) if x[j] > 1e-9] for table in (come, leave))
-                size, fit, inn, out = prices.steps(k, i, h, slice(None), [where[j][0] for j in ins+outs])
-                now = most_-fit+(x[ins]@inn[:len(ins)]-x[outs]@out[len(ins):])/size
-                t = int(now.argmax())
-                if (k, i, h, t) not in tight and now[t] > (lost[k, h].solution_value() if rows or tight else 0)+1e-7:
-                    more.append((k, i, h, t))
-        moved = np.zeros((len(q.vms), len(q.hosts)))
-        moved[where[:, 0], where[:, 1]] = x
-        gone, new = moved.sum(1), []
-        for i, (_, use, free, load, *_) in enumerate(q.rows):
-            now = load+moved.T@use
-            np.subtract.at(now, q.home, gone[:, None]*free)
-            for h in range(len(q.hosts)):
-                t = int(now[h].argmax())
-                if (i, h) in capped and (i, h, t) not in rows and now[h, t] > prices.top(i, h)*(1+1e-7):
-                    new.append((i, h, t))
-                for k in (k for k, j in counts if j == i):
-                    c = q.rows[i][5][h]
-                    if c > 0 and (k, i, h, t) not in rows and now[h, t]/c > (share[k, h].solution_value() if rows else -1)+1e-7:
-                        new.append((k, i, h, t))
-        if not new and not more or monotonic() >= until:
-            return best
-        for key in new:
-            add(key)
-        for key in more:
-            cut(key)
-        lp.SetTimeLimit(max(1, int(1000*min(until-monotonic(), 10**6))))
-        if lp.Solve() != pywraplp.Solver.OPTIMAL:
-            return best
-        x = np.array([y.solution_value() for y in going])
-        prices = Prices(q, int(most))
-        for key, row in rows.items():
-            size = float(q.rows[key[-3]][5][key[-2]]) if len(key) == 4 else max(float(prices.top(*key[:2])), 1.)
-            p = floor(max(0., -row.dual_value())/size*FINE)
-            if p:
-                (prices.share if len(key) == 4 else prices.limit)[key] = p
-        for key, row in tight.items():
-            p = floor(max(0., -row.dual_value())/prices.one(key)[0]*FINE)
-            if p:
-                prices.cut[key] = p
-        now = prices.trimmed().bound()
-        if best is None or now > best[0]:
-            best = now, prices
-        if goal is not None and best[0] >= goal:
-            return best
+    x, got = np.zeros(len(where)), {}       # The last solution. The solver forgets it when the model changes.
+
+    def converge(most, goal=None):
+        nonlocal x, prices, got
+        best, fresh = None, bool(rows or tight)
+        while True:
+            more = []
+            for k, i in needs:
+                for h in range(len(q.hosts)):
+                    most_ = prices.guests(k, i, h)[3]
+                    if not most_:
+                        continue
+                    ins, outs = ([j for j in table.get(h, ()) if x[j] > 1e-9] for table in (come, leave))
+                    size, fit, inn, out = prices.steps(k, i, h, slice(None), [where[j][0] for j in ins+outs])
+                    now = most_-fit+(x[ins]@inn[:len(ins)]-x[outs]@out[len(ins):])/size
+                    t = int(now.argmax())
+                    if (k, i, h, t) not in tight and now[t] > got.get(("lost", k, h), 0)+1e-7:
+                        more.append((k, i, h, t))
+            moved = np.zeros((len(q.vms), len(q.hosts)))
+            moved[where[:, 0], where[:, 1]] = x
+            gone, new = moved.sum(1), []
+            for i, (_, use, free, load, *_) in enumerate(q.rows):
+                now = load+moved.T@use
+                np.subtract.at(now, q.home, gone[:, None]*free)
+                for h in range(len(q.hosts)):
+                    t = int(now[h].argmax())
+                    if (i, h) in capped and (i, h, t) not in rows and now[h, t] > prices.top(i, h)*(1+1e-7):
+                        new.append((i, h, t))
+                    for k in (k for k, j in counts if j == i):
+                        c = q.rows[i][5][h]
+                        if c > 0 and (k, i, h, t) not in rows and now[h, t]/c > got.get(("share", k, h), -1)+1e-7:
+                            new.append((k, i, h, t))
+            if not fresh and not new and not more or monotonic() >= until:
+                return best
+            for key in new:
+                add(key)
+            for key in more:
+                cut(key)
+            lp.SetTimeLimit(max(1, int(1000*min(until-monotonic(), 10**6))))
+            if lp.Solve() != pywraplp.Solver.OPTIMAL:
+                return best
+            x, fresh = np.array([y.solution_value() for y in going]), False
+            got = {(name, *key): y.solution_value() for name, table in (("lost", lost), ("share", share)) for key, y in table.items()}
+            prices = Prices(q, int(most))
+            for key, row in rows.items():
+                size = float(q.rows[key[-3]][5][key[-2]]) if len(key) == 4 else max(float(prices.top(*key[:2])), 1.)
+                p = floor(max(0., -row.dual_value())/size*FINE)
+                if p:
+                    (prices.share if len(key) == 4 else prices.limit)[key] = p
+            for key, row in tight.items():
+                p = floor(max(0., -row.dual_value())/prices.one(key)[0]*FINE)
+                if p:
+                    prices.cut[key] = p
+            now = prices.trimmed().bound()
+            if best is None or now > best[0]:
+                best = now, prices
+            if goal is not None and best[0] >= goal:
+                return best
+    if sizes is None:
+        return converge(most, goal)
+    out = {}
+    for n in sorted(sizes, reverse=True):
+        limit.SetUb(float(n))
+        best = converge(n)
+        for k, low in best[1].bounds(sizes).items() if best else ():
+            out[k] = max(low, out.get(k, low))
+        if monotonic() >= until:
+            break
+    return out or None
 
 
 def lower(snapshot, seconds=30):

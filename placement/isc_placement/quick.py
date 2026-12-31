@@ -453,11 +453,11 @@ def standstill(snapshot, m, tape=None):
     if moves:
         return q, takers, None
     from . import check, digest
-    from .series import bare, check_series
+    from .series import _receipt, bare
     plan = bare(snapshot, dict(assign=dict(m.current), retired=[], steps=[]))
     out = dict(snapshot_sha256=digest(snapshot), reason="no VM can move to any other host without breaking a limit there at once, so no plan of single moves exists") | takers
     try:
-        receipt = (check_series if tape is not None else check)(snapshot, plan)
+        receipt = _receipt(snapshot, plan, tape) if tape is not None else check(snapshot, plan)
     except ValueError as e:
         return q, takers, out | dict(status="infeasible", reason=out["reason"]+f". And the current placement breaks a rule: {e}")
     return q, takers, out | dict(status="feasible", proven_optimal=True, plan=plan, receipt=receipt)

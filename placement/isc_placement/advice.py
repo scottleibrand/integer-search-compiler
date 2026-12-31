@@ -31,13 +31,13 @@ def wording(changes):
     return "; ".join(out)
 
 
-def start_over(snapshot):
+def start_over(snapshot, tape=None):
     """Limits that the current placement exceeds already, by host and resource, each at its worst time step."""
     from .series import timed
     rows = []
     if timed(snapshot):
         from .tape import Tape
-        tape = Tape(snapshot)
+        tape = tape or Tape(snapshot)
         m, back = tape.m, {name: r for r, name in tape.names.items()}
     else:
         m, back, tape = Model(snapshot), {}, None
@@ -63,7 +63,7 @@ def explained(search):
         result = search(snapshot, *args, **options)
         if options.get("_brief") or "plan" in result or "unchanged" in result or result.get("curve"):
             return result
-        rows = start_over(snapshot)
+        rows = start_over(snapshot, options.get("_tape"))
         if not rows:
             return result
         if "over a limit already" in result.get("reason", ""):

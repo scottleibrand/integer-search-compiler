@@ -442,7 +442,7 @@ def overcounted(snapshot, tape=None):
 
 
 @explained
-def propose_series(snapshot, seconds=60, *, _start=None, **options):
+def propose_series(snapshot, seconds=60, *, _start=None, _tape=None, _floor=None, **options):
     """propose() for a timed snapshot.
 
     It searches with a few time steps, checks the plan at all of them, and adds those that
@@ -465,7 +465,7 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
             return f(*args, **more)
         finally:
             spent[stage] += monotonic()-began
-    tape = clock("reading", Tape, snapshot)
+    tape = _tape or clock("reading", Tape, snapshot)      # A caller may have read it, and may have a bound.
     m = tape.m
     used = busiest(tape)
     extra = dict(time_steps=n)
@@ -488,7 +488,7 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
                 still = by_step(still, {label(r, t, n): (r, t) for r in series for t in seen})
             return still | extra | dict(seconds=dict(total=round(monotonic()-entered, 3)))
 
-    floor = None        # No plan has a lower score. Time steps that were left out can only raise it.
+    floor = _floor      # No plan has a lower score. Time steps that were left out can only raise it.
     noted = None        # What the search last said about a layout without an order.
     best, good, weight, checked, late, done = None, None, Search(m, 1).weight, 0, False, False
     try:
@@ -602,7 +602,7 @@ def propose_series(snapshot, seconds=60, *, _start=None, **options):
                 break
         except TimeoutError:
             pass
-    if m.balance and not late:
+    if m.balance and not late and _floor is None:
         from .relaxed import relaxed
         goal = best and Fraction(best["receipt"]["balance"]["value"])
         low = clock("bound", relaxed, m, monotonic()+min(20, (until-monotonic())/8), tape, goal)

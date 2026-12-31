@@ -561,6 +561,7 @@ less than 1 on all hosts together. The receipt lists how many are `short`. This 
 
 `--curve N`, or `propose_curve` in `isc_placement.curve`, shares the time over searches with a limit of 1, 2, ... N moves and
 returns a row for each number of moves that buys something. If a host starts over a limit, so that few moves are not enough, it says in `reason` how many moves a plan takes, if it finds one. A row has its plan, the score, and the `gain` over the row before.
+Up to a fifth of the time goes to `at_least`, the bound for each number of moves, before the searches start. If a row has none, or one far below the score, give it more time.
 `min_gain` does not limit the rows. It only decides which number of moves is `best`.
 
 A search with a balance starts from the best plan of a quick one: the best single move again and again, and then the same with many plans kept

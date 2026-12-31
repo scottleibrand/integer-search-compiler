@@ -112,6 +112,49 @@ class Relaxed(unittest.TestCase):
         self.assertGreater(seen["tight"], seen["all"]/5, seen)
         self.assertGreater(min(seen["guests"], seen["keep"]), 15, seen)
 
+    def test_bounds_for_every_number_of_moves(self):
+        """One model gives a bound for each number of moves. None is above the best layout with as many, and few are looser than on their own."""
+        g, seen = Random(12), Counter()
+        for _ in range(60):
+            s, steps = small(g)
+            tape = Tape(s) if steps else None
+            m = tape.m if tape else Model(s)
+            top = min(4, len(s["vms"]))
+            if tape:
+                tape = tape.like(s | dict(max_moves=top))
+            m = tape.m if tape else Model(s | dict(max_moves=top))
+            from isc_placement.relaxed import relaxed
+            found = relaxed(m, float("inf"), tape, sizes=range(1, top+1))
+            for n, low in (found or {}).items():
+                part = s | dict(max_moves=n)
+                judge = check_series if steps else check
+                for hs in itertools.product(s["hosts"], repeat=len(s["vms"])):
+                    try:
+                        r = judge(part, dict(assign=dict(zip(s["vms"], hs)), retired=[]))
+                    except ValueError:
+                        continue
+                    self.assertLessEqual(low, Fraction(r["balance"]["value"]), (part, hs))
+                    seen["layouts"] += 1
+                own = relaxed(Tape(part).m if steps else Model(part), float("inf"), Tape(part) if steps else None)
+                seen["same"] += own is None or low >= own[0]-Fraction(1, 10**5)
+                seen["all"] += 1
+        self.assertGreater(seen["layouts"], 500)
+        self.assertGreater(seen["same"], .95*seen["all"], seen)
+
+    def test_curve_reads_once(self):
+        """A curve reads the loads once, and every row has a bound that its score does not beat, whatever the time per row."""
+        from isc_placement.curve import propose_curve
+        s, reads = site(Random(13), hosts=6, each=4), []
+        s["hosts"] = {h: row | dict(ram=99) for h, row in s["hosts"].items()}      # Room to move.
+        real = Tape.read
+        with patch.object(Tape, "read", lambda self, x: reads.append(1) or real(self, x)):
+            r = propose_curve(s, 5, 4, executable=True)
+        self.assertEqual(len(reads), 1)
+        self.assertGreater(len(r["curve"]), 1)
+        for row in r["curve"]:
+            self.assertLessEqual(Fraction(row["at_least"]), Fraction(row["score"]))
+            self.assertEqual({k: x for k, x in check_series(s, row["plan"]).items() if k != "seconds"}, row["receipt"])
+
     def test_warning(self):
         """Steps at which most hosts jump at once are named. One host alone, or a load that rises everywhere for long, is not."""
         from isc_placement.series import jumps
