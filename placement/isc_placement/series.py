@@ -447,13 +447,15 @@ def overcounted(snapshot, tape=None):
 
 
 @explained
-def propose_series(snapshot, seconds=60, *, _start=None, _tape=None, _floor=None, **options):
+def propose_series(snapshot, seconds=60, *, start=(), _start=None, _tape=None, _floor=None, **options):
     """propose() for a timed snapshot.
 
     It searches with a few time steps, checks the plan at all of them, and adds those that
     it breaks. Steps left out only remove limits. So if no plan fits the steps used,
     none fits them all, and a best plan for them that passes everywhere is best.
     The result has the time_steps_used, and overcounted if VMs add up to more than host_load.
+    start is a list of plans with steps, such as one per target. With targets, the search goes on from them. The result says in
+    `start` for each how many targets it meets, or why it cannot be used.
     """
     from .advice import by_step, where_stuck
     from .quick import quick, standstill
@@ -509,11 +511,34 @@ def propose_series(snapshot, seconds=60, *, _start=None, _tape=None, _floor=None
     except TimeoutError:
         late = True
     once, each = spent["checking"], 0       # What it takes to check a plan.
+    require(not start or m.targets and not _start, "start needs targets")
+    known = []
+    if start:
+        extra["start"] = []
+        for plan in start:
+            began = monotonic()
+            try:
+                plan = bare(snapshot, plan)
+                steps = plan.get("steps", ())
+                require(all(x.keys() == {"vm", "to"} for x in steps) and {x["vm"] for x in steps} == {v for v, h in plan["assign"].items() if h != m.current.get(v)}
+                        and len({x["vm"] for x in steps}) == len(steps), "it has to have steps that move each VM once")
+                plan = clock("checking", settle, snapshot, plan, tape, float("inf"))
+                first = clock("checking", _receipt, snapshot, plan, tape, float("inf"), True)
+            except (KeyError, TypeError, AttributeError, ValueError) as e:
+                extra["start"].append(dict(error=str(e) or "not a plan"))
+                continue
+            each = max(each, monotonic()-began)
+            extra["start"].append(dict(met=first["targets"]["met"], cost=first.get("cost", first["moves"])))
+            known.append((plan, first))
     if not _start and not late and (m.targets or not good and (m.ends or tape.rules)):
         from .quick import Quick
         fast = fast or Quick(m, tape)
         top = (len(now["targets"]["unmet"]), now.get("cost", now["moves"])) if good and m.targets else None
-        plans = fast.relieved(monotonic()+(until-monotonic())/3) if fast.ok else iter(())
+        for plan, first in known:
+            mark = len(first["targets"]["unmet"]), first.get("cost", first["moves"])
+            if (top is None or mark < top) and (not options.get("accept") or accepted(options["accept"], snapshot, plan, used)):
+                good, top = plan, mark
+        plans = fast.relieved(monotonic()+(until-monotonic())/(2 if len(m.targets) > 2 else 3), known=[x["steps"] for x, _ in known]) if fast.ok else iter(())
         while True:
             plan = clock("quick", next, plans, None)
             if plan is None:

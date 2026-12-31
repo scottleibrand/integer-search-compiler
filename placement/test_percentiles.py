@@ -194,12 +194,22 @@ class Percentiles(unittest.TestCase):
                 r = propose_series(s, 4, executable=True)
                 self.assertGreaterEqual(len(r["receipt"]["targets"]["met"]), most, s)
                 self.assertEqual(len(r["receipt"]["targets"]["met"]), 3-int(r["objectives"][0]["value"]))
+                # Plans for one target each, one that is no plan and one that breaks a limit.
+                own = [x["plan"] for h in s["targets"] for x in [propose_series(s | dict(targets=[h]), 1, executable=True)] if x["receipt"]["moves"]]
+                every = dict(assign={v: "h7" for v in s["vms"]}, retired=[], steps=[dict(vm=v, to="h7") for v in s["vms"] if s["vms"][v]["current"] != "h7"])
+                r = propose_series(s, 1, executable=True, start=[*own, {}, every])
+                self.assertEqual([("met" in x, "error" in x) for x in r["start"]], [(True, False)]*len(own)+[(False, True)]*2, r["start"])
+                for x in r["start"][:len(own)]:
+                    self.assertGreaterEqual(len(r["receipt"]["targets"]["met"]), len(x["met"]))
+                    seen["own"] += 1
             few = s | dict(max_moves=2)
             tape = Tape(few)
             for plan in Quick(tape.m, tape).relieved(monotonic()+.3):
                 if len(plan["steps"]) <= 2:
                     check_series(few, plan)
-        self.assertGreater(min(seen["plans"], 5*seen["more"]), 20, seen)
+        self.assertGreater(min(seen["plans"], 5*seen["more"], 5*seen["own"]), 20, seen)
+        with self.assertRaisesRegex(ValueError, "start needs targets"):
+            propose_series({k: x for k, x in s.items() if k != "targets"}, 1, start=[every])
 
     @unittest.skipUnless(HAS_SOLVER, "requires solve extra")
     def test_balance_and_steps(self):

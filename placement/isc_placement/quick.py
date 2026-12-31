@@ -261,21 +261,22 @@ class Quick:
         steps = found[1]
         return dict(assign=dict(m.current) | {x["vm"]: x["to"] for x in steps}, retired=[], steps=steps)
 
-    def relieved(self, until, most=60):
+    def relieved(self, until, most=60, known=()):
         """Yield plans from relieve(), and then from chase() if a target is left. Most of them get better."""
         first, self.met = self.relieve(), None      # How many targets the last plan meets, if known.
         if first and first["steps"]:
             yield first
         if self.m.targets:
             fits = first and (self.m.max_moves is None or len(first["steps"]) <= self.m.max_moves)
-            yield from self.chase(until, first["steps"] if fits else (), most)
+            yield from self.chase(until, first["steps"] if fits else (), most, known=known)
 
-    def chase(self, until, start=(), most=60, width=12, tries=100):
+    def chase(self, until, start=(), most=60, width=12, tries=100, known=()):
         """Yield plans that meet more and more targets, each with its steps, where relieve() finds no single move that helps.
 
         If a host is full, a VM can only go there after another has left, which may need a third to leave first. Such a chain
         ends at a host with room, and its last move goes first. So this looks for the cheapest chains from a target to any room,
         makes the first move of each, and looks again, for several plans at once. Every move is tested at every time step.
+        known has the steps of plans that others found, to go on from as well.
         """
         np, m, H = self.np, self.m, len(self.hosts)
         V, every = len(self.vms), np.arange(H)
@@ -312,27 +313,45 @@ class Quick:
             fits[some] = True
             return fits
 
-        def links(node, g, link):
-            """For each VM of g: which others could take its place."""
-            us = np.flatnonzero(self.home == g)
-            a, b = np.nonzero(np.repeat(self.allowed[None, :, g], len(us), axis=0))
+        def replace(node, g, gone, a, b):
+            """Of these pairs, those in which VM b has room on g once the VMs in row a of gone have left."""
             for k in short:
                 any_, end = self.rows[k][6], lets[1][k][g]
                 for at, use, free in views[k][g], views[k][-1]:     # Those that are busiest on this host rule out most.
+                    if not len(a):
+                        return a, b
                     roof = np.minimum(self.brims[k][g], end[at] if len(end) > 1 else end)
-                    good = ~any_[b] | ((node["load"][k][g][at]-free[us[a]]+use[b]) <= roof).all(1) & ~self.full[k][g]
+                    left = node["load"][k][g][at]-free[gone].sum(1)
+                    good = ~any_[b] | (left[a]+use[b] <= roof).all(1) & ~self.full[k][g]
                     a, b = a[good], b[good]
                     if len(at) == 1:
                         break
-            link[us] = False
-            link[us[a], b] = True
+            return a, b
+
+        def links(node, g, link):
+            """For each VM of g: which others could take its place, and what else has to be paid for that. It is 0, or the cost of one more that has to leave."""
+            us = np.array([i for i in np.flatnonzero(self.home == g) if i not in node["moved"]], dtype=int)
+            link[us] = np.inf
+            can = np.flatnonzero(self.allowed[:, g])
+            if not len(us) or not len(can):
+                return
+            a, b = replace(node, g, us[:, None], np.repeat(np.arange(len(us)), len(can)), np.tile(can, len(us)))
+            link[us[a], b] = 0
+            if node["pairs"] and len(us) > 1:
+                i, j = np.triu_indices(len(us), 1)
+                gone = np.stack([us[i], us[j]], axis=1)
+                need = (link[gone[:, 0]][:, can] > 0) & (link[gone[:, 1]][:, can] > 0)
+                a, b = np.nonzero(need)
+                a, b = replace(node, g, gone, a, can[b])
+                for one, other in (0, 1), (1, 0):
+                    np.minimum.at(link, (gone[a, one], b), cost[gone[a, other]])
 
         def excess(node, loads, own):
             return self.excess([x.max(1) for x in loads], lambda k, g, at: loads[k][at], own)
 
         def move(node, i, g, met):
             h = self.home[i]
-            new = dict(moved=node["moved"] | {i: g}, load=[dict(x) for x in node["load"]], fits=node["fits"].copy(), link=node["link"].copy(), paid=node["paid"]+cost[i])
+            new = dict(moved=node["moved"] | {i: g}, load=[dict(x) for x in node["load"]], fits=node["fits"].copy(), link=node["link"].copy(), paid=node["paid"]+cost[i], pairs=node["pairs"])
             for k, (_, use, free, *_) in enumerate(self.rows):
                 new["load"][k][h], new["load"][k][g] = new["load"][k][h]-free[i], new["load"][k][g]+use[i]
             new["fits"][i] = False
@@ -340,7 +359,7 @@ class Quick:
                 new["fits"][:, x] = fitting(new, x, met)
                 links(new, x, new["link"])
             gone = list(new["moved"])
-            new["link"][gone] = new["link"][:, gone] = False
+            new["link"][gone] = new["link"][:, gone] = np.inf
             return new
 
         def state(node):
@@ -349,7 +368,7 @@ class Quick:
                 out.put(self.vms[i], self.hosts[g])
             return out
 
-        def solve(root, h, met, until):
+        def solve(root, h, met, until, width=width):
             """The node of a cheap plan after which h is within its limits, or None."""
             beam, seen, found = [root], set(), None
             limit = most if m.max_moves is None else min(most, m.max_moves)
@@ -371,7 +390,7 @@ class Quick:
                     good = gain > 1e-12
                     value[own[good]] = cost[own[good]]+left[good]/gain.max()*cost[own[good]].min()
                     for _ in range(6):
-                        then = np.where(node["link"], value[None, :], np.inf).min(1)+cost
+                        then = (node["link"]+value[None, :]).min(1)+cost
                         if not (then < value-1e-9).any():
                             break
                         value = np.minimum(value, then)
@@ -424,7 +443,7 @@ class Quick:
                 node["fits"][:, x] = fitting(node, x, met)
             return node, met
         targets, index = [self.at[h] for h in m.targets], {v: i for i, v in enumerate(self.vms)}
-        root = dict(moved={}, load=[dict(enumerate(row[3])) for row in self.rows], fits=np.zeros((V, H), dtype=bool), link=np.zeros((V, V), dtype=bool), paid=0.)
+        root = dict(moved={}, load=[dict(enumerate(row[3])) for row in self.rows], fits=np.zeros((V, H), dtype=bool), link=np.full((V, V), np.inf, dtype=np.float32), paid=0., pairs=True)
         for g in every:
             if monotonic() >= until:
                 return
@@ -437,36 +456,50 @@ class Quick:
             for x in start:
                 node = move(node, index[x["vm"]], self.at[x["to"]], met)
             begins.insert(0, settled(node)[0])
-        rng, best, first, noise = Random(0), None, {}, 0
+        given = []
+        for steps in known:
+            node = root
+            for x in steps:
+                node = move(node, index[x["vm"]], self.at[x["to"]], met)
+            given.append(settled(node)[0])
+        rng, best, first, noise, order = Random(0), None, {}, 0, []
         dice = np.random.default_rng(0)
         n = since = -1
         while since < tries:        # Since the last better plan.
             n, since = n+1, since+1
             noise = 0 if n < len(begins) else .5
-            node, met = settled(begins[n] if n < len(begins) else root)
+            size = width if n < len(begins) or len(targets) > 2 else width*(1, 3, 1, 6)[n % 4]
+            i = n-len(begins)       # Each given plan once, and then now and then.
+            node, met = settled(begins[n] if i < 0 else given[i] if i < len(given) else rng.choice(given) if given and rng.random() < .5 else root)
             todo = [h for h in targets if h not in met]
             if n < len(begins):         # The cheapest first, by what each takes on its own.
                 first = {}
                 for i, h in enumerate(todo):
                     first[h] = solve(node, h, met, monotonic()+(until-monotonic())/min(8, 4*(len(todo)-i)))
                 todo.sort(key=lambda h: (first[h]["paid"] if first[h] else np.inf, h))
-            else:                       # In any order, half of the time those that the best plan misses first.
+            elif n % 3:                 # The best order so far, but for one target, which is often one that was missed.
+                noise, some = .2, [h for h in order if h in todo]
+                late = [h for h in some if h not in best[1]]
+                if some:
+                    h = rng.choice(late if late and rng.random() < .7 else some)
+                    some.remove(h)
+                    some.insert(rng.randint(0, len(some)), h)
+                todo = some+[h for h in todo if h not in some]
+            else:
                 rng.shuffle(todo)
-                if n % 2:
-                    todo.sort(key=lambda h: h in best[1])
             for i, h in enumerate(todo):
                 if monotonic() >= until:
                     return
                 if h in met:
                     continue
                 new = first.get(h) if n < len(begins) and node is begins[n] else None
-                new = new or solve(node, h, met, monotonic()+(until-monotonic())/min(4, 2*(len(todo)-i)))
+                new = new or solve(node, h, met, monotonic()+(until-monotonic())/min(4, 2*(len(todo)-i)), size)
                 if new:
                     node, met = settled(new)
                     self.met = len(met)
                     yield plan(node)
             if best is None or (-len(met), node["paid"]) < best[0]:
-                best, since = ((-len(met), node["paid"]), met), 0
+                best, since, order = ((-len(met), node["paid"]), met), 0, todo
             if len(best[1]) == len(targets) and n+1 >= len(begins) and best[0][1] <= 1.5*len(targets):
                 return      # Other orders of the targets would not save much.
 

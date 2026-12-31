@@ -701,6 +701,7 @@ with the planner owner before drawing conclusions from a replay.
 | `workers=N` (`--workers`) | CP-SAT threads, default 1 |
 | `peak_scale=N` (`--peak-scale`) | compare utilization in steps of 1/N, rounded up per VM |
 | `executable=True` (`--executable`) | return `plan["steps"]`, and skip plans without a direct order |
+| `start=[plan, ...]` | with `targets` and a time series: go on from plans you have, such as one for each target. Each needs its `steps`. The result says in `start` which targets each meets, or why it cannot be used. Combining them is up to the search, so a plan for one target can be of use for others |
 | `accept=f` | call `f(plan, receipt)` on each finished plan, and go on searching if it returns False |
 
 With `accept=f`, the callback gets a copy of the checked plan, including
