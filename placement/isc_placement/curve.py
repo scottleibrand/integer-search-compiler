@@ -92,19 +92,21 @@ def propose_curve(snapshot, seconds=60, moves=10, **options):
         lows = relaxed(tape.like(part).m if series else Model(part), monotonic()+left/5, tape and tape.like(part), sizes=range(1, top+1) if top <= 30 else [n for n in counts if n]) or {}
     # A host that starts over a limit needs some moves before there is any plan. The fewest are not known, so begin with the most.
     needs, helper = None, fast or Quick(tape.m if series else Model(free), tape if series else None)
-    relief = helper.relieve() if counts and helper.ok and (not found or m.targets) else None
-    if relief and relief["steps"]:
-        try:
-            plan = settle(snapshot, bare(snapshot, relief), tape, until) if series else relief
-            loose = {k: x for k, x in snapshot.items() if k != "max_moves"}
-            receipt = judge(loose, plan)
-            if not accept or accepted(accept, loose, plan, judged):
-                if len(plan["steps"]) <= max(counts):
-                    note(plan, judge(snapshot, plan))
-                else:
-                    needs = len(plan["steps"])
-        except (ValueError, TimeoutError):
-            pass
+    if counts and helper.ok and (not found or m.targets):
+        loose = {k: x for k, x in snapshot.items() if k != "max_moves"}
+        for relief in helper.relieved(monotonic()+(until-monotonic())/4, max(counts)):
+            if not relief["steps"]:
+                continue
+            try:
+                plan = settle(snapshot, bare(snapshot, relief), tape, until) if series else relief
+                receipt = judge(loose, plan)
+                if not accept or accepted(accept, loose, plan, judged):
+                    if len(plan["steps"]) <= max(counts):
+                        note(plan, judge(snapshot, plan))
+                    else:
+                        needs = len(plan["steps"])
+            except (ValueError, TimeoutError):
+                pass
     if not found and len(counts) > 1:
         counts = [counts[-1], *counts[:-1]]
     impossible = -1         # No plan has as few moves as this.

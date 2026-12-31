@@ -6,6 +6,7 @@ is always among those kept. Nothing here is trusted: the caller checks each plan
 from collections import Counter
 from fractions import Fraction
 from math import lcm
+from random import Random
 from time import monotonic
 
 from . import State
@@ -17,7 +18,7 @@ EXACT = 2**53       # Whole numbers below this are exact as floats.
 class Quick:
     def __init__(self, m, tape=None):
         import numpy as np
-        self.np, self.m = np, m
+        self.np, self.m, self.tape = np, m, tape
         self.ok = not (m.soft or m.pools or m.retire) and all(m.current[v] is not None for v in m.vms if v not in m.optional)
         # Load that no VM accounts for is a VM of its own in m, and part of the start in tape.
         self.vms = [v for v in m.vms if m.current[v] in m.start and (tape is None or all((v, r) in tape.use for r in tape.names))]
@@ -252,6 +253,215 @@ class Quick:
                 found = more
         steps = found[1]
         return dict(assign=dict(m.current) | {x["vm"]: x["to"] for x in steps}, retired=[], steps=steps)
+
+    def relieved(self, until, most=60):
+        """Yield plans from relieve(), and then from chase() if a target is left. Most of them get better."""
+        first, self.met = self.relieve(), None      # How many targets the last plan meets, if known.
+        if first and first["steps"]:
+            yield first
+        if self.m.targets:
+            fits = first and (self.m.max_moves is None or len(first["steps"]) <= self.m.max_moves)
+            yield from self.chase(until, first["steps"] if fits else (), most)
+
+    def chase(self, until, start=(), most=60, width=12, tries=100):
+        """Yield plans that meet more and more targets, each with its steps, where relieve() finds no single move that helps.
+
+        If a host is full, a VM can only go there after another has left, which may need a third to leave first. Such a chain
+        ends at a host with room, and its last move goes first. So this looks for the cheapest chains from a target to any room,
+        makes the first move of each, and looks again, for several plans at once. Every move is tested at every time step.
+        """
+        np, m, H = self.np, self.m, len(self.hosts)
+        V, every = len(self.vms), np.arange(H)
+        cost = np.array([float(m.cost[v]) for v in self.vms])+1e-3      # Among plans that cost the same, the one with fewer moves.
+        # The busiest time steps of every host are enough to look ahead.
+        look = [np.unique(np.argsort(-row[3], axis=1, kind="stable")[:, :4]) for row in self.rows]
+        short = sorted(range(len(self.rows)), key=lambda k: self.rows[k][1].shape[1])
+        views = [[(at, row[1][:, at], row[2][:, at]) for at in [*np.argsort(-row[3], axis=1, kind="stable")[:, :4], some]] for row, some in zip(self.rows, look)]
+        lets = [np.array([m.excused(h) for h in self.hosts])[:, None], []]
+        for row, end in zip(self.rows, self.ends):      # A host that may stay over its end limit gets no worse at any time step.
+            lets[1].append(np.where(lets[0], np.maximum(end[:, None], row[3]), end[:, None]))
+        rules = [(k, g, steps, x.limit, x.raised if m.excused(x.host) else x.limit, x.most) for (k, g, steps, *_), x in zip(self.rules, self.tape.rules if self.tape else ())]
+
+        def fitting(node, g, met):
+            """Which VMs may go to g now."""
+            some = self.allowed[:, g].copy()
+            some[list(node["moved"])] = False
+            some = np.flatnonzero(some)
+            for k in short:         # Each resource leaves fewer to look at.
+                _, use, _, _, _, _, any_, _ = self.rows[k]
+                if not len(some):
+                    break
+                load, top = node["load"][k][g], self.brims[k][g]
+                roof = np.minimum(top, self.ends[k][g] if g in met else lets[1][k][g])
+                if use.shape[1] > 1:        # The busiest time steps rule out most of them.
+                    some = some[~any_[some] | (load[look[k]]+use[np.ix_(some, look[k])] <= (roof if np.ndim(roof) == 0 or len(roof) == 1 else roof[look[k]])).all(1)]
+                after = load+use[some]
+                good = (after <= roof).all(1) & ~self.full[k][g]
+                for j, h, steps, limit, raised, over in rules:
+                    if (j, h) == (k, g):
+                        good &= (after[:, steps] > float(limit if g in met else raised)).sum(1) <= over
+                some = some[~any_[some] | good]
+            fits = np.zeros(V, dtype=bool)
+            fits[some] = True
+            return fits
+
+        def links(node, g, link):
+            """For each VM of g: which others could take its place."""
+            us = np.flatnonzero(self.home == g)
+            a, b = np.nonzero(np.repeat(self.allowed[None, :, g], len(us), axis=0))
+            for k in short:
+                any_, end = self.rows[k][6], lets[1][k][g]
+                for at, use, free in views[k][g], views[k][-1]:     # Those that are busiest on this host rule out most.
+                    roof = np.minimum(self.brims[k][g], end[at] if len(end) > 1 else end)
+                    good = ~any_[b] | ((node["load"][k][g][at]-free[us[a]]+use[b]) <= roof).all(1) & ~self.full[k][g]
+                    a, b = a[good], b[good]
+                    if len(at) == 1:
+                        break
+            link[us] = False
+            link[us[a], b] = True
+
+        def excess(node, loads, own):
+            return self.excess([x.max(1) for x in loads], lambda k, g, at: loads[k][at], own)
+
+        def move(node, i, g, met):
+            h = self.home[i]
+            new = dict(moved=node["moved"] | {i: g}, load=[dict(x) for x in node["load"]], fits=node["fits"].copy(), link=node["link"].copy(), paid=node["paid"]+cost[i])
+            for k, (_, use, free, *_) in enumerate(self.rows):
+                new["load"][k][h], new["load"][k][g] = new["load"][k][h]-free[i], new["load"][k][g]+use[i]
+            new["fits"][i] = False
+            for x in (h, g):
+                new["fits"][:, x] = fitting(new, x, met)
+                links(new, x, new["link"])
+            gone = list(new["moved"])
+            new["link"][gone] = new["link"][:, gone] = False
+            return new
+
+        def state(node):
+            out = State(m)
+            for i, g in node["moved"].items():
+                out.put(self.vms[i], self.hosts[g])
+            return out
+
+        def solve(root, h, met, until):
+            """The node of a cheap plan after which h is within its limits, or None."""
+            beam, seen, found = [root], set(), None
+            limit = most if m.max_moves is None else min(most, m.max_moves)
+            while True:
+                nexts = []
+                for node in beam:
+                    if monotonic() >= until:
+                        return found
+                    own = np.array([i for i in np.flatnonzero(self.home == h) if i not in node["moved"]], dtype=int)
+                    if not len(own):
+                        continue
+                    now = excess(node, [x[h][None, :] for x in node["load"]], np.array([h]))[0]
+                    left = excess(node, [x[h]-row[2][own] for x, row in zip(node["load"], self.rows)], np.full(len(own), h))
+                    gain = now-left
+                    if gain.max() <= 1e-12:
+                        continue
+                    # What it takes from here if this VM goes next: its move, and as many more as are needed at this rate.
+                    value = np.full(V, np.inf)
+                    good = gain > 1e-12
+                    value[own[good]] = cost[own[good]]+left[good]/gain.max()*cost[own[good]].min()
+                    for _ in range(6):
+                        then = np.where(node["link"], value[None, :], np.inf).min(1)+cost
+                        if not (then < value-1e-9).any():
+                            break
+                        value = np.minimum(value, then)
+                    guide = np.where(node["fits"], value[:, None], np.inf)
+                    # Of the hosts that a VM can go to, the fullest, which leaves the larger gaps for others.
+                    room = sum((np.maximum(0, self.brims[k]-np.array([node["load"][k][g].max() for g in every]))/np.maximum(self.brims[k], 1)) for k in range(len(self.rows)))
+                    guide = (guide+1e-3*room[None, :]+(noise*dice.random(V)[:, None] if noise else 0)).ravel()
+                    size = min(len(guide), 8*width)
+                    some = np.argpartition(guide, size-1)[:size]
+                    now_at, count, taken = state(node), Counter(m.service[self.vms[i]] for i in node["moved"]), 0
+                    for j in some[np.argsort(guide[some], kind="stable")]:
+                        if guide[j] == np.inf or taken == width:
+                            break
+                        i, g = divmod(int(j), H)
+                        v = self.vms[i]
+                        if count[m.service[v]] >= m.move_caps.get(m.service[v], EXACT) or now_at.problem(v, self.hosts[g]):
+                            continue
+                        key = frozenset([*node["moved"].items(), (i, g)])
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        taken += 1
+                        nexts.append((node["paid"]+guide[j], len(nexts), node, i, g))
+                beam = []
+                for total, _, node, i, g in sorted(nexts, key=lambda x: x[:2])[:width]:
+                    if monotonic() >= until:
+                        return found
+                    if found and node["paid"]+cost[i] >= found["paid"]-1e-9 or len(node["moved"]) >= limit:
+                        continue
+                    new = move(node, i, g, met)
+                    if excess(new, [x[h][None, :] for x in new["load"]], np.array([h]))[0] == 0:
+                        found = new
+                    else:
+                        beam.append(new)
+                if not beam:
+                    break
+            return found
+
+        def plan(node):
+            steps = [dict(vm=self.vms[i], to=self.hosts[g]) for i, g in node["moved"].items()]
+            return dict(assign=dict(m.current) | {x["vm"]: x["to"] for x in steps}, retired=[], steps=steps)
+
+        def met_by(node):
+            return {h for h in targets if excess(node, [x[h][None, :] for x in node["load"]], np.array([h]))[0] == 0}
+
+        def settled(node):
+            """Those that are met have to stay so."""
+            met = met_by(node)
+            for x in met:
+                node["fits"][:, x] = fitting(node, x, met)
+            return node, met
+        targets, index = [self.at[h] for h in m.targets], {v: i for i, v in enumerate(self.vms)}
+        root = dict(moved={}, load=[dict(enumerate(row[3])) for row in self.rows], fits=np.zeros((V, H), dtype=bool), link=np.zeros((V, V), dtype=bool), paid=0.)
+        for g in every:
+            if monotonic() >= until:
+                return
+            root["fits"][:, g] = fitting(root, g, ())
+            links(root, g, root["link"])
+        root, met = settled(root)
+        begins = [root]
+        if start:
+            node = root
+            for x in start:
+                node = move(node, index[x["vm"]], self.at[x["to"]], met)
+            begins.insert(0, settled(node)[0])
+        rng, best, first, noise = Random(0), None, {}, 0
+        dice = np.random.default_rng(0)
+        n = since = -1
+        while since < tries:        # Since the last better plan.
+            n, since = n+1, since+1
+            noise = 0 if n < len(begins) else .5
+            node, met = settled(begins[n] if n < len(begins) else root)
+            todo = [h for h in targets if h not in met]
+            if n < len(begins):         # The cheapest first, by what each takes on its own.
+                first = {}
+                for i, h in enumerate(todo):
+                    first[h] = solve(node, h, met, monotonic()+(until-monotonic())/min(8, 4*(len(todo)-i)))
+                todo.sort(key=lambda h: (first[h]["paid"] if first[h] else np.inf, h))
+            else:                       # In any order, half of the time those that the best plan misses first.
+                rng.shuffle(todo)
+                if n % 2:
+                    todo.sort(key=lambda h: h in best[1])
+            for i, h in enumerate(todo):
+                if monotonic() >= until:
+                    return
+                if h in met:
+                    continue
+                new = first.get(h) if n < len(begins) and node is begins[n] else None
+                new = new or solve(node, h, met, monotonic()+(until-monotonic())/min(4, 2*(len(todo)-i)))
+                if new:
+                    node, met = settled(new)
+                    self.met = len(met)
+                    yield plan(node)
+            if best is None or (-len(met), node["paid"]) < best[0]:
+                best, since = ((-len(met), node["paid"]), met), 0
+            if len(best[1]) == len(targets) and n+1 >= len(begins) and best[0][1] <= 1.5*len(targets):
+                return      # Other orders of the targets would not save much.
 
     def exchanges(self, node, h, g, steps):
         """Score of trading a VM of host h, which goes first, for one of g. (VMs of h, VMs of g, scores with prices, the same with a part that favors even hosts).

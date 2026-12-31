@@ -5,6 +5,7 @@ import importlib.util
 from itertools import product
 from math import ceil
 from random import Random
+from time import monotonic
 import re
 import shutil
 import unittest
@@ -153,6 +154,44 @@ class Percentiles(unittest.TestCase):
                 if rows and rows["cost"]["at_least"] is not None:
                     self.assertLessEqual(int(rows["cost"]["at_least"]), min(c for k, c in goods if k == len(r["receipt"].get("targets", {}).get("unmet", ()))), (s, r))
         self.assertGreater(min(seen[k] for k in ("none", "some", "moved", "short")), 10, seen)
+
+    @unittest.skipUnless(HAS_SOLVER, "requires solve extra")
+    def test_chains_on_full_sites(self):
+        """Where hosts are full, targets need chains of moves. Every plan from chase() passes with its steps and meets as many as it says, and no result is worse."""
+        from isc_placement.quick import Quick
+        from isc_placement.series import propose_series
+        from isc_placement.tape import Tape
+        g, seen = Random(8), Counter()
+        for n in range(12):
+            s = dict(hosts={}, vms={}, existing_end_violations="no_worse", end_percentiles={}, targets=["h0", "h1", "h2"])
+            for h in range(8):
+                here = {f"v{h}-{k}": dict(service=f"v{h}-{k}", demand=dict(cpu=[g.randint(1, 9) for _ in range(12)], ram=g.choice([4, 8])), current=f"h{h}") for k in range(6)}
+                load = [sum(x) for x in zip(*(x["demand"]["cpu"] for x in here.values()))]
+                s["vms"] |= here
+                s["hosts"][f"h{h}"] = dict(cpu=max(load)+4, ram=sum(x["demand"]["ram"] for x in here.values())+(4 if h > 5 else 0))
+                if h < 3:
+                    s["end_percentiles"][f"h{h}"] = dict(cpu=dict(limit=sorted(load)[-3]-4, may_exceed=2))
+            tape = Tape(s)
+            q = Quick(tape.m, tape)
+            single = q.relieve()
+            before = len(check_series(s, single)["targets"]["met"]) if single["steps"] else 0
+            most = before
+            for plan in q.chase(monotonic()+1, single["steps"]):
+                r = check_series(s, plan)
+                self.assertEqual(len(r["targets"]["met"]), q.met)
+                most = max(most, q.met)
+                seen["plans"] += 1
+            seen["more"] += most > before
+            if n % 3 == 0:
+                r = propose_series(s, 4, executable=True)
+                self.assertGreaterEqual(len(r["receipt"]["targets"]["met"]), most, s)
+                self.assertEqual(len(r["receipt"]["targets"]["met"]), 3-int(r["objectives"][0]["value"]))
+            few = s | dict(max_moves=2)
+            tape = Tape(few)
+            for plan in Quick(tape.m, tape).relieved(monotonic()+.3):
+                if len(plan["steps"]) <= 2:
+                    check_series(few, plan)
+        self.assertGreater(min(seen["plans"], 5*seen["more"]), 20, seen)
 
     @unittest.skipUnless(HAS_SOLVER, "requires solve extra")
     def test_balance_and_steps(self):

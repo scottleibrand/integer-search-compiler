@@ -1895,8 +1895,8 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
         first = quick(m, monotonic()+(deadline-monotonic())/6, q=fast) if m.balance and not _start else []
         if m.targets and not _start:
             helper = fast or Quick(m)
-            relief = helper.relieve() if helper.ok else None
-            first = [(0, relief)]*bool(relief)+first
+            found = list(helper.relieved(monotonic()+(deadline-monotonic())/3)) if helper.ok else []
+            first = sorted(((0, x) for x in found), key=lambda x: search.rank(x[1]))+first
         for begin in [*(plan for _, plan in first[:8]), begin]:
             steps = begin.pop("steps", None)
             try:
@@ -1914,6 +1914,7 @@ def propose(snapshot, seconds=5, *, workers=1, peak_scale=None, executable=False
                 fill(4)
                 climb(3)
             if m.targets:
+                trim(best)
                 meet(2)
                 hint = {k: v for k, v in best.items() if k != "steps"}
             if m.balance:

@@ -503,20 +503,33 @@ def propose_series(snapshot, seconds=60, *, _start=None, _tape=None, _floor=None
                 pass
     except TimeoutError:
         late = True
+    once, each = spent["checking"], 0       # What it takes to check a plan.
     if not _start and not late and (m.targets or not good and (m.ends or tape.rules)):
         from .quick import Quick
         fast = fast or Quick(m, tape)
-        plan = clock("quick", fast.relieve) if fast.ok else None
-        if plan and plan["steps"] and (not options.get("accept") or accepted(options["accept"], snapshot, bare(snapshot, plan), used)):
+        top = (len(now["targets"]["unmet"]), now.get("cost", now["moves"])) if good and m.targets else None
+        plans = fast.relieved(monotonic()+(until-monotonic())/3) if fast.ok else iter(())
+        while True:
+            plan = clock("quick", next, plans, None)
+            if plan is None:
+                break
+            if top and fast.met is not None and (len(m.targets)-fast.met, sum(m.cost[x["vm"]] for x in plan["steps"])) >= top:
+                continue
+            began = monotonic()
             try:
                 plan = clock("checking", settle, snapshot, bare(snapshot, plan), tape, until)
                 first = clock("checking", _receipt, snapshot, plan, tape, until, True)
-                if not good or len(first["targets"]["unmet"]) < len(now["targets"]["unmet"]):
-                    good = plan
-            except (ValueError, TimeoutError):
-                pass
+            except ValueError:
+                continue
+            except TimeoutError:
+                break
+            finally:
+                each = max(each, monotonic()-began)
+            mark = len(first.get("targets", {}).get("unmet", ())), first.get("cost", first["moves"])
+            if (top is None or mark < top) and (not options.get("accept") or accepted(options["accept"], snapshot, plan, used)):
+                good, top = plan, mark
     # Time to check a plan at every time step, and for one last check with every host failure.
-    spare, last = spent["checking"], 0
+    spare, last = max(once, each), 0
     if m.failure and m.failure.hosts and good:
         began, entire = monotonic(), whole(snapshot, good)
         f = m.failure.hosts[0]
@@ -533,9 +546,16 @@ def propose_series(snapshot, seconds=60, *, _start=None, _tape=None, _floor=None
             return sum(weight[v] for v in x.get("unplaced", ())), Fraction(x["balance"]["value"]), x.get("cost", x["moves"])
         return sum(weight[v] for v in x.get("unplaced", ())), x.get("cost", x["moves"]), Fraction(x["peak"])
 
+    def mark(plan):
+        return score(dict(receipt=_receipt(snapshot, plan, tape, float("inf"), True)))[:2]
+
     fewest, cheapest = [Fraction(0)], {}     # Bounds on what is left out, and on the cost of plans that leave out so much.
 
     def finish(result):
+        if m.targets and not m.balance and "receipt" in result and "objectives" not in result:
+            x = result["receipt"]
+            result = result | dict(objectives=[dict(name=k, value=str(v), at_least=None, proven=False) for k, v in (
+                ("targets", len(x["targets"]["unmet"])), ("cost", x.get("cost", x["moves"])), ("peak", x["peak"]))])
         if not m.balance and result.get("objectives"):
             rows = [dict(x) for x in result["objectives"]]
             *before, cost = [x for x in rows if x["name"] != "peak"]
@@ -671,6 +691,8 @@ def propose_series(snapshot, seconds=60, *, _start=None, _tape=None, _floor=None
             require(wider or not more <= used, "a target was missed at a time step that the plan was made for")
             used |= more
             unproved(now)
+            if not best and good and not m.balance and mark(good) < score(now)[:2]:
+                continue        # The plan to begin with is better.
             if not best or score(now) < score(best):
                 best, good = now, plan
             continue
