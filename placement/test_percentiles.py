@@ -140,9 +140,19 @@ class Percentiles(unittest.TestCase):
             seen["some"] += bool(missed)
             seen["moved"] += bool(r["receipt"]["moves"])
             for row in r["objectives"]:
+                self.assertTrue(row["name"] == "peak" or row["proven"], (s, r["objectives"]))
                 if row["at_least"] is not None and row["name"] in ("targets", "cost"):
                     self.assertLessEqual(int(row["at_least"]), min(goods)[row["name"] == "cost"])
-        self.assertGreater(min(seen[k] for k in ("none", "some", "moved")), 10, seen)
+            if i % 4 and i % 8 < 4:     # Cut short, the bounds still hold.
+                r = propose_series(s, g.choice([.01, .03, .06]))
+                rows = {x["name"]: x for x in r.get("objectives", ())}
+                if s.get("targets") and rows:
+                    self.assertIsNotNone(rows["targets"]["at_least"])
+                    self.assertLessEqual(int(rows["targets"]["at_least"]), min(goods)[0], (s, r))
+                    seen["short"] += not r["proven_optimal"]
+                if rows and rows["cost"]["at_least"] is not None:
+                    self.assertLessEqual(int(rows["cost"]["at_least"]), min(c for k, c in goods if k == len(r["receipt"].get("targets", {}).get("unmet", ()))), (s, r))
+        self.assertGreater(min(seen[k] for k in ("none", "some", "moved", "short")), 10, seen)
 
     @unittest.skipUnless(HAS_SOLVER, "requires solve extra")
     def test_balance_and_steps(self):

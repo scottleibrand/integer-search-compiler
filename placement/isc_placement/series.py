@@ -533,7 +533,19 @@ def propose_series(snapshot, seconds=60, *, _start=None, _tape=None, _floor=None
             return sum(weight[v] for v in x.get("unplaced", ())), Fraction(x["balance"]["value"]), x.get("cost", x["moves"])
         return sum(weight[v] for v in x.get("unplaced", ())), x.get("cost", x["moves"]), Fraction(x["peak"])
 
+    fewest, cheapest = [Fraction(0)], {}     # Bounds on what is left out, and on the cost of plans that leave out so much.
+
     def finish(result):
+        if not m.balance and result.get("objectives"):
+            rows = [dict(x) for x in result["objectives"]]
+            *before, cost = [x for x in rows if x["name"] != "peak"]
+            for x in before:
+                x["at_least"] = str(min(fewest[0], Fraction(x["value"])))
+                x["proven"] = fewest[0] >= Fraction(x["value"])
+            low = cheapest.get(Fraction(before[0]["value"]) if before else 0)
+            if low is not None and all(x["proven"] for x in before):
+                cost.update(at_least=str(min(low, Fraction(cost["value"]))), proven=low >= Fraction(cost["value"]))
+            result = result | dict(objectives=rows)
         if "receipt" in result and m.failure:
             result["receipt"] = clock("receipt", _receipt, snapshot, result["plan"], tape)
         times = Counter({k: x for k, x in spent.items() if k != "total"})
@@ -562,6 +574,15 @@ def propose_series(snapshot, seconds=60, *, _start=None, _tape=None, _floor=None
         first = next(iter(found.get("objectives", ())), {})
         if first.get("name") == "balance" and first["at_least"] is not None:
             floor = max(floor or 0, Fraction(first["at_least"]))
+        # A search sees some time steps only, so its plans have fewer rules to keep. What it proves of their cost holds for the others too.
+        rows = found.get("objectives", ())
+        if not m.balance and rows:
+            *before, cost = [x for x in rows if x["name"] != "peak"]
+            for x in before:
+                fewest[0] = max(fewest[0], Fraction(x["at_least"] or 0))
+            if cost["at_least"] is not None and all(x["proven"] for x in before):
+                k = Fraction(before[0]["value"]) if before else 0
+                cheapest[k] = max(cheapest.get(k, 0), Fraction(cost["at_least"]))
         slow["solver_overruns"] += found.pop("solver_overruns", 0)
         return found
     ordered = options.get("executable") or options.get("extra_moves")

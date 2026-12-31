@@ -178,7 +178,7 @@ class Detours(unittest.TestCase):
         self.assertNotIn("fits_without_order", r)
         self.assertEqual((r["extra_moves"], r["fewest_extra_moves"], len(r["temporary"])), (1, True, 1))
         self.assertFalse(r["proven_optimal"])
-        self.assertFalse(any(row["proven"] for row in r["objectives"]))
+        self.assertEqual([row["name"] for row in r["objectives"] if row["proven"]], ["unplaced"])       # None is left out, and that cannot be beaten.
 
     @unittest.skipUnless(importlib.util.find_spec("ortools"), "requires solve extra")
     def test_propose_random(self):

@@ -1116,7 +1116,7 @@ class Search:
             slack = 0 if self.exact else sum(w for w, *_ in self.aims)*(4*len(self.m.vms)+len(self.m.hosts))
             for name, value in [(k, Fraction(x)) for k, x in first]+[
                     ("balance", Fraction(receipt["balance"]["value"])), ("cost", Fraction(last))]:
-                low = bounds.get(name)
+                low = bounds.get(name, 0 if name in ("unplaced", "targets") else None)      # Those are never below 0.
                 if status == "OPTIMAL" and (self.exact or name in ("unplaced", "targets")):
                     low = value
                 elif low is not None and name == "balance":
@@ -1127,7 +1127,7 @@ class Search:
                 rows.append(dict(name=name, value=str(value), at_least=None if low is None else str(low), proven=sure))
             return rows
         for name, value in first + [("cost", cost), ("peak", None)]:
-            low = bounds.get(name)
+            low = bounds.get(name, 0 if name in ("unplaced", "targets") else None)      # Those are never below 0.
             if name == "peak":
                 value = Fraction(receipt["peak"])
                 if status == "OPTIMAL" and self.exact:
