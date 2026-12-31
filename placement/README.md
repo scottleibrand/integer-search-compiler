@@ -261,6 +261,8 @@ its starting load. A plan that is cut off within a night can still leave a host 
 * `targets` are hosts whose end limits and percentiles are a goal and not a must. As many as possible are met, and only then the usual goal counts: the fewest moves, or the balance with its price of moves. One that
   is missed ends no worse than it starts. The receipt has `met` and `unmet`. The objective `targets` counts the missed ones, and `at_least` is how many every plan misses. It counts the VMs that have to leave each target whatever comes in, and what the solver adds to that. The `at_least` of the cost has that too.
   Both can stay low, so more time can help.
+  `--bound` gives the bounds from what has to leave each target alone, for each number of targets met, and with `--lean` a proof of them. They hold for any plan, whatever arrives and in any order.
+  With a balance objective that proof goes to a second file, whose name ends in `-targets`.
   On full sites the search looks for chains, in which each VM goes where the one before it left. Meeting every target can then take many moves. Use `max_moves` or `--curve` to see what fewer moves can do.
 * `existing_end_violations` set to `no_worse` lets every host that starts over an end limit or percentile stay there, but not get worse. Without it, each host has to meet its limits, also one that no move touches.
 * `targets` do not work with optional VMs, `retire`, pools or soft limits, and `end_percentiles` not with the last three or `departure_credit`. `--fit`, `--new-hosts` and `how_many()` leave targets as they are.

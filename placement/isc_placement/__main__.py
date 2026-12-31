@@ -69,7 +69,7 @@ def main():
     p.add_argument("--headroom", metavar="FILE", help="how much load has to go before every host is below a limit, and how many new hosts do it, for a JSON file with limits and host, either of which can be left out")
     p.add_argument("--spare", action="store_true", help="find the most hosts that can be emptied, and the moves for it")
     p.add_argument("--curve", type=int, metavar="N", help="find the best balance for each number of moves up to N")
-    p.add_argument("--bound", action="store_true", help="find a balance score that no plan with up to max_moves moves gets below, within --seconds. With --lean, also write its proof")
+    p.add_argument("--bound", action="store_true", help="find a balance score that no plan with up to max_moves moves gets below, within --seconds. With targets, also how many every plan misses and what meeting them costs at least. With --lean, also write the proof")
     p.add_argument("--lean", help="write a new Lean replay file")
     p.add_argument("--optimal", action="store_true",
                    help="with --lean, also prove as many objectives best as the search can")
@@ -96,8 +96,22 @@ def main():
         snapshot = read(args.snapshot)
         if args.bound:
             solver_needed(p)
+            from .leaving import Bounds
             from .relaxed import lower
-            result, prices = lower(snapshot, args.seconds)
+            result, prices, path = {}, None, args.lean and Path(args.lean)
+            if isinstance(snapshot, dict) and snapshot.get("targets"):
+                balance = "balance" in (snapshot.get("objective") or {})
+                bounds = Bounds(snapshot, args.seconds/2 if balance else args.seconds)
+                result = bounds.report()
+                if args.lean:
+                    path = path.with_name(f"{path.stem}-targets{path.suffix}") if balance else path
+                    with open(path, "x", encoding="utf-8") as f:
+                        f.write(bounds.source())
+                if not balance:
+                    print(json.dumps(result, sort_keys=True))
+                    return
+            other, prices = lower(snapshot, args.seconds/2 if result else args.seconds)
+            result |= other
             if args.lean:
                 if prices is None:
                     p.error("no bound to prove. Try more --seconds")

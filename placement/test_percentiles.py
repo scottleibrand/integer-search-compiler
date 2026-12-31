@@ -6,8 +6,13 @@ from itertools import product
 from math import ceil, floor
 from random import Random
 from time import monotonic
+import json
+from pathlib import Path
 import re
 import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 
 from isc_placement import check
@@ -190,6 +195,85 @@ class Percentiles(unittest.TestCase):
                         self.assertLessEqual(low[1], best[1], (s, h, budget))
                         seen["same"] += budget > 3 and best[0] > 0 and list(low) == best
         self.assertGreater(min(seen["never"], seen["same"]), 50, seen)
+
+    def cases(self, g, count):
+        """Snapshots with every host a target, and for each number of targets met the lowest cost over every layout."""
+        for i in range(count):
+            s = case(g, i % 4 == 0)
+            s["targets"] = sorted(s["hosts"])
+            for x in s["vms"].values():
+                x["move_cost"] = g.choice([0, 1, 1, 2, 4])
+            best, most = {}, s.get("max_moves", 99)
+            for a in layouts(s):
+                gone = [v for v, h in a.items() if h != s["vms"][v]["current"]]
+                n = len(s["targets"])-len(judge(s, a)[1])
+                if len(gone) <= most:
+                    cost = sum(s["vms"][v]["move_cost"] for v in gone)
+                    for k in range(n+1):
+                        best[k] = min(cost, best.get(k, cost))
+            yield s, best
+
+    @unittest.skipUnless(HAS_SOLVER, "requires solve extra")
+    def test_bounds_to_prove(self):
+        """No layout gets below the bounds that go to Lean, and they are as good as those of the search."""
+        from isc_placement.leaving import Bounds
+        from isc_placement.percentiles import leaving
+        from isc_placement.tape import Tape
+        seen = Counter()
+        for i, (s, best) in enumerate(self.cases(Random(11), 250)):
+            b = Bounds(s, 30)
+            r = b.report()["targets"]
+            self.assertLessEqual(max(best), len(s["targets"])-r["missed_at_least"], s)
+            for k, low in best.items():
+                if k:
+                    self.assertLessEqual(r["cost_at_least"][str(k)], low, s)
+                    seen["same"] += low > 0 and r["cost_at_least"][str(k)] == low
+            seen["missed"] += r["missed_at_least"] > 0
+            if i % 4:
+                tape = Tape(s)
+                for h, x in r["leaving"].items():
+                    self.assertEqual(x and (x["moves_at_least"], x["cost_at_least"]), leaving(tape, h), (s, h))
+        self.assertGreater(min(seen["same"], 3*seen["missed"]), 50, seen)
+
+    @unittest.skipUnless(shutil.which("lean") and HAS_SOLVER, "requires Lean and solve extra")
+    def test_lean_bounds(self):
+        from isc_placement.leaving import Bounds
+        library = None
+        parts, kinds, bad = [], Counter(), []
+        for i, (s, _) in enumerate(self.cases(Random(12), 150)):
+            text = Bounds(s, 30).source()
+            library, own = text.split("\nnamespace Site\n")
+            parts.append(f"\nnamespace Site{i}\n"+own.replace("end Site\n", f"end Site{i}\n"))
+            kinds.update(k for k in ("never", "host0_cost", "cost_of_2", "most_met ", "most_met_by_moves") if f"theorem {k}" in own)
+            # Each claim one higher, a limit that is looser, and a VM that frees more.
+            m = re.search(r"at least ([1-9]\d*)\. -/\ntheorem (cost_of_\d+) .*\n.*", own)
+            if m and len(bad) < 9:
+                low = int(m[1])
+                bad.append(own.replace(m[0], m[0].replace(f": {low} ≤ total", f": {low+1} ≤ total").replace(f" {low} hosts costs", f" {low+1} hosts costs")))
+                bad.append(re.sub(r"(  ⟨\d+, \d+, \d+, )-?\d+", r"\g<1>1000000", own))
+                bad.append(re.sub(r"⟨(\d+), \[\d+((?:, \d+)*)\]⟩", r"⟨\1, [1000000\2]⟩", own))
+        self.assertEqual(len(kinds), 5, kinds)
+        r = lean(library+"".join(parts))
+        self.assertEqual(r.returncode, 0, (r.stdout+r.stderr)[:2000])
+        self.assertNotIn("sorry", library)
+        self.assertEqual(len(bad), 9)
+        for own in bad:
+            r = lean(library+"\nnamespace Site\n"+own)
+            self.assertNotEqual(r.returncode, 0, own)
+            self.assertIn("decide", r.stdout+r.stderr)
+
+    @unittest.skipUnless(HAS_SOLVER, "requires solve extra")
+    def test_bound_command(self):
+        s = dict(hosts=dict(a=dict(cpu=20), b=dict(cpu=20)), end_limits=dict(a=dict(cpu="7.5")), targets=["a"],
+                 vms={f"v{i}": dict(service=f"v{i}", current="a", demand=dict(cpu=3), move_cost=i+1) for i in range(4)})
+        with tempfile.TemporaryDirectory() as d:
+            for extra, name in ({}, "x.lean"), (dict(objective=dict(balance=dict(cpu={}), min_gain="0.01")), "y-targets.lean"):
+                path = Path(d)/"s.json"
+                path.write_text(json.dumps(s | extra))
+                r = subprocess.run([sys.executable, "-m", "isc_placement", str(path), "--bound", "--seconds", "4", "--lean", str(Path(d)/(name[0]+".lean"))], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(json.loads(r.stdout)["targets"], dict(missed_at_least=0, cost_at_least={"1": 3}, leaving=dict(a=dict(cost_at_least=3, moves_at_least=2))))
+                self.assertIn("theorem cost_of_1", (Path(d)/name).read_text())
 
     @unittest.skipUnless(HAS_SOLVER, "requires solve extra")
     def test_chains_on_full_sites(self):
